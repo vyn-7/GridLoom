@@ -1,0 +1,21 @@
+# Rust
+/target
+/crates/*/target
+/src-tauri/target
+**/*.rs.bk
+
+# Frontend
+node_modules/
+dist/
+.vite/
+
+# Local environment
+.env
+.env.*
+!.env.example
+
+# Logs and editor files
+*.log
+.DS_Store
+.idea/
+.vscode/

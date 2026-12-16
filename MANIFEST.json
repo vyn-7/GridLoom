@@ -1,0 +1,238 @@
+{
+  "project": "Legacy Workbook Rescue Kit",
+  "created": "2026-12-16",
+  "updated": "2026-12-16",
+  "files": [
+    {
+      "path": "AGENTS.md",
+      "bytes": 8896,
+      "sha256": "c4877ce3aeb65d4f2ad0490d57893aae95d9b1a9a92b1c6550a05d70eaa7c7cc"
+    },
+    {
+      "path": "BUILD_BRIEF.md",
+      "bytes": 4202,
+      "sha256": "f90d18dfccfec61dec05f58f4ac89106acce70fda50cc57814de3e090d1359f8"
+    },
+    {
+      "path": "Cargo.lock",
+      "bytes": 15140,
+      "sha256": "c111c6762f8d99056b2332e55677b3fde90e51e57a6c3040047c3feb5bd1fe56"
+    },
+    {
+      "path": "Cargo.toml",
+      "bytes": 226,
+      "sha256": "90a85b67959637af1584e3d5d78e0a545ac11387e1c5f5faea25a4092266a17f"
+    },
+    {
+      "path": "README.md",
+      "bytes": 8042,
+      "sha256": "0cbc6f3eda9c31730b00eec8ba472f277b05dbcf0ed428bb49c590eeaaa357b1"
+    },
+    {
+      "path": "crates/lwrk-core/Cargo.toml",
+      "bytes": 408,
+      "sha256": "fb9a1da5d087416a6f83fb529c498f14b05e2fbb980024527f12300afac2f66a"
+    },
+    {
+      "path": "crates/lwrk-core/src/formula.rs",
+      "bytes": 10338,
+      "sha256": "e6e9b6550a7c6dc63813e1452caeaa04396f74726d9390fd82a3d3ff68a966d5"
+    },
+    {
+      "path": "crates/lwrk-core/src/lib.rs",
+      "bytes": 600,
+      "sha256": "817885af6d291b2f9845b94ae26bed1f42b29006a97217ad6bcf79bfa37622fe"
+    },
+    {
+      "path": "crates/lwrk-core/src/limits.rs",
+      "bytes": 1608,
+      "sha256": "c3c2296c9d06e0201b9f28b02cda3ce8a44b2c8ab95f18ce42850598b1de9881"
+    },
+    {
+      "path": "crates/lwrk-core/src/workbook.rs",
+      "bytes": 13956,
+      "sha256": "7524a9df873750ab107219d4eaaa6502c6afd80c3a8a8874202f95c325d736da"
+    },
+    {
+      "path": "crates/lwrk-core/tests/formula_coverage.rs",
+      "bytes": 12940,
+      "sha256": "a180e3358cf4661445fe4e24b81a85cf1abe269e8fe571bc5358ee834fb219d7"
+    },
+    {
+      "path": "crates/lwrk-core/tests/workbook_extraction.rs",
+      "bytes": 10221,
+      "sha256": "fff79556f1977a8b8f812ed2810401e6fc99b6e51c7cc28a49af51b4bb51999b"
+    },
+    {
+      "path": "decisions/ADR-0001-desktop-rust-tauri.md",
+      "bytes": 2235,
+      "sha256": "c6345e96602c77a942f1c92bd7c81fb6d0ca85f99a9c567713f4f318d7e6a75e"
+    },
+    {
+      "path": "decisions/ADR-0002-static-only-analysis.md",
+      "bytes": 1138,
+      "sha256": "9e267e9fcb208082c38977760608e3ab2ceb439631da5e962ec851731e459c30"
+    },
+    {
+      "path": "docs/00_PROJECT_BRIEF.md",
+      "bytes": 3735,
+      "sha256": "13ab59b5da1fb111aea90eb9c8b57ac9f293b4590ec7f78741d2f525f92b10a5"
+    },
+    {
+      "path": "docs/01_PRODUCT_SPEC.md",
+      "bytes": 7581,
+      "sha256": "5c06da3b30ee2971d8f1662e1671135680ff41c93502d59f0c4dd82efd80a58f"
+    },
+    {
+      "path": "docs/02_ARCHITECTURE.md",
+      "bytes": 9947,
+      "sha256": "d8c8764ecc8aac085db0ee9c25554bcdc787d7e7ceb0ef001137122de7131d70"
+    },
+    {
+      "path": "docs/03_ANALYSIS_ENGINE.md",
+      "bytes": 9292,
+      "sha256": "ad6359de426c95fc5b4df1b9643689a437e596b92a839882854dc6b4a0a26be5"
+    },
+    {
+      "path": "docs/04_SECURITY_AND_PRIVACY.md",
+      "bytes": 8750,
+      "sha256": "f823a95a4d54f81c2dd7cea071f3aa8ef1d2fd52facf8deb253569255b63c7d7"
+    },
+    {
+      "path": "docs/05_THREAT_MODEL.md",
+      "bytes": 4933,
+      "sha256": "41dae0192fda09775d003b8991a2a6f7d555f495c15b827e92f8cdc6ecf5bff1"
+    },
+    {
+      "path": "docs/06_UI_UX_SPEC.md",
+      "bytes": 8183,
+      "sha256": "25e263f957d795bb8bb4bd7897f4d984877b009597f63daee5d4b55ef7bc1bd4"
+    },
+    {
+      "path": "docs/07_DATA_MODEL.md",
+      "bytes": 6281,
+      "sha256": "93a311a7d2b199a7d54119afff800dca489c9c5e9a52c73fb2359cdc3872ab48"
+    },
+    {
+      "path": "docs/08_TEST_PLAN.md",
+      "bytes": 5813,
+      "sha256": "d29b4279d55a7eb855177d5f77cdcd2e38317df1a4efe0c3afb97ab2117e0bf1"
+    },
+    {
+      "path": "docs/09_IMPLEMENTATION_PLAN.md",
+      "bytes": 6779,
+      "sha256": "b77d184586b6aa93e3c4779155560da06042c3e1f4aeeecf7023ffd05b0e1f07"
+    },
+    {
+      "path": "docs/10_MARKET_VALIDATION.md",
+      "bytes": 6353,
+      "sha256": "a674e8cb4098e46668831e458d4a0f405fe09c2e00e8e9f00275016385b5c3d1"
+    },
+    {
+      "path": "docs/11_CS50X_SUBMISSION.md",
+      "bytes": 4412,
+      "sha256": "ffc2519d64490415b45ae477f9fee568d20146ec5644606f8d167a068fba7800"
+    },
+    {
+      "path": "docs/12_DECISIONS_AND_OPEN_QUESTIONS.md",
+      "bytes": 9307,
+      "sha256": "1423b03f017932b6239c3fe7c666c62ac653fbfebd89a1f24ba9561ebd88b836"
+    },
+    {
+      "path": "docs/13_DEPENDENCY_AND_RESEARCH_NOTES.md",
+      "bytes": 6317,
+      "sha256": "4bc0acdc20e736df30328864b70e349d74dd71951982ed89b6185aac76af770e"
+    },
+    {
+      "path": "docs/14_RELEASE_CHECKLIST.md",
+      "bytes": 3188,
+      "sha256": "2d83886ef2dff63939b2bad3adb847727977ce90f9d2c0ba81ea85cfc9a0e66b"
+    },
+    {
+      "path": "docs/15_PHASE0_PREFLIGHT.md",
+      "bytes": 7970,
+      "sha256": "5ba2c123b97082b369be423de4aa7faa31ef5ca229072f897a6e2be77d63e017"
+    },
+    {
+      "path": "docs/16_FORMULA_COVERAGE_MATRIX.md",
+      "bytes": 7581,
+      "sha256": "d57c0e2029d8631d4ba3a52daf66a57553a5a0889ef1a2b58ab4e782d2428d5d"
+    },
+    {
+      "path": "docs/17_AI_USAGE_LOG.md",
+      "bytes": 2413,
+      "sha256": "ea2bd0d19f2ef90d5dc3303108e230ca3c3f306090b5dd54ebdd70343df4ecbf"
+    },
+    {
+      "path": "fixtures/NOTICE.md",
+      "bytes": 1697,
+      "sha256": "e1f330f7ee8ed68b64d4b9b4bf51fbf51e544e938c05b5bad7520f7e6d2145b3"
+    },
+    {
+      "path": "fixtures/defined_names.xlsx",
+      "bytes": 2148,
+      "sha256": "6610b4a5c83b3509ccbb93c777d25cb2a82d4b66f1cb49839dd8416590d88a93"
+    },
+    {
+      "path": "fixtures/dynamic.xlsx",
+      "bytes": 2043,
+      "sha256": "22cd449d91540b39c2892a0c8e865f1304c43930900ffdae4e332b2024adaf95"
+    },
+    {
+      "path": "fixtures/evil_strings.xlsx",
+      "bytes": 2116,
+      "sha256": "b3f0521988e1ea32d709e6f6c84a15ff6c7512a7427c7230eb6dba83a41a5a63"
+    },
+    {
+      "path": "fixtures/external_refs.xlsx",
+      "bytes": 2017,
+      "sha256": "0bc74bff56abf5194b46111e7f8167fa7617e1663d55575dbe52a4f544982193"
+    },
+    {
+      "path": "fixtures/malformed.xlsx",
+      "bytes": 40,
+      "sha256": "acb294eca91bf2eb646a83582f6c227a7513f652e74cfd37b87b44951510c87a"
+    },
+    {
+      "path": "fixtures/multi_sheet.xlsx",
+      "bytes": 3730,
+      "sha256": "ccfb08dd56e567ae3d899041f0b53b7242779e3617b7df4ffc72c46188a3fed3"
+    },
+    {
+      "path": "fixtures/no_formulas.xlsx",
+      "bytes": 2013,
+      "sha256": "f84050d8c4b388ba17a5d5143e4e16c1867b98c4c2726c0935fb689188900364"
+    },
+    {
+      "path": "fixtures/shared_formula.xlsx",
+      "bytes": 2004,
+      "sha256": "da167f8815d2f18e9b795343aa841e732a0b91201a0b5d839597fd5176cd8336"
+    },
+    {
+      "path": "fixtures/simple.xlsx",
+      "bytes": 2016,
+      "sha256": "0611609b1723c052497deabf8baf2d9b8e994fffa127c122cc41da5a5d816708"
+    },
+    {
+      "path": "fixtures/structured.xlsx",
+      "bytes": 3143,
+      "sha256": "315a7b87c3a8e2825b2ef75342a96cfa523f37de7f47d0b7104979e2faa4f092"
+    },
+    {
+      "path": "fixtures/truncated.xlsx",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "fixtures/vba.xlsm",
+      "bytes": 12752,
+      "sha256": "2fe9f89f4a969658c1e3f9b0e8c70ccb155840aa6ee1bad6b15df603f41da1c0"
+    },
+    {
+      "path": "tools/generate_fixtures.py",
+      "bytes": 16961,
+      "sha256": "671187d8f9be58279b41196c0712a2592250dd41ac050dec526a9dcabe1089b4"
+    }
+  ],
+  "note": "Repository manifest for the Phase 0/1 state: documentation pack plus the lwrk-core parser spike, synthetic fixtures, and tests. Regenerate after intentional changes."
+}
