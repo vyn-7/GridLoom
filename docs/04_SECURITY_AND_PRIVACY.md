@@ -34,6 +34,14 @@ These requirements are mandatory. A workbook analyzer receives untrusted files t
 - Never accept an arbitrary output path from an untrusted frontend payload without validation and a user-selected destination.
 - Do not overwrite an existing report without an explicit confirmation.
 
+Phase 2 implementation (`crates/lwrk-core/src/traverse.rs`): discovery canonicalizes
+the root, walks entries in sorted order, skips symlinks and special files
+without following them, verifies candidate canonical paths stay under the
+canonical root, enforces entry/file/depth/skip-record limits, and reports every
+skip or limit as a coverage note with partial scan status. Report paths are
+relative with forward slashes; non-UTF-8 paths are lossily rendered and counted
+as a coverage gap. Absolute paths never enter report DTOs.
+
 ## 4. Archive and parser safety
 
 Modern Excel formats are container packages. Treat their archives and XML as attacker-controlled.
@@ -45,6 +53,34 @@ Modern Excel formats are container packages. Treat their archives and XML as att
 - Handle parser panics as defects to fix; where feasible, contain per-file errors so one bad workbook does not end the project scan.
 - Do not automatically retry a maliciously large file with higher limits.
 - Make limits explicit in documentation and errors. Limits can be tuned after tests and real-workbook trials, but never removed without an alternative resource model.
+
+Phase 2 implementation (`crates/lwrk-core/src/archive.rs`, `fingerprint.rs`,
+`workbook.rs`, `scan.rs`):
+
+- Supported workbook files are fingerprinted with streaming SHA-256 under the
+  64 MiB file cap before inspection; the fingerprint is rechecked afterwards
+  and a changed source becomes `partial` with `source_changed_during_scan`.
+- Before calamine opens a package, the ZIP central directory is checked for
+  entry count (20,000), checked sum of declared uncompressed bytes (512 MiB),
+  and per-entry compression ratio (1,000). Errors are short, sanitized, and
+  contain no member names or workbook content.
+- `vbaProject.bin` entries are located by raw entry-name bytes (case-insensitive
+  basename, so non-UTF-8 path prefixes cannot bypass preflight) and decompressed
+  once to `io::sink()` through a `cap + 1` reader (16 MiB cap). Oversized or
+  unreadable VBA entries are skipped and reported; they are not handed to
+  `calamine::vba_project()`.
+- Adapter limits cover sheets (512), formula cells (200,000), formula length
+  (8,192 chars), defined names (65,536), and VBA module list (512). Truncation
+  and limit hits are explicit warnings/findings, never silent.
+- Parsing failures are isolated per file. The report's generic parse-failure
+  message intentionally does not echo parser XML/error payloads.
+- Archive members are never extracted to disk. Source files are opened
+  read-only and before/after tests confirm fixture bytes do not change.
+- **Residual risk:** `ZipArchive::new` parses the central directory after only
+  the source-file size cap; calamine's XML/cell allocations are not proven
+  memory-bounded for hostile archives within that cap. Non-VBA archive members
+  are not individually decompressed by our preflight. See
+  `docs/18_PHASE2_EVIDENCE.md`.
 
 ## 5. Code-execution prohibition
 
@@ -77,6 +113,19 @@ Do not persist by default:
 - credentials, connection passwords, tokens, or embedded data extracts;
 - entire workbook packages;
 - workbook data in logs or telemetry.
+
+Phase 2 report privacy (`crates/lwrk-core/src/domain.rs`, `scan.rs`): the scan
+report DTO includes relative paths, sizes, modification times, SHA-256,
+sheet/module/defined-name names, counts, graph node IDs/labels derived from
+workbook and reference text, findings with safe evidence text, and coverage
+notes. It excludes cell values, raw formula text, defined-name definitions,
+VBA source, and absolute paths, and its `scope` object explicitly sets
+`raw_formula_text_included`, `vba_source_included`, and
+`absolute_paths_included` to `false`. Workbook-controlled sheet names, module
+names, and normalized external book tokens are still present as untrusted
+display strings and must be escaped by any renderer. The Phase 2 test suite
+asserts that raw formula strings, defined-name definitions, VBA source, and
+absolute paths do not appear in serialized report JSON.
 
 Because paths, formula references, names, and findings can still reveal business structure, treat SQLite and reports as confidential user data. Do not claim at-rest encryption. Use OS file permissions and document where the database lives. Provide a clear “delete project and its stored scan data” action. Explain that exported reports are separate files and must be deleted by the user if needed.
 
@@ -126,13 +175,13 @@ If a later feature proposes network access, it requires a written decision in `d
 
 ## 12. Security acceptance checklist
 
-- [ ] Scan source hashes before/after and verify originals unchanged.
-- [ ] Test traversal and symlink escape.
-- [ ] Test archive bombs, huge entry counts, oversized formula/module text, malformed XML, invalid paths, and truncated files.
+- [x] Scan source hashes before/after and verify originals unchanged (Phase 2 tests).
+- [x] Test traversal and symlink escape (Phase 2 tests).
+- [x] Test archive bombs, huge entry counts, oversized formula/module text, malformed XML, invalid paths, and truncated files (Phase 2 `scan_pipeline.rs` / `workbook_extraction.rs`; hostile XML depth remains parser-limited).
 - [ ] Test workbook names and cells containing HTML/script payloads in the UI and HTML export.
 - [ ] Test CSV formula injection cases.
 - [ ] Test cancellation and interrupted scans.
-- [ ] Confirm no network requests are made during scanning.
-- [ ] Review Tauri capabilities, CSP, and IPC command list.
-- [ ] Confirm raw formulas/VBA are not persisted or exported without explicit opt-in.
+- [x] Confirm no network requests are made during scanning (no network client dependency in `lwrk-core`; runtime network observation remains a release check).
+- [ ] Review Tauri capabilities, CSP, and IPC command list (shell reviewed in Phase 0; re-review when scan IPC is added).
+- [x] Confirm raw formulas/VBA are not persisted or exported without explicit opt-in (Phase 2 report DTO tests; persistence/export tests pending Phases 3/5).
 - [ ] Confirm a user can delete local project data.

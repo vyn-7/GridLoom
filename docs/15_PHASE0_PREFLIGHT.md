@@ -219,9 +219,10 @@ for every fixture except the intentionally invalid ones.
    persistence, or report UI. Those remain later phases.
 2. **`calamine::vba_project()` reads the whole `vbaProject.bin` entry into memory
    with no adapter-visible limit.** Our file-size limit bounds the compressed
-   file, not decompressed growth. Phase 2 must address this (pre-scan the ZIP
-   central directory or add a size-capped reader) before scanning untrusted
-   large files.
+   file, not decompressed growth. Phase 2 added a read-only ZIP preflight that
+   enforces entry/declared-size/ratio limits and a capped VBA-entry
+   decompression check before calamine opens the file; central-directory parse
+   memory remains a documented residual risk (`docs/18_PHASE2_EVIDENCE.md`).
 3. **Defined names lose sheet scope.** `calamine` exposes `(name, definition)`
    but not `localSheetId`; sheet-scoped and workbook-scoped names are
    indistinguishable in the adapter output.
@@ -238,9 +239,13 @@ for every fixture except the intentionally invalid ones.
 
 ## 9. Next smallest task
 
-Phase 0 and Phase 1 are complete. Start Phase 2 (domain model and bounded scan
-pipeline), including the ZIP pre-scan fix for item 2 above. Do not begin Phase 4
-UI work before the Phase 2 core has deterministic fixture-folder results.
+Phase 0 and Phase 1 are complete. Phase 2 (domain model and bounded scan
+pipeline), including the ZIP pre-scan fix for item 2 above, was completed
+2026-12-16 — see `docs/18_PHASE2_EVIDENCE.md` for the implemented preflight and
+its residual central-directory risk. The next smallest task is Phase 3
+(SQLite schema/migrations and repository functions). Do not begin Phase 4 UI
+work before the Phase 2 core has deterministic fixture-folder results and
+Phase 3 persistence tests pass.
 
 Phase 0 exit evidence on this machine:
 

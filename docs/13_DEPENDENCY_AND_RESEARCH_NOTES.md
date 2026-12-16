@@ -48,8 +48,12 @@ Review the `bundled` feature and target platform behavior. Verify license and bu
 
 | Dependency | Resolved | License | Upstream / evidence | API verified in tests | Limitations carried forward |
 |---|---|---|---|---|---|
-| calamine | 0.40.0 | MIT | <https://github.com/tafia/calamine>, published 2026-12-07, MSRV 1.89 | Sheets, visibility, defined names, formula text (shared formulas translated), VBA module names | No external-link part API; no defined-name scope; VBA entry read is not size-capped; hostile-archive memory not proven bounded |
+| calamine | 0.40.0 | MIT | <https://github.com/tafia/calamine>, published 2026-12-07, MSRV 1.89 | Sheets, visibility, defined names, formula text (shared formulas translated), VBA module names | No external-link part API; no defined-name scope; VBA entry read is not size-capped (mitigated by our ZIP preflight in `archive.rs`, residual central-directory risk documented) |
 | formualizer-parse | 4.4.1 | MIT OR Apache-2.0 | <https://github.com/McBorisson/Excel-formualizer>, published 2026-12-10 | Parse-only AST/reference extraction; no evaluation linked | `INDIRECT` unresolved; `LET`/`LAMBDA` scope absent; locale separators rejected |
+| serde | 1.0.230 | MIT OR Apache-2.0 | crates.io metadata, MSRV 1.71 | `derive` serialization of report DTOs | Adds no runtime I/O; strings remain untrusted display data |
+| serde_json | 1.0.157 | MIT OR Apache-2.0 | crates.io metadata, MSRV 1.71 | Pretty deterministic JSON output (`ScanReport::to_json_pretty`) | JSON escaping is not HTML escaping; UI/export must render text safely |
+| sha2 | 0.11.3 | MIT OR Apache-2.0 | crates.io metadata, MSRV 1.88 | Streaming SHA-256 file fingerprints | Pure hash implementation; hashing is byte-capped |
+| zip | 9.9.0 | MIT | crates.io metadata, MSRV 1.89 | Central-directory preflight and capped VBA-entry decompression in `archive.rs`; also pulled in by calamine | Already in dependency graph via calamine; own manifest pins default-features=false, features=["deflate"], matching calamine's feature set. Does not bound central-directory parse allocation itself |
 | Tauri | 2.13.1 (built) | Apache-2.0 OR MIT | <https://crates.io/crates/tauri>, MSRV 1.92 | Debug build, 4 bundles, launch and IPC verified 2026-12-16 | Requires Linux `-dev` packages (now installed on this machine) |
 | tauri-cli | 2.13.1 (used) | Apache-2.0 OR MIT | crates.io | `npm run tauri build -- --debug` succeeded | System prerequisites needed |
 | @tauri-apps/api | 2.13.0 (built) | Apache-2.0 OR MIT | npm registry | `app_info` invoke succeeded in the running window | — |
@@ -57,12 +61,26 @@ Review the `bundled` feature and target platform behavior. Verify license and bu
 | React | 19.3.1 (planned) | MIT | npm registry | — | — |
 
 The `lwrk-core` crate enables **no optional calamine features** (default
-features are empty) and no formualizer features. No evaluation, mutation,
-network, or shell dependency is linked.
+features are empty) and no formualizer features. `zip` uses
+`default-features = false` with only `deflate`; no AES, bzip2, lzma, zstd,
+ppmd, xz, or time features are enabled by our manifest. Note that `deflate`
+enables `deflate-zopfli` and `deflate-flate2-zlib-rs` per zip 9.9.0's feature
+definitions, which pulls in `zopfli`, `flate2`, and `zlib-rs`. No evaluation,
+mutation, network, or shell dependency is linked.
 
-Transitive license scan (cargo metadata): all permissive; see
-`docs/15_PHASE0_PREFLIGHT.md` section 4. Lockfile committed at the repository
-root.
+Transitive license scan (cargo metadata, re-run 2026-12-16 after Phase 2
+dependencies): 63 dependency crates resolved for `lwrk-core` under
+`x86_64-unknown-linux-gnu`; all permissive (MIT, Apache-2.0, MIT OR Apache-2.0,
+Apache-2.0 OR MIT with BSD-3-Clause or Unicode-3.0, Zlib, 0BSD/MIT/Apache-2.0,
+CC0-1.0/MIT-0/Apache-2.0, Unlicense/MIT, and similar). No copyleft-only
+dependency was found. Lockfile committed at the repository root.
+
+Phase 2 dependency rationale: `serde`/`serde_json` provide typed, testable
+report serialization without hand-rolled JSON escaping; `sha2` provides a
+reviewed streaming hash instead of a custom digest; `zip` is already the
+archive engine used by calamine, so using it directly for preflight adds no new
+archive parser to the trust boundary and lets us enforce entry/size/ratio/VBA
+caps before calamine reads the package.
 
 
 ### Frontend

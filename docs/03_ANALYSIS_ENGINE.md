@@ -56,6 +56,12 @@ Potential graph node types:
 - `ExternalWorkbookOrFile`
 - `UnresolvedReference`
 
+Phase 2 implements concrete node kinds `workbook`, `sheet`, `cell`, `range`,
+`range3_d`, `defined_name`, `external_workbook`, `table`, and `unresolved`,
+and edge kinds `contains_sheet` and `formula_reference` with explicit
+`resolved` / `ambiguous` / `unresolved` resolutions. See
+`docs/18_PHASE2_EVIDENCE.md`.
+
 Potential edge types:
 
 - workbook contains worksheet;
@@ -104,6 +110,16 @@ Implement only rules that can be tested and explained. Proposed initial rules:
 
 Potential later heuristics for file writes, network calls, email automation, shell calls, or database operations must be phrased as “possible behavior indicated by static source pattern,” with exact source location, limited confidence, and explicit evasion/false-positive caveats. Never state that a macro is dead merely because a static call graph did not find a caller.
 
+**Phase 2 implementation status (2026-12-16):** catalogue version 1 implements
+eight rules with fixtures/tests: `FILE.UNSUPPORTED_FORMAT`, `FILE.PARSE_FAILED`,
+`FILE.RESOURCE_LIMIT`, `SHEET.HIDDEN`, `FORMULA.PARSE_UNRESOLVED` (Medium),
+`LINK.EXTERNAL_REFERENCE` (Low), `VBA.PRESENT`, and
+`ANALYSIS.FEATURE_UNINSPECTED` (Low). `LINK.TARGET_MISSING` and
+`VBA.MISSING_REFERENCE` are deliberately not implemented because external
+targets are never opened and calamine does not expose VBA project references.
+Each finding also carries a plain-language `why_it_matters` field. See
+`docs/18_PHASE2_EVIDENCE.md`.
+
 ## 5. Severity and confidence
 
 Severity is a human review priority. It is not a probability of a bad outcome, cybersecurity score, or proof of business impact.
@@ -150,3 +166,11 @@ The diff must report added/missing outputs, value/type differences, and exact co
 - Changes that alter rule meaning increment rule version.
 - Reports include app version, analyzer version, rule catalog version, date, formats examined, and coverage limitations.
 - A rule should not ship solely because the agent can write code for it; ship it only after fixture-based tests establish expected behavior.
+
+**Phase 2 report-date amendment (2026-12-16):** the deterministic core
+`ScanReport` includes `schema_version`, `analyzer_version`,
+`rule_catalog_version`, `scope.supported_formats`, and coverage limitations, but
+intentionally omits a scan timestamp so identical inputs produce byte-identical
+JSON. Scan date/time is owned by the persistence layer (Phase 3 scan run) and
+report export layer (Phase 5), which can render it without changing analyzer
+determinism. Tests assert the report JSON contains no timestamp key.

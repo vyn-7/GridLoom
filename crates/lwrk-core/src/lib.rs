@@ -5,10 +5,18 @@
 //! source files. Every module here is independent of Tauri so it can be
 //! tested and reused without a desktop shell.
 //!
-//! Phase 1 scope: workbook metadata extraction (calamine adapter) and formula
-//! reference extraction (formualizer adapter). Higher-level scan orchestration,
-//! persistence, and reports land in later phases.
+//! Phase 2 scope: bounded scan pipeline, archive preflight hardening,
+//! fingerprinting, dependency graph, findings, and deterministic report DTOs.
+//! Persistence and UI integration land in later phases.
 
+pub mod archive;
+pub mod domain;
+pub mod findings;
+pub mod fingerprint;
 pub mod formula;
+pub mod graph;
 pub mod limits;
+pub mod scan;
+mod text;
+pub mod traverse;
 pub mod workbook;

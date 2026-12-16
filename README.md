@@ -1,12 +1,14 @@
 # Legacy Workbook Rescue Kit
 
-**Project status:** Phase 0 environment/build shell and Phase 1 parser spike are
-complete and verified on Linux. The product screens, scan pipeline, and reports
-are **not** built yet. See
-[`docs/15_PHASE0_PREFLIGHT.md`](docs/15_PHASE0_PREFLIGHT.md) for verified
-environment details, build results, and remaining limitations.  
-**Product type:** local-first desktop application.  
-**Primary users:** people responsible for important, poorly documented Excel workbooks.  
+**Project status:** Phase 0 environment/build shell, Phase 1 parser spike, and
+Phase 2 core domain + bounded scan pipeline are complete and verified on Linux
+against synthetic fixtures. SQLite persistence, Tauri scan commands, product
+screens, and report export are **not** built yet. See
+[`docs/18_PHASE2_EVIDENCE.md`](docs/18_PHASE2_EVIDENCE.md) for Phase 2 results
+and [`docs/15_PHASE0_PREFLIGHT.md`](docs/15_PHASE0_PREFLIGHT.md) for
+environment details and earlier limitations.
+**Product type:** local-first desktop application.
+**Primary users:** people responsible for important, poorly documented Excel workbooks.
 **Working principle:** inspect the workbook, expose evidence, preserve the original, and clearly state what could not be inspected.
 
 ## What it is
@@ -56,10 +58,11 @@ Exact crate/npm versions are intentionally not frozen in prose. The implementati
 15. [`docs/13_DEPENDENCY_AND_RESEARCH_NOTES.md`](docs/13_DEPENDENCY_AND_RESEARCH_NOTES.md) — sources and dependency verification policy.
 16. [`docs/14_RELEASE_CHECKLIST.md`](docs/14_RELEASE_CHECKLIST.md) — packaging and release gates.
 
-Implementation evidence from the Phase 0/1 spike:
+Implementation evidence:
 
 - [`docs/15_PHASE0_PREFLIGHT.md`](docs/15_PHASE0_PREFLIGHT.md) — environment, versions, native build results, commands run.
 - [`docs/16_FORMULA_COVERAGE_MATRIX.md`](docs/16_FORMULA_COVERAGE_MATRIX.md) — tested formula coverage and limits.
+- [`docs/18_PHASE2_EVIDENCE.md`](docs/18_PHASE2_EVIDENCE.md) — scan pipeline, limits, graph/finding policy, fixture results, and commands.
 - [`docs/17_AI_USAGE_LOG.md`](docs/17_AI_USAGE_LOG.md) — AI assistance disclosure.
 
 ## MVP boundary
@@ -70,20 +73,38 @@ The initial scope does **not** include automatic workbook repair, macro executio
 
 ## Current repository state (2026-12-16)
 
-Only the Phase 0/1 parser spike and the minimal desktop shell exist. There is
-no SQLite schema, scan pipeline, report export, or product UI yet.
+Phase 2's Rust core scan pipeline and CLI harness exist. There is no SQLite
+schema, Tauri scan IPC, report export, or product UI yet.
 
 ```text
 Cargo.toml                  Rust workspace (committed Cargo.lock)
 crates/lwrk-core/           Tauri-independent analysis core
+  src/limits.rs             explicit scan and per-workbook limits
+  src/archive.rs            ZIP preflight and capped VBA entry check
+  src/fingerprint.rs        streaming SHA-256 with byte cap
+  src/traverse.rs           bounded sorted discovery, symlink/root guards
   src/workbook.rs           read-only calamine 0.40 adapter
   src/formula.rs            formualizer-parse 4.4.1 adapter (parse only)
-  tests/                    extraction and formula coverage tests
+  src/graph.rs              deterministic dependency graph model
+  src/findings.rs           versioned initial finding rules
+  src/domain.rs             serializable report DTOs (privacy-scoped)
+  src/scan.rs               folder scan pipeline, coverage, totals
+  src/bin/lwrk-scan.rs      CLI harness emitting deterministic JSON
+  tests/                    26 formula, 16 extraction, 26 scan-pipeline tests
 fixtures/                   synthetic .xlsx/.xlsm test data + NOTICE
 tools/generate_fixtures.py  reproducible fixture generator
 src-tauri/                  minimal Tauri 2 shell (builds; one IPC command)
 src/                        minimal React/Vite skeleton (builds)
 ```
+
+The Phase 2 pipeline scans a folder read-only, skips symlinks, enforces
+traversal/archive/formula/VBA limits, fingerprints files, extracts workbook
+metadata, builds a bounded graph with explicit ambiguous/unresolved edges,
+emits findings and coverage gaps, and marks scans partial when work was skipped
+or a file was incomplete. Report JSON excludes raw formula text, defined-name
+definitions, VBA source, cell values, and absolute paths. Known residual risks
+(notably ZIP central-directory parse memory) are listed in
+`docs/18_PHASE2_EVIDENCE.md`.
 
 Development commands:
 
@@ -91,9 +112,10 @@ Development commands:
 export PATH="$HOME/.cargo/bin:$PATH"   # user-local rustup this machine
 cargo fmt --all
 cargo clippy --all-targets -- -D warnings
-cargo test                             # default member: lwrk-core
+cargo test                             # default member: lwrk-core (82 tests)
+cargo run -q -p lwrk-core --bin lwrk-scan -- fixtures
 cargo check -p lwrk-desktop            # native shell
-python3 tools/generate_fixtures.py     # regenerate synthetic fixtures
+python3 tools/generate_fixtures.py     # regenerate synthetic fixtures (byte-identical)
 npm install
 npm run build                          # TypeScript + Vite frontend build
 npm run tauri build -- --debug         # desktop binary + Linux bundles

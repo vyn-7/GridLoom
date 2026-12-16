@@ -17,6 +17,8 @@ structured.xlsx       A real table part plus structured references.
 shared_formula.xlsx   A shared formula group spanning several cells.
 no_formulas.xlsx      Values only; negative control.
 evil_strings.xlsx     HTML/script looking sheet and cell text for escaping tests.
+unresolved_formula.xlsx Valid package with formula text the parser cannot parse.
+legacy.xls            Synthetic placeholder for an unsupported spreadsheet format.
 malformed.xlsx        Not a valid package; for graceful failure tests.
 
 The .xlsm VBA fixture is vendored from calamine's MIT-licensed test suite and
@@ -174,16 +176,24 @@ class Workbook:
 
         path.parent.mkdir(parents=True, exist_ok=True)
         with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
-            archive.writestr("[Content_Types].xml", content_types)
-            archive.writestr("_rels/.rels", root_rels)
-            archive.writestr("xl/workbook.xml", workbook_xml)
-            archive.writestr("xl/_rels/workbook.xml.rels", workbook_rels_xml)
-            archive.writestr("xl/styles.xml", styles)
+            def write_member(name: str, data: str) -> None:
+                # Fixed metadata keeps regenerated fixtures byte-identical
+                # across runs so tests and recorded hashes stay stable.
+                info = zipfile.ZipInfo(name, date_time=(2026, 1, 1, 0, 0, 0))
+                info.compress_type = zipfile.ZIP_DEFLATED
+                info.external_attr = 0o644 << 16
+                archive.writestr(info, data)
+
+            write_member("[Content_Types].xml", content_types)
+            write_member("_rels/.rels", root_rels)
+            write_member("xl/workbook.xml", workbook_xml)
+            write_member("xl/_rels/workbook.xml.rels", workbook_rels_xml)
+            write_member("xl/styles.xml", styles)
             for i, (_, _, xml) in enumerate(self.sheets, start=1):
-                archive.writestr(f"xl/worksheets/sheet{i}.xml", xml)
+                write_member(f"xl/worksheets/sheet{i}.xml", xml)
             for i, table in enumerate(self.tables, start=1):
                 sheet_index = int(table["sheet"])  # type: ignore[arg-type]
-                archive.writestr(
+                write_member(
                     f"xl/worksheets/_rels/sheet{sheet_index}.xml.rels",
                     '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
                     f'<Relationships xmlns="{NS_PKG_REL}">'
@@ -197,7 +207,7 @@ class Workbook:
                     f'<tableColumn id="{j}" name="{escape(str(name))}"/>'
                     for j, name in enumerate(columns, start=1)  # type: ignore[arg-type]
                 )
-                archive.writestr(
+                write_member(
                     f"xl/tables/table{i}.xml",
                     '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
                     f'<table xmlns="{NS_MAIN}" id="{i}" name="{escape(str(table["name"]))}" '
@@ -434,6 +444,28 @@ def write_evil_strings() -> None:
     wb.save(FIXTURE_DIR / "evil_strings.xlsx")
 
 
+def write_unresolved_formula() -> None:
+    wb = Workbook()
+    wb.add_sheet(
+        "Calc",
+        sheet_xml(
+            [
+                row_xml(1, [cell_formula("A1", "SUM("), cell_number("B1", 1)]),
+                row_xml(2, [cell_formula("A2", "1+")]),
+                row_xml(3, [cell_formula("A3", "B1+1")]),
+            ]
+        ),
+    )
+    wb.save(FIXTURE_DIR / "unresolved_formula.xlsx")
+
+
+def write_unsupported() -> None:
+    # Extension-only fixture; the scanner must not attempt to parse it.
+    (FIXTURE_DIR / "legacy.xls").write_bytes(
+        b"LWRK synthetic unsupported-format placeholder; not a real BIFF workbook.\n"
+    )
+
+
 def write_malformed() -> None:
     path = FIXTURE_DIR / "malformed.xlsx"
     path.write_bytes(b"PK\x03\x04this is not a valid workbook package")
@@ -451,6 +483,8 @@ def main() -> int:
     write_shared_formula()
     write_no_formulas()
     write_evil_strings()
+    write_unresolved_formula()
+    write_unsupported()
     write_malformed()
     print(f"fixtures written to {FIXTURE_DIR}")
     return 0

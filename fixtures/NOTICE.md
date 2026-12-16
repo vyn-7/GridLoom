@@ -18,6 +18,8 @@ Python standard library:
 - `shared_formula.xlsx`
 - `no_formulas.xlsx`
 - `evil_strings.xlsx`
+- `unresolved_formula.xlsx`
+- `legacy.xls` (synthetic unsupported-format placeholder, not a real BIFF workbook)
 - `malformed.xlsx` (intentionally invalid bytes)
 - `truncated.xlsx` (intentionally empty)
 
@@ -26,6 +28,9 @@ Re-generate with:
 ```sh
 python3 tools/generate_fixtures.py
 ```
+
+Generated members use fixed ZIP metadata and timestamps, so rerunning the
+script with the same Python/zlib produces byte-identical fixtures.
 
 `structured.xlsx`, `external_refs.xlsx`, and the other generated files contain
 formula text that looks like external references or dangerous strings purely to

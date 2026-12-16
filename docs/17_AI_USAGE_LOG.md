@@ -5,6 +5,58 @@ for CS50x disclosure and for the author's own review. Entries describe what the
 tool produced and what was accepted, modified, or rejected. The student remains
 responsible for understanding and defending every part of the code.
 
+## 2026-12-16 — Phase 2 core domain and scan pipeline
+
+- **Tool/model:** OpenCode coding agent, DeepSeek V4.1 Flash 1214 Free
+  (provider `opencode`).
+- **Task:** implement Phase 2 from `docs/09_IMPLEMENTATION_PLAN.md`: bounded
+  traversal, streaming fingerprints, ZIP preflight/VBA cap for Q-008,
+  deterministic dependency graph, initial finding catalogue, report DTOs,
+  scan pipeline, CLI harness, integration tests, and documentation updates.
+- **Output produced by the agent:**
+  - New `lwrk-core` modules `archive.rs`, `text.rs`, `fingerprint.rs`,
+    `traverse.rs`, `graph.rs`, `findings.rs`, `domain.rs`, `scan.rs`, and
+    `bin/lwrk-scan.rs`; changes wiring limits/preflight into `workbook.rs` and
+    exports in `lib.rs`.
+  - Added Rust dependencies `serde` (derive), `serde_json`, `sha2`, `zip`
+    (pinned in workspace `Cargo.toml` and `Cargo.lock`).
+  - New deterministic fixtures `unresolved_formula.xlsx` and placeholder
+    `legacy.xls`; fixed ZIP timestamps/metadata in `tools/generate_fixtures.py`
+    so reruns are byte-identical; updated `fixtures/NOTICE.md`.
+  - `crates/lwrk-core/tests/scan_pipeline.rs` with 26 integration tests covering
+    mixed folders, determinism, privacy, CLI, traversal/archive limits,
+    symlink/non-UTF-8/unreadable paths, graph resolution, source preservation,
+    and rescans.
+  - Updated docs `03`, `04`, `05`, `09`, `12` (Q-008/Q-009 resolved, Phase 2
+    evidence), `13` (dependency table), `15` (status pointers), and new
+    `18_PHASE2_EVIDENCE.md`; regenerated `MANIFEST.json` and README status.
+- **Modified during the session:**
+  - Clippy flagged an 8-argument helper in `scan.rs`; replaced loose arguments
+    with a `FailureInfo` struct.
+  - ZIP VBA entry matching was changed to inspect raw name bytes after
+    reviewing `zip`'s UTF-8 `name()` error path, so a non-UTF-8 prefix cannot
+    hide `vbaProject.bin`.
+  - Fixture docs and test expectations were aligned with actual scan output
+    after running the CLI on `fixtures/`.
+- **Rejected / not done:**
+  - Adding `LINK.TARGET_MISSING` or `VBA.MISSING_REFERENCE` findings: calamine
+    exposes no target-checking or VBA-reference evidence.
+  - Persisting or reporting raw formula text, defined-name definitions, VBA
+    source, cell values, or absolute paths; tests assert they are absent.
+  - SQLite persistence, Tauri commands, product UI, and report export (Phases
+    3–5).
+- **Commands actually run (all passed):** `cargo fmt --all`,
+  `cargo clippy --all-targets -- -D warnings` (0 warnings), `cargo test`
+  (82 tests: 14 unit + 26 formula + 26 scan pipeline + 16 extraction),
+  `python3 tools/generate_fixtures.py` followed by fixture SHA-256 comparison
+  (byte-identical), and
+  `cargo run -q -p lwrk-core --bin lwrk-scan -- fixtures` (exit 0, report
+  summarized in `docs/18_PHASE2_EVIDENCE.md`).
+- **Known AI-introduced risks to review:** `ZipArchive::new` still parses the
+  central directory after only the 64 MiB file cap; calamine's internal XML/cell
+  allocations are not proven memory-bounded; graph edge limit and scan
+  cancellation/progress boundaries remain to be exercised in later phases.
+
 ## 2026-12-16 — Phase 0/1 initial build
 
 - **Tool/model:** OpenCode coding agent, DeepSeek V4.1 Flash 1214 Free

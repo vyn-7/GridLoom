@@ -13,11 +13,15 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use calamine::{Reader, SheetType, SheetVisible, Sheets, open_workbook_auto};
+use serde::Serialize;
 
+use crate::archive::{ArchiveError, VbaPreflight, preflight_archive};
 use crate::limits::AnalysisLimits;
+use crate::text::sanitize_reason;
 
 /// Workbook container recognised by the adapter.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum SourceFormat {
     Xlsx,
     Xlsm,
@@ -47,7 +51,8 @@ impl SourceFormat {
 }
 
 /// Visibility of a sheet, mirroring the OOXML sheet state.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum SheetVisibility {
     Visible,
     Hidden,
@@ -55,7 +60,8 @@ pub enum SheetVisibility {
 }
 
 /// Kind of sheet entry reported by the reader.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum SheetKind {
     WorkSheet,
     ChartSheet,
@@ -160,6 +166,12 @@ pub enum ExtractionWarning {
     VbaReadFailed {
         reason: String,
     },
+    /// The VBA project entry exceeded the preflight size cap, so it was not
+    /// handed to the reader. Module names are unavailable; presence is not
+    /// inferred from a rejected entry.
+    VbaProjectTooLarge {
+        limit_bytes: u64,
+    },
 }
 
 /// Complete in-memory inspection result for one workbook.
@@ -193,11 +205,29 @@ impl WorkbookInspection {
 /// content, formulas, or VBA source.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WorkbookError {
-    UnsupportedFormat { path: PathBuf },
-    FileTooLarge { size_bytes: u64, limit_bytes: u64 },
-    NotAFile { path: PathBuf },
-    Io { path: PathBuf, message: String },
-    ReadFailed { path: PathBuf, message: String },
+    UnsupportedFormat {
+        path: PathBuf,
+    },
+    FileTooLarge {
+        size_bytes: u64,
+        limit_bytes: u64,
+    },
+    NotAFile {
+        path: PathBuf,
+    },
+    Io {
+        path: PathBuf,
+        message: String,
+    },
+    ReadFailed {
+        path: PathBuf,
+        message: String,
+    },
+    /// The archive crossed a configured preflight resource limit.
+    ArchiveLimit {
+        path: PathBuf,
+        message: String,
+    },
 }
 
 impl fmt::Display for WorkbookError {
@@ -219,6 +249,9 @@ impl fmt::Display for WorkbookError {
             }
             Self::ReadFailed { path, message } => {
                 write!(f, "could not parse {}: {message}", path.display())
+            }
+            Self::ArchiveLimit { path, message } => {
+                write!(f, "archive limit reached for {}: {message}", path.display())
             }
         }
     }
@@ -252,6 +285,21 @@ pub fn inspect_workbook(
             limit_bytes: limits.max_file_bytes,
         });
     }
+
+    // Archive preflight ------------------------------------------------------
+    // Run before calamine opens the package so entry-count and declared-size
+    // limits are checked first, and so the VBA entry is decompressed to a sink
+    // under a hard cap before calamine's unbounded reader can see it.
+    let preflight = preflight_archive(path, limits).map_err(|err| match err {
+        ArchiveError::ReadFailed { reason } => WorkbookError::ReadFailed {
+            path: path.to_path_buf(),
+            message: reason,
+        },
+        other => WorkbookError::ArchiveLimit {
+            path: path.to_path_buf(),
+            message: other.to_string(),
+        },
+    })?;
 
     let mut workbook: Sheets<_> =
         open_workbook_auto(path).map_err(|err| WorkbookError::ReadFailed {
@@ -362,32 +410,43 @@ pub fn inspect_workbook(
     }
 
     // VBA --------------------------------------------------------------------
-    let vba = match workbook.vba_project() {
-        Ok(None) => None,
-        Ok(Some(project)) => {
-            let names = project.get_module_names();
-            let truncated = names.len() > limits.max_vba_modules;
-            if truncated {
-                warnings.push(ExtractionWarning::VbaModulesTruncated {
-                    limit: limits.max_vba_modules,
-                });
-            }
-            let module_names: Vec<String> = names
-                .iter()
-                .take(limits.max_vba_modules)
-                .map(|name| (*name).to_string())
-                .collect();
-            Some(VbaProjectInfo {
-                module_count: names.len(),
-                module_names,
-            })
-        }
-        Err(err) => {
-            warnings.push(ExtractionWarning::VbaReadFailed {
-                reason: sanitize_reason(&err.to_string()),
-            });
+    let vba = match preflight.vba {
+        VbaPreflight::Absent => None,
+        VbaPreflight::TooLarge { limit_bytes } => {
+            warnings.push(ExtractionWarning::VbaProjectTooLarge { limit_bytes });
             None
         }
+        VbaPreflight::ReadFailed { reason } => {
+            warnings.push(ExtractionWarning::VbaReadFailed { reason });
+            None
+        }
+        VbaPreflight::Present { .. } => match workbook.vba_project() {
+            Ok(None) => None,
+            Ok(Some(project)) => {
+                let names = project.get_module_names();
+                let truncated = names.len() > limits.max_vba_modules;
+                if truncated {
+                    warnings.push(ExtractionWarning::VbaModulesTruncated {
+                        limit: limits.max_vba_modules,
+                    });
+                }
+                let module_names: Vec<String> = names
+                    .iter()
+                    .take(limits.max_vba_modules)
+                    .map(|name| (*name).to_string())
+                    .collect();
+                Some(VbaProjectInfo {
+                    module_count: names.len(),
+                    module_names,
+                })
+            }
+            Err(err) => {
+                warnings.push(ExtractionWarning::VbaReadFailed {
+                    reason: sanitize_reason(&err.to_string()),
+                });
+                None
+            }
+        },
     };
 
     Ok(WorkbookInspection {
@@ -416,22 +475,5 @@ fn map_visibility(visibility: SheetVisible) -> SheetVisibility {
         SheetVisible::Visible => SheetVisibility::Visible,
         SheetVisible::Hidden => SheetVisibility::Hidden,
         SheetVisible::VeryHidden => SheetVisibility::VeryHidden,
-    }
-}
-
-/// Bound and strip control characters from dependency error text before it is
-/// shown or stored. Workbook-controlled strings never pass through here, but
-/// parser errors can echo attribute values, so the output is kept short.
-fn sanitize_reason(reason: &str) -> String {
-    const MAX_CHARS: usize = 300;
-    let cleaned: String = reason
-        .chars()
-        .filter(|c| !c.is_control() || *c == ' ')
-        .take(MAX_CHARS)
-        .collect();
-    if reason.chars().count() > MAX_CHARS {
-        format!("{cleaned}…")
-    } else {
-        cleaned
     }
 }

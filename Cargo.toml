@@ -14,3 +14,7 @@ rust-version = "1.89"
 [workspace.dependencies]
 calamine = "0.40.0"
 formualizer-parse = "4.4.1"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = "0.11.3"
+zip = { version = "9.9.0", default-features = false, features = ["deflate"] }

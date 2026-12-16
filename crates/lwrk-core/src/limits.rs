@@ -1,4 +1,4 @@
-//! Resource limits applied while inspecting a workbook.
+//! Resource limits applied while inspecting a workbook and scanning a folder.
 //!
 //! These limits are guardrails, not a proof of bounded memory use. The
 //! underlying reader (calamine 0.40) performs its own allocation before this
@@ -25,6 +25,20 @@ pub struct AnalysisLimits {
     pub max_defined_names: usize,
     /// Maximum number of VBA modules whose names are read.
     pub max_vba_modules: usize,
+    /// Maximum number of entries in the workbook ZIP container. Checked
+    /// before the workbook parser opens the container.
+    pub max_archive_entries: usize,
+    /// Maximum sum of declared uncompressed entry sizes in the container.
+    pub max_archive_uncompressed_bytes: u64,
+    /// Maximum compression ratio (uncompressed / compressed) allowed for one
+    /// non-empty archive entry. A high ratio is a zip-bomb signal, not proof
+    /// of malice.
+    pub max_compression_ratio: u64,
+    /// Maximum bytes read from a `vbaProject.bin` entry during preflight. The
+    /// entry is decompressed to a sink under this cap before calamine is
+    /// allowed to parse it, so a lying central directory cannot force an
+    /// unbounded read.
+    pub max_vba_project_bytes: u64,
 }
 
 impl Default for AnalysisLimits {
@@ -36,6 +50,41 @@ impl Default for AnalysisLimits {
             max_formula_chars: 8_192,
             max_defined_names: 65_536,
             max_vba_modules: 512,
+            max_archive_entries: 20_000,
+            max_archive_uncompressed_bytes: 512 * 1024 * 1024,
+            max_compression_ratio: 1_000,
+            max_vba_project_bytes: 16 * 1024 * 1024,
+        }
+    }
+}
+
+/// Limits for a folder scan. These wrap per-workbook analysis limits.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScanLimits {
+    /// Maximum directory entries visited, including files and directories.
+    pub max_entries: usize,
+    /// Maximum supported workbook files collected for analysis.
+    pub max_files: usize,
+    /// Maximum directory depth below the selected root. Depth zero scans only
+    /// files directly inside the root.
+    pub max_depth: usize,
+    /// Maximum unsupported or skipped file records retained for the report.
+    pub max_recorded_skips: usize,
+    /// Maximum dependency-graph edges retained for the report.
+    pub max_graph_edges: usize,
+    /// Per-workbook limits.
+    pub analysis: AnalysisLimits,
+}
+
+impl Default for ScanLimits {
+    fn default() -> Self {
+        Self {
+            max_entries: 100_000,
+            max_files: 10_000,
+            max_depth: 32,
+            max_recorded_skips: 200,
+            max_graph_edges: 100_000,
+            analysis: AnalysisLimits::default(),
         }
     }
 }

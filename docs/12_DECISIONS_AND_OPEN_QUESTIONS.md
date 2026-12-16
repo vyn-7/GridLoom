@@ -156,10 +156,22 @@ distribution.
 ### Q-008 — VBA entry decompression limit
 
 `calamine::vba_project()` reads the whole `vbaProject.bin` ZIP entry into memory
-with no adapter-visible limit. Phase 2 must either pre-inspect the ZIP central
-directory with a size-capped reader or constrain scanning so a crafted archive
-cannot force unbounded allocation. Until then, file-size limits alone are not a
-sufficient answer for hostile `.xlsm` files.
+with no adapter-visible limit. Without mitigation, file-size limits alone are
+not a sufficient answer for hostile `.xlsm` files.
+
+**Status:** mitigated in Phase 2 (2026-12-16). `archive.rs` runs a read-only
+ZIP preflight before calamine opens a workbook: entry count, checked declared
+uncompressed total, per-entry compression ratio, and a capped decompression of
+`vbaProject.bin` entries to `io::sink()` (`max_vba_project_bytes` default
+16 MiB). Oversized or unreadable VBA entries are not handed to
+`vba_project()`; the workbook is marked partial with an explicit coverage note
+and `FILE.RESOURCE_LIMIT`/`ANALYSIS.FEATURE_UNINSPECTED` finding. Tests cover
+the VBA cap boundary, lying/oversized replacement entries, archive entry limit,
+declared-uncompressed boundary, and compression-ratio rejection. Residual risk:
+`ZipArchive::new` still parses the central directory after only the 64 MiB
+source-file cap, and non-VBA XML decompression is bounded by file-size and
+adapter iteration limits rather than a full streaming archive validator. See
+`docs/18_PHASE2_EVIDENCE.md`.
 
 ### Q-009 — Defined-name and local-name resolution
 
@@ -168,6 +180,40 @@ locals as named references. Phase 2 needs an explicit resolution policy that
 distinguishes workbook names, sheet-scoped names, local bindings, and unknown
 identifiers; unresolved names must stay unresolved rather than becoming graph
 edges.
+
+**Status:** policy implemented in Phase 2 (2026-12-16). A named reference that
+matches a defined name becomes an edge to a `defined_name` graph node marked
+**ambiguous** because its scope (workbook vs sheet or local binding) cannot be
+verified. A named reference with no matching defined name remains
+**unresolved** against an unresolved node (or partial-formula limitation), not
+a guessed cell. `LET`/`LAMBDA` local names keep the Phase 1 partial status and
+are aggregated into `ANALYSIS.FEATURE_UNINSPECTED`. Defined-name definitions
+are omitted from report JSON.
+
+## Phase 2 evidence (2026-12-16)
+
+Full details, limits, graph policy, and command results are recorded in
+`docs/18_PHASE2_EVIDENCE.md`.
+
+- Bounded folder traversal skips symlinks, enforces root containment, depth,
+  entry, file-count, skip-record, and graph-edge limits, and marks the scan
+  partial on any limit or skipped entry.
+- Per-file fingerprinting (streaming SHA-256 with a hard byte cap), read-only
+  calamine inspection, formula parsing, graph construction, findings, coverage
+  notes, and JSON report serialization are implemented in `lwrk-core`.
+- `lwrk-scan <folder>` emits deterministic pretty JSON; scanning `fixtures/`
+  produces `status: partial`, 13 candidate files (8 parsed, 3 partial, 2
+  failed), 1 unsupported file, 26 formulas (20 supported, 4 partial, 2
+  unresolved), an 80-node/54-edge graph, and 13 findings.
+- Report DTOs exclude raw formula text, VBA source, defined-name definitions,
+  absolute paths, and cell values; `scope` flags disclose this.
+- Finding rules implemented: `FILE.UNSUPPORTED_FORMAT`, `FILE.PARSE_FAILED`,
+  `FILE.RESOURCE_LIMIT`, `SHEET.HIDDEN`, `FORMULA.PARSE_UNRESOLVED`,
+  `LINK.EXTERNAL_REFERENCE`, `VBA.PRESENT`, `ANALYSIS.FEATURE_UNINSPECTED`.
+  `LINK.TARGET_MISSING` and `VBA.MISSING_REFERENCE` remain unimplemented
+  because calamine does not expose the needed evidence.
+- Report timestamps are intentionally omitted for deterministic output in
+  Phase 2; date fields belong to Phase 3 persistence / Phase 5 export.
 
 ## Change protocol
 

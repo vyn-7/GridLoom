@@ -1711,6 +1711,10 @@ version = "0.1.0"
 dependencies = [
  "calamine",
  "formualizer-parse",
+ "serde",
+ "serde_json",
+ "sha2",
+ "zip",
 ]
 
 [[package]]

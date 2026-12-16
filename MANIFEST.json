@@ -20,23 +20,48 @@
     },
     {
       "path": "Cargo.lock",
-      "bytes": 100807,
-      "sha256": "4cffa8c6ca2f1b02cd43be9e55600c4515ed9c164879f134c03ffef288b4e0f4"
+      "bytes": 100849,
+      "sha256": "0effba48479ba5b6bddde54ec8403a23b3e92b7cb69f054f3cb8b89222ca8c50"
     },
     {
       "path": "Cargo.toml",
-      "bytes": 436,
-      "sha256": "44df07b3073f8e3969ea8f44796daea31572dceaa6ae19b9213f39157eff4455"
+      "bytes": 608,
+      "sha256": "695a0bab53c17c86d61436d7c69a7f8b9726c31578079da89c803e8fb8f4fa71"
     },
     {
       "path": "README.md",
-      "bytes": 8526,
-      "sha256": "13b6d7169e4733c84c36849fa6d28ddab0f75f3ee6242fbbb634b751a66544b1"
+      "bytes": 10025,
+      "sha256": "f1fe8feef55c5c95ef67b9837fb3e31738f47ebc488718429c48aaca4359c02b"
     },
     {
       "path": "crates/lwrk-core/Cargo.toml",
-      "bytes": 408,
-      "sha256": "fb9a1da5d087416a6f83fb529c498f14b05e2fbb980024527f12300afac2f66a"
+      "bytes": 526,
+      "sha256": "5aab8493a8b486ecac3b32b22134490547e0e9a03802931f783e5305eddf7546"
+    },
+    {
+      "path": "crates/lwrk-core/src/archive.rs",
+      "bytes": 8522,
+      "sha256": "494c2e8efbc3a90be77546c28105828b76b45ffb80715c0e67e1a765a8ea6886"
+    },
+    {
+      "path": "crates/lwrk-core/src/bin/lwrk-scan.rs",
+      "bytes": 1422,
+      "sha256": "e429c13caa448a34788ebae7151876e61f27a91eefcca007cce2b94525e58329"
+    },
+    {
+      "path": "crates/lwrk-core/src/domain.rs",
+      "bytes": 7920,
+      "sha256": "bb27e8ebb2abaa07f08cd0c93b8acfa8bbf37dc0d280a9aa866b825b6a6f0604"
+    },
+    {
+      "path": "crates/lwrk-core/src/findings.rs",
+      "bytes": 16811,
+      "sha256": "f246902b271c0d0208b7be658195a63d3465f1dea281efcd257e1ef578b1c023"
+    },
+    {
+      "path": "crates/lwrk-core/src/fingerprint.rs",
+      "bytes": 4649,
+      "sha256": "8ea1cbde5f24f27ee548dba57d49703a3b8d1e6a1f056e7f7caa945eec61acd3"
     },
     {
       "path": "crates/lwrk-core/src/formula.rs",
@@ -44,24 +69,49 @@
       "sha256": "e6e9b6550a7c6dc63813e1452caeaa04396f74726d9390fd82a3d3ff68a966d5"
     },
     {
+      "path": "crates/lwrk-core/src/graph.rs",
+      "bytes": 29520,
+      "sha256": "a00ec6d764dd5085b6a5fc4f76c1cb32aa27bd5b878981fe29ab168224f30df5"
+    },
+    {
       "path": "crates/lwrk-core/src/lib.rs",
-      "bytes": 600,
-      "sha256": "817885af6d291b2f9845b94ae26bed1f42b29006a97217ad6bcf79bfa37622fe"
+      "bytes": 725,
+      "sha256": "4cce53e11b9c5ba858fe8b0c809890d23b0a0bf8754cfb8bae9b562f0d36e19e"
     },
     {
       "path": "crates/lwrk-core/src/limits.rs",
-      "bytes": 1608,
-      "sha256": "c3c2296c9d06e0201b9f28b02cda3ce8a44b2c8ab95f18ce42850598b1de9881"
+      "bytes": 3667,
+      "sha256": "f39018366bbdf1b5c4ae49a1c0654aa7cd75b1d0a5f93f4d5970f4713f14c444"
+    },
+    {
+      "path": "crates/lwrk-core/src/scan.rs",
+      "bytes": 33153,
+      "sha256": "59162387a81bb0644fd4f728f0576a22cf379f444614bb8ff331ffb24deb1f3f"
+    },
+    {
+      "path": "crates/lwrk-core/src/text.rs",
+      "bytes": 2662,
+      "sha256": "5342252237226f0c29ce4b4a62d728310219cebb89d68d4aed9c15de59899fc3"
+    },
+    {
+      "path": "crates/lwrk-core/src/traverse.rs",
+      "bytes": 11986,
+      "sha256": "52751f945d0945968ad88d6198d9e0ecfcd9dee0bc59f43b75f30c503ad330a5"
     },
     {
       "path": "crates/lwrk-core/src/workbook.rs",
-      "bytes": 13956,
-      "sha256": "7524a9df873750ab107219d4eaaa6502c6afd80c3a8a8874202f95c325d736da"
+      "bytes": 15493,
+      "sha256": "47f543175e72f52bd2576e8c66446041b3a7a31cb6425935c869e5ee8a9fa15b"
     },
     {
       "path": "crates/lwrk-core/tests/formula_coverage.rs",
       "bytes": 12940,
       "sha256": "a180e3358cf4661445fe4e24b81a85cf1abe269e8fe571bc5358ee834fb219d7"
+    },
+    {
+      "path": "crates/lwrk-core/tests/scan_pipeline.rs",
+      "bytes": 55777,
+      "sha256": "59121f9123319854810d9bcc79595fbd25c2bb29935670669ed56393bf04ea97"
     },
     {
       "path": "crates/lwrk-core/tests/workbook_extraction.rs",
@@ -95,18 +145,18 @@
     },
     {
       "path": "docs/03_ANALYSIS_ENGINE.md",
-      "bytes": 9292,
-      "sha256": "ad6359de426c95fc5b4df1b9643689a437e596b92a839882854dc6b4a0a26be5"
+      "bytes": 10726,
+      "sha256": "8d0f823f3d31e29a3e5b9f8ded23d914a04f1f4ab3211e52ab6427d909b5fb40"
     },
     {
       "path": "docs/04_SECURITY_AND_PRIVACY.md",
-      "bytes": 8750,
-      "sha256": "f823a95a4d54f81c2dd7cea071f3aa8ef1d2fd52facf8deb253569255b63c7d7"
+      "bytes": 12292,
+      "sha256": "5093f35c43d51a3aec45864b22865bafb0c808122bc97f70df0b6ca61446bbc1"
     },
     {
       "path": "docs/05_THREAT_MODEL.md",
-      "bytes": 4933,
-      "sha256": "41dae0192fda09775d003b8991a2a6f7d555f495c15b827e92f8cdc6ecf5bff1"
+      "bytes": 6217,
+      "sha256": "ffe8173949b9432c38d2a000baf602debecceddcfdfc907e6fecc0196d5f15fd"
     },
     {
       "path": "docs/06_UI_UX_SPEC.md",
@@ -125,8 +175,8 @@
     },
     {
       "path": "docs/09_IMPLEMENTATION_PLAN.md",
-      "bytes": 7088,
-      "sha256": "e0be45ce32f9059d6b8e7dce0cb14bc0e12128968e5d498ae208a99163a83a4c"
+      "bytes": 7300,
+      "sha256": "442fb26ea668f798ff6e365e3ef329a2ea6670711812397058d75594400bcfb4"
     },
     {
       "path": "docs/10_MARKET_VALIDATION.md",
@@ -140,13 +190,13 @@
     },
     {
       "path": "docs/12_DECISIONS_AND_OPEN_QUESTIONS.md",
-      "bytes": 9307,
-      "sha256": "1423b03f017932b6239c3fe7c666c62ac653fbfebd89a1f24ba9561ebd88b836"
+      "bytes": 12143,
+      "sha256": "396666b31412af7fd3f3473e84b294377c0562620d576d79680aa2915ba1e89f"
     },
     {
       "path": "docs/13_DEPENDENCY_AND_RESEARCH_NOTES.md",
-      "bytes": 6423,
-      "sha256": "d6924968b5ad796310a4b5c5ad61d92257bd064696b8cbd13b8a07a1e9f57504"
+      "bytes": 8395,
+      "sha256": "8737f4ffbe8d61d2370ae9b714a19991cc2b25b57f6647697fad270eb13117bf"
     },
     {
       "path": "docs/14_RELEASE_CHECKLIST.md",
@@ -155,8 +205,8 @@
     },
     {
       "path": "docs/15_PHASE0_PREFLIGHT.md",
-      "bytes": 11610,
-      "sha256": "106195a8bb74dbcdb922da1466b47c45239ebbea2d1c386faf1a7dbe909fbb20"
+      "bytes": 11992,
+      "sha256": "8487e4e15bf6a073f3a5f33cbb9fa5f9796f7298d640859445fa5ff688c417c4"
     },
     {
       "path": "docs/16_FORMULA_COVERAGE_MATRIX.md",
@@ -165,33 +215,43 @@
     },
     {
       "path": "docs/17_AI_USAGE_LOG.md",
-      "bytes": 3579,
-      "sha256": "4b19b6b80b66bef9503999307787aaaf26a7a1d2c198f3d9686c0378a3e4441f"
+      "bytes": 6715,
+      "sha256": "1186323f5a8717049e691b33c6757a17cb79e5c6c16c9c72a1263b5a9ae0acbf"
+    },
+    {
+      "path": "docs/18_PHASE2_EVIDENCE.md",
+      "bytes": 11344,
+      "sha256": "d10caab9d73c474e894cb3fba8973c4ca859345a2dce9bebb598441a9a93dd03"
     },
     {
       "path": "fixtures/NOTICE.md",
-      "bytes": 1697,
-      "sha256": "e1f330f7ee8ed68b64d4b9b4bf51fbf51e544e938c05b5bad7520f7e6d2145b3"
+      "bytes": 1951,
+      "sha256": "a886ea33a4f7fb555c0a89de0f01420a05238ed7343e98ab9f1ecc5702859c5d"
     },
     {
       "path": "fixtures/defined_names.xlsx",
       "bytes": 2148,
-      "sha256": "6610b4a5c83b3509ccbb93c777d25cb2a82d4b66f1cb49839dd8416590d88a93"
+      "sha256": "6531c1302f035c9f9189474802ae85229c44f7b12364dc25254af88790cd313f"
     },
     {
       "path": "fixtures/dynamic.xlsx",
       "bytes": 2043,
-      "sha256": "22cd449d91540b39c2892a0c8e865f1304c43930900ffdae4e332b2024adaf95"
+      "sha256": "f2634575d88cb5a8c06cfdf2daf7f5422e536ba472f9d4073b5d22227ad3ee77"
     },
     {
       "path": "fixtures/evil_strings.xlsx",
       "bytes": 2116,
-      "sha256": "b3f0521988e1ea32d709e6f6c84a15ff6c7512a7427c7230eb6dba83a41a5a63"
+      "sha256": "32b1d8e8baf79f10777507efb4142b90cd023d20e8131231c971efe6e2b3ae8e"
     },
     {
       "path": "fixtures/external_refs.xlsx",
       "bytes": 2017,
-      "sha256": "0bc74bff56abf5194b46111e7f8167fa7617e1663d55575dbe52a4f544982193"
+      "sha256": "a860061b24aae99bf9abb79aa265481c9f70bcfdcfa29641807e96f895dc6f76"
+    },
+    {
+      "path": "fixtures/legacy.xls",
+      "bytes": 73,
+      "sha256": "4116f1e6367919fd0a6dfd122db3ada6f365cbb442c188d8d74b015ec567998f"
     },
     {
       "path": "fixtures/malformed.xlsx",
@@ -201,32 +261,37 @@
     {
       "path": "fixtures/multi_sheet.xlsx",
       "bytes": 3730,
-      "sha256": "ccfb08dd56e567ae3d899041f0b53b7242779e3617b7df4ffc72c46188a3fed3"
+      "sha256": "8759bf252ad454ad8bcfd3fad519a30bb5020fe8a8b0612ea450240b70a5d993"
     },
     {
       "path": "fixtures/no_formulas.xlsx",
       "bytes": 2013,
-      "sha256": "f84050d8c4b388ba17a5d5143e4e16c1867b98c4c2726c0935fb689188900364"
+      "sha256": "233697796003a6c28d5a8ae0dfe1b255d5bf292fff932a5301670909329b6a14"
     },
     {
       "path": "fixtures/shared_formula.xlsx",
       "bytes": 2004,
-      "sha256": "da167f8815d2f18e9b795343aa841e732a0b91201a0b5d839597fd5176cd8336"
+      "sha256": "5f70abe4b65a0c8e3a021c18aba4561fba760c7bfbf2b7234187d7f3c976a04e"
     },
     {
       "path": "fixtures/simple.xlsx",
       "bytes": 2016,
-      "sha256": "0611609b1723c052497deabf8baf2d9b8e994fffa127c122cc41da5a5d816708"
+      "sha256": "1499c2013dc57179d2c857cfb1f4b4bf0a6a63690333909dff16a22f2720a652"
     },
     {
       "path": "fixtures/structured.xlsx",
       "bytes": 3143,
-      "sha256": "315a7b87c3a8e2825b2ef75342a96cfa523f37de7f47d0b7104979e2faa4f092"
+      "sha256": "6ac0217b0a839b442c0b561f6c62b63f45d258726a9046b68e7a47719b548e1a"
     },
     {
       "path": "fixtures/truncated.xlsx",
       "bytes": 0,
       "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "fixtures/unresolved_formula.xlsx",
+      "bytes": 1995,
+      "sha256": "4f505054344f7305f909de13481a1b5914693fad27322dd8fd1d1727d54a99da"
     },
     {
       "path": "fixtures/vba.xlsm",
@@ -360,8 +425,8 @@
     },
     {
       "path": "tools/generate_fixtures.py",
-      "bytes": 16961,
-      "sha256": "671187d8f9be58279b41196c0712a2592250dd41ac050dec526a9dcabe1089b4"
+      "bytes": 18238,
+      "sha256": "50b1276ca1d1a78754b22764711819c8d9c54c17abd172cb11ba0413b7fd128d"
     },
     {
       "path": "tsconfig.json",
@@ -374,5 +439,5 @@
       "sha256": "85f40ad7c90f3a1973c709067ce3ebdfea98dd6c5f321785895e3b2cf1dbf1c4"
     }
   ],
-  "note": "Repository manifest for the completed Phase 0/1 state: documentation pack, lwrk-core parser spike with fixtures/tests, and a verified minimal Tauri shell. Regenerate after intentional changes."
+  "note": "Repository manifest for the completed Phase 2 state: documentation pack, lwrk-core analysis core/scan pipeline with fixtures/tests, and a verified minimal Tauri shell. Regenerate after intentional changes."
 }
