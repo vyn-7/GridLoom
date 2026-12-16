@@ -2,7 +2,7 @@
 
 - **Date:** 2026-12-16
 - **Task:** Phase 0 (environment and repository preflight) and Phase 1 (workbook/parser spike) from `docs/09_IMPLEMENTATION_PLAN.md`.
-- **Status:** Phase 0 environment checks complete; Rust analysis core builds; **desktop shell build is blocked on missing Linux development headers that require root access.** Phase 1 parser spike is complete with passing tests.
+- **Status:** Phase 0 complete. Rust analysis core builds and passes tests; the minimal Tauri 2 desktop shell compiles, bundles, launches, and reaches the IPC boundary after the required Linux development packages were installed. Phase 1 parser spike is complete with passing tests.
 
 ## 1. Machine and OS
 
@@ -50,33 +50,41 @@ that prefix explicitly or expect the developer to add it to their shell.
 Checked against the official Tauri 2 prerequisites (Linux / Debian-Ubuntu)
 documented at <https://v2.tauri.app/start/prerequisites/>.
 
-| Package | Status |
-|---|---|
-| build-essential | installed |
-| curl / wget / file | installed |
-| libssl-dev | installed |
-| pkg-config | installed |
-| libwebkit2gtk-4.1-dev | **missing** |
-| libgtk-3-dev | **missing** |
-| libayatana-appindicator3-dev | **missing** |
-| librsvg2-dev | **missing** |
-| libxdo-dev | **missing** |
+| Package | Status before | Status now |
+|---|---|---|
+| build-essential | installed | installed |
+| curl / wget / file | installed | installed |
+| libssl-dev | installed | installed |
+| pkg-config | installed | installed |
+| libwebkit2gtk-4.1-dev | missing | **installed 2.52.6-0ubuntu0.24.04.2** |
+| libgtk-3-dev | missing | **installed 3.24.41-4ubuntu1.3** |
+| libayatana-appindicator3-dev | missing | **installed 0.5.93-1build3** |
+| librsvg2-dev | missing | **installed 2.58.0+dfsg-1ubuntu0.1** |
+| libxdo-dev | missing | **installed** |
 
-Runtime libraries such as `libwebkit2gtk-4.1-0` are present, but the `-dev`
-packages providing headers and `pkg-config` files are not. `pkg-config
---modversion webkit2gtk-4.1` fails. Therefore Tauri's Rust crates cannot compile
-on this machine yet.
-
-The documented command to unblock the desktop shell (requires the user's sudo
-password; no agent ran it):
+Initially the `-dev` packages providing headers and `pkg-config` files were
+absent even though the runtime libraries were present, so Tauri's Rust crates
+could not compile. After the user approved the OS-level change, the following
+was run (sudo authenticated once via the session's secret prompt; the password
+file was deleted immediately afterwards):
 
 ```sh
-sudo apt update
-sudo apt install libwebkit2gtk-4.1-dev libgtk-3-dev \
-  libayatana-appindicator3-dev librsvg2-dev libxdo-dev
+sudo apt-get update
+sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev \
+  libayatana-appindicator3-dev librsvg2-dev libxdo-dev \
+  build-essential curl wget file libssl-dev pkg-config
 ```
 
-Concrete failure reproduced on this machine:
+Verified afterwards:
+
+```text
+$ pkg-config --modversion webkit2gtk-4.1 glib-2.0 gtk+-3.0
+2.52.6
+2.80.0
+3.24.41
+```
+
+The original blocker failure is kept here for the record:
 
 ```text
 pkg-config exited with status code 1
@@ -85,10 +93,7 @@ Package 'glib-2.0', required by 'virtual:world', not found
 The system library `glib-2.0` required by crate `glib-sys` was not found.
 ```
 
-`cargo check -p lwrk-desktop` reaches this build-script failure; no further
-Rust compilation occurs. The frontend half of the shell builds normally (see
-section 7). This is an OS-level change and was **not** applied automatically.
-Until it is applied, no Tauri build is claimed.
+No system packages other than the Tauri prerequisites above were changed.
 
 ## 4. Verified upstream versions (2026-12-16)
 
@@ -169,7 +174,8 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 npm install
 npm run build
-cargo check -p lwrk-desktop   # expected to fail; see section 3
+cargo check -p lwrk-desktop
+npm run tauri build -- --debug
 ```
 
 | Command | Result |
@@ -180,7 +186,23 @@ cargo check -p lwrk-desktop   # expected to fail; see section 3
 | `npm install` | passed: 29 packages, 0 vulnerabilities reported |
 | `npm run build` (`tsc --noEmit && vite build`) | passed: TypeScript check clean, 18 modules transformed, `dist/` produced |
 | `cargo metadata --locked` | passed after lockfile update |
-| `cargo check -p lwrk-desktop` | **failed at `glib-sys` build script** because `glib-2.0` dev headers are absent (section 3) |
+| `cargo check -p lwrk-desktop` | passed after prerequisites were installed (finished in 1m 56s) |
+| `npm run tauri build -- --debug` | passed: debug binary built; 4 Linux bundles produced |
+| launch check (`timeout 8s ./target/debug/lwrk-desktop`) | stayed running for the full timeout with no stderr output (exit 124), so the window opened |
+| visual check (screenshot) | window rendered the status page and reported "IPC reachable. Static analysis only: yes." |
+
+Bundle artifacts produced by the debug build (not committed; `target/` is
+ignored):
+
+- `target/debug/bundle/deb/Legacy Workbook Rescue Kit_0.1.0_amd64.deb`
+- `target/debug/bundle/rpm/Legacy Workbook Rescue Kit-0.1.0-1.x86_64.rpm`
+- `target/debug/bundle/appimage/Legacy Workbook Rescue Kit_0.1.0_amd64.AppImage`
+- `target/debug/bundle/pacman/Legacy Workbook Rescue Kit_0.1.0_x86_64.tar.gz`
+
+The AppImage bundling step downloaded `AppRun` and `linuxdeploy` helpers from
+GitHub. That is a **build-time** action by the Tauri bundler, not runtime
+network access by the application. The analysis core still performs no network
+access.
 
 The workspace sets `default-members = ["crates/lwrk-core"]`, so plain `cargo
 test` and `cargo clippy` stay runnable without GUI system libraries. The
@@ -192,10 +214,9 @@ for every fixture except the intentionally invalid ones.
 
 ## 8. Known limitations recorded during the spike
 
-1. **Tauri desktop shell Rust build blocked.** The frontend builds and the
-   scaffold is committed, but the native shell cannot compile until the missing
-   `-dev` packages in section 3 are installed. No desktop run or bundle is
-   claimed.
+1. **The desktop shell is a skeleton only.** It compiles, bundles, launches, and
+   proves the typed IPC boundary, but it has no scan workflow, file picker,
+   persistence, or report UI. Those remain later phases.
 2. **`calamine::vba_project()` reads the whole `vbaProject.bin` entry into memory
    with no adapter-visible limit.** Our file-size limit bounds the compressed
    file, not decompressed growth. Phase 2 must address this (pre-scan the ZIP
@@ -217,13 +238,12 @@ for every fixture except the intentionally invalid ones.
 
 ## 9. Next smallest task
 
-Install the missing system packages in section 3, then verify the desktop shell:
+Phase 0 and Phase 1 are complete. Start Phase 2 (domain model and bounded scan
+pipeline), including the ZIP pre-scan fix for item 2 above. Do not begin Phase 4
+UI work before the Phase 2 core has deterministic fixture-folder results.
 
-```sh
-npm run tauri build -- --debug
-```
+Phase 0 exit evidence on this machine:
 
-Record whether the build reaches a runnable window, then close Phase 0. After
-that, start Phase 2 (domain model and bounded scan pipeline), including the ZIP
-pre-scan fix for item 2 above. Do not begin Phase 4 UI work before the Phase 2
-core has deterministic fixture-folder results.
+- the native binary `target/debug/lwrk-desktop` builds and launches;
+- the status page reaches the `app_info` command and displays "IPC reachable";
+- the Tauri bundler produced `.deb`, `.rpm`, AppImage, and pacman artifacts.

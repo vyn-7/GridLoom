@@ -27,23 +27,32 @@ responsible for understanding and defending every part of the code.
   - Initial workbook adapter produced an unused-variable warning; simplified.
   - `cargo fmt` reformatted the new code before the final test run.
 - **Rejected / not done:**
-  - No Tauri desktop build: system `-dev` packages are missing and installing
-    them requires the user's sudo password, so no build success is claimed.
-  - No SQLite, UI, report export, graph, or scan pipeline yet (Phase 2+).
+  - No SQLite, product UI, report export, graph, or scan pipeline yet (Phase 2+).
   - No live workbook or customer data was used.
 - **Tests actually run:** `cargo fmt --all`, `cargo clippy --all-targets -- -D
   warnings`, `cargo test` (26 formula tests, 16 workbook tests; all passed),
   `npm install`, `npm run build` (TypeScript + Vite passed),
-  `cargo check -p lwrk-desktop` (failed at `glib-sys` because system `-dev`
-  packages are absent).
+  `cargo check -p lwrk-desktop` (passed after prerequisites were installed),
+  `npm run tauri build -- --debug` (passed, 4 Linux bundles), and an 8-second
+  launch smoke test with a screenshot check.
 - **Desktop scaffold added after the first commit:** minimal Tauri 2 shell
   (`src-tauri/`), one typed `app_info` command, strict CSP plus a dev CSP,
   `core:default`-only capability, generated PNG icons, and a one-page React
-  skeleton. The native build remains unverified until the user installs the
-  documented apt packages.
+  skeleton.
+- **System prerequisite install (user-approved):** after the user chose to
+  install the Tauri prerequisites, sudo was authenticated through a one-time
+  secret prompt (password file deleted immediately after use). The agent ran
+  `apt-get install` for the documented packages and changed nothing else.
+- **Native build verified afterwards:** `cargo check -p lwrk-desktop` passed;
+  `npm run tauri build -- --debug` produced `.deb`, `.rpm`, AppImage, and
+  pacman bundles; the binary ran for the 8-second smoke test and a screenshot
+  confirmed the window rendered with "IPC reachable. Static analysis only:
+  yes." The screenshot was kept in `/tmp/opencode/` only, not committed,
+  because it captured the user's desktop.
 - **Environment changes:** user-local rustup toolchain at `~/.rustup` and
-  `~/.cargo`; `rustfmt` and `clippy` components added. No system packages were
-  installed by the agent.
+  `~/.cargo`; `rustfmt` and `clippy` components added. With explicit user
+  approval, the Tauri Linux prerequisite packages were installed via `apt-get`;
+  no other system packages were touched.
 - **Known AI-introduced risks to review:** recursive AST walk depth (bounded by
   the parser's default 256-node height); reliance on calamine's internal shared
   formula translation; resource limits that do not yet bound calamine's own

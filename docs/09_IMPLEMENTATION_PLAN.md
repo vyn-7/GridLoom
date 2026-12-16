@@ -6,6 +6,8 @@ Implement vertical slices. The first objective is not to create the entire produ
 
 ## Phase 0 — environment and repository preflight
 
+**Status:** complete 2026-12-16. Evidence: `docs/15_PHASE0_PREFLIGHT.md`.
+
 ### Tasks
 
 1. Inspect the current repository and do not overwrite an existing project.
@@ -22,6 +24,11 @@ Implement vertical slices. The first objective is not to create the entire produ
 - No business logic or large UI has been added yet.
 
 ## Phase 1 — workbook/parser spike
+
+**Status:** complete 2026-12-16 against synthetic fixtures. Evidence:
+`docs/15_PHASE0_PREFLIGHT.md`, `docs/16_FORMULA_COVERAGE_MATRIX.md`, and the
+tests in `crates/lwrk-core/tests/`. Real-world workbook coverage is still
+unverified.
 
 ### Tasks
 

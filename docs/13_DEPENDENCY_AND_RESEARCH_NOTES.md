@@ -50,9 +50,9 @@ Review the `bundled` feature and target platform behavior. Verify license and bu
 |---|---|---|---|---|---|
 | calamine | 0.40.0 | MIT | <https://github.com/tafia/calamine>, published 2026-12-07, MSRV 1.89 | Sheets, visibility, defined names, formula text (shared formulas translated), VBA module names | No external-link part API; no defined-name scope; VBA entry read is not size-capped; hostile-archive memory not proven bounded |
 | formualizer-parse | 4.4.1 | MIT OR Apache-2.0 | <https://github.com/McBorisson/Excel-formualizer>, published 2026-12-10 | Parse-only AST/reference extraction; no evaluation linked | `INDIRECT` unresolved; `LET`/`LAMBDA` scope absent; locale separators rejected |
-| Tauri | 2.13.1 (planned) | Apache-2.0 OR MIT | <https://crates.io/crates/tauri>, MSRV 1.92 | Not yet built on this machine | Requires missing Linux `-dev` packages |
-| tauri-cli | 2.13.1 (planned) | Apache-2.0 OR MIT | crates.io | Not yet built | System prerequisites outstanding |
-| @tauri-apps/api | 2.13.0 (planned) | Apache-2.0 OR MIT | npm registry | Not yet built | — |
+| Tauri | 2.13.1 (built) | Apache-2.0 OR MIT | <https://crates.io/crates/tauri>, MSRV 1.92 | Debug build, 4 bundles, launch and IPC verified 2026-12-16 | Requires Linux `-dev` packages (now installed on this machine) |
+| tauri-cli | 2.13.1 (used) | Apache-2.0 OR MIT | crates.io | `npm run tauri build -- --debug` succeeded | System prerequisites needed |
+| @tauri-apps/api | 2.13.0 (built) | Apache-2.0 OR MIT | npm registry | `app_info` invoke succeeded in the running window | — |
 | Vite | 8.4.4 (planned) | MIT | npm registry; Node ^20.19.0 or >=22.12.0 | — | Node 24.22.3 satisfies |
 | React | 19.3.1 (planned) | MIT | npm registry | — | — |
 

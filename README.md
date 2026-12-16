@@ -1,9 +1,10 @@
 # Legacy Workbook Rescue Kit
 
-**Project status:** Phase 0/1 parser spike implemented and tested; the desktop
-shell and product UI are **not** built yet. See
+**Project status:** Phase 0 environment/build shell and Phase 1 parser spike are
+complete and verified on Linux. The product screens, scan pipeline, and reports
+are **not** built yet. See
 [`docs/15_PHASE0_PREFLIGHT.md`](docs/15_PHASE0_PREFLIGHT.md) for verified
-environment details and the current build blocker.  
+environment details, build results, and remaining limitations.  
 **Product type:** local-first desktop application.  
 **Primary users:** people responsible for important, poorly documented Excel workbooks.  
 **Working principle:** inspect the workbook, expose evidence, preserve the original, and clearly state what could not be inspected.
@@ -57,7 +58,7 @@ Exact crate/npm versions are intentionally not frozen in prose. The implementati
 
 Implementation evidence from the Phase 0/1 spike:
 
-- [`docs/15_PHASE0_PREFLIGHT.md`](docs/15_PHASE0_PREFLIGHT.md) — environment, versions, blocker, commands run.
+- [`docs/15_PHASE0_PREFLIGHT.md`](docs/15_PHASE0_PREFLIGHT.md) — environment, versions, native build results, commands run.
 - [`docs/16_FORMULA_COVERAGE_MATRIX.md`](docs/16_FORMULA_COVERAGE_MATRIX.md) — tested formula coverage and limits.
 - [`docs/17_AI_USAGE_LOG.md`](docs/17_AI_USAGE_LOG.md) — AI assistance disclosure.
 
@@ -69,8 +70,8 @@ The initial scope does **not** include automatic workbook repair, macro executio
 
 ## Current repository state (2026-12-16)
 
-Only the Phase 0/1 parser spike exists. There is no SQLite schema, scan
-pipeline, report export, or desktop UI yet.
+Only the Phase 0/1 parser spike and the minimal desktop shell exist. There is
+no SQLite schema, scan pipeline, report export, or product UI yet.
 
 ```text
 Cargo.toml                  Rust workspace (committed Cargo.lock)
@@ -80,8 +81,8 @@ crates/lwrk-core/           Tauri-independent analysis core
   tests/                    extraction and formula coverage tests
 fixtures/                   synthetic .xlsx/.xlsm test data + NOTICE
 tools/generate_fixtures.py  reproducible fixture generator
-src-tauri/                  minimal Tauri 2 shell (native build blocked)
-src/                        minimal React/Vite skeleton (frontend builds)
+src-tauri/                  minimal Tauri 2 shell (builds; one IPC command)
+src/                        minimal React/Vite skeleton (builds)
 ```
 
 Development commands:
@@ -91,18 +92,17 @@ export PATH="$HOME/.cargo/bin:$PATH"   # user-local rustup this machine
 cargo fmt --all
 cargo clippy --all-targets -- -D warnings
 cargo test                             # default member: lwrk-core
-cargo check -p lwrk-desktop            # requires the system packages below
+cargo check -p lwrk-desktop            # native shell
 python3 tools/generate_fixtures.py     # regenerate synthetic fixtures
 npm install
 npm run build                          # TypeScript + Vite frontend build
-npm run tauri build -- --debug         # requires the system packages below
+npm run tauri build -- --debug         # desktop binary + Linux bundles
 ```
 
-Desktop shell blocker: `libwebkit2gtk-4.1-dev`, `libgtk-3-dev`,
-`libayatana-appindicator3-dev`, `librsvg2-dev`, and `libxdo-dev` are not
-installed. Installing them requires sudo and is documented in
-`docs/15_PHASE0_PREFLIGHT.md`. The frontend builds; the native shell does not
-compile yet, and no Tauri build is claimed until that is resolved.
+Desktop shell verified: `cargo check -p lwrk-desktop` and `npm run tauri build
+-- --debug` pass after installing the documented Tauri prerequisites. The debug
+binary launches, renders the status page, and reaches the `app_info` IPC
+command. Bundles are written under `target/debug/bundle/` (ignored by git).
 
 ## Development status and toolchain
 

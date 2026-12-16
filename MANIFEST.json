@@ -30,8 +30,8 @@
     },
     {
       "path": "README.md",
-      "bytes": 8479,
-      "sha256": "8409ee01498403ffc21f75f37d97209533c3e0500c9a76ef989ef19289d1b602"
+      "bytes": 8526,
+      "sha256": "13b6d7169e4733c84c36849fa6d28ddab0f75f3ee6242fbbb634b751a66544b1"
     },
     {
       "path": "crates/lwrk-core/Cargo.toml",
@@ -125,8 +125,8 @@
     },
     {
       "path": "docs/09_IMPLEMENTATION_PLAN.md",
-      "bytes": 6779,
-      "sha256": "b77d184586b6aa93e3c4779155560da06042c3e1f4aeeecf7023ffd05b0e1f07"
+      "bytes": 7088,
+      "sha256": "e0be45ce32f9059d6b8e7dce0cb14bc0e12128968e5d498ae208a99163a83a4c"
     },
     {
       "path": "docs/10_MARKET_VALIDATION.md",
@@ -145,8 +145,8 @@
     },
     {
       "path": "docs/13_DEPENDENCY_AND_RESEARCH_NOTES.md",
-      "bytes": 6317,
-      "sha256": "4bc0acdc20e736df30328864b70e349d74dd71951982ed89b6185aac76af770e"
+      "bytes": 6423,
+      "sha256": "d6924968b5ad796310a4b5c5ad61d92257bd064696b8cbd13b8a07a1e9f57504"
     },
     {
       "path": "docs/14_RELEASE_CHECKLIST.md",
@@ -155,8 +155,8 @@
     },
     {
       "path": "docs/15_PHASE0_PREFLIGHT.md",
-      "bytes": 10328,
-      "sha256": "3b6e8e098600c565cdacedda90b2b286e2f0eddc6eb86043b23be25a0aa33b6c"
+      "bytes": 11610,
+      "sha256": "106195a8bb74dbcdb922da1466b47c45239ebbea2d1c386faf1a7dbe909fbb20"
     },
     {
       "path": "docs/16_FORMULA_COVERAGE_MATRIX.md",
@@ -165,8 +165,8 @@
     },
     {
       "path": "docs/17_AI_USAGE_LOG.md",
-      "bytes": 2903,
-      "sha256": "a4cf115dfbba84a14b2e2439937682b474ef13f705779f228ba84d80a5c26059"
+      "bytes": 3579,
+      "sha256": "4b19b6b80b66bef9503999307787aaaf26a7a1d2c198f3d9686c0378a3e4441f"
     },
     {
       "path": "fixtures/NOTICE.md",
@@ -284,6 +284,26 @@
       "sha256": "99dd1b6387a93ba9880fde1e1d2e5fda810e8558160c55cee8680240b4ad5f89"
     },
     {
+      "path": "src-tauri/gen/schemas/acl-manifests.json",
+      "bytes": 69826,
+      "sha256": "24ed7f2dc30dd184de34c4a542317eb9a610a04ff4c545f3b7e2e6df1d8410a0"
+    },
+    {
+      "path": "src-tauri/gen/schemas/capabilities.json",
+      "bytes": 224,
+      "sha256": "79bd654618c2565e06992e10050e13b2202991b6ffe613d54d5ee7ed6b76edce"
+    },
+    {
+      "path": "src-tauri/gen/schemas/desktop-schema.json",
+      "bytes": 121966,
+      "sha256": "22a59fe7bec70a30c0c1f20bd5bf5f0bf0ad48ab8b9d69247284fa3ec2b0b106"
+    },
+    {
+      "path": "src-tauri/gen/schemas/linux-schema.json",
+      "bytes": 121966,
+      "sha256": "22a59fe7bec70a30c0c1f20bd5bf5f0bf0ad48ab8b9d69247284fa3ec2b0b106"
+    },
+    {
       "path": "src-tauri/icons/128x128.png",
       "bytes": 3056,
       "sha256": "2430db596c42cf8ec358e9fc4e62d266cb3680021d9818965858abaaf5a66596"
@@ -354,5 +374,5 @@
       "sha256": "85f40ad7c90f3a1973c709067ce3ebdfea98dd6c5f321785895e3b2cf1dbf1c4"
     }
   ],
-  "note": "Repository manifest for the Phase 0/1 state: documentation pack, lwrk-core parser spike with fixtures/tests, and the minimal Tauri shell scaffold. Regenerate after intentional changes."
+  "note": "Repository manifest for the completed Phase 0/1 state: documentation pack, lwrk-core parser spike with fixtures/tests, and a verified minimal Tauri shell. Regenerate after intentional changes."
 }
