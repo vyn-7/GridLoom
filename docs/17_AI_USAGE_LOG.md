@@ -32,7 +32,15 @@ responsible for understanding and defending every part of the code.
   - No SQLite, UI, report export, graph, or scan pipeline yet (Phase 2+).
   - No live workbook or customer data was used.
 - **Tests actually run:** `cargo fmt --all`, `cargo clippy --all-targets -- -D
-  warnings`, `cargo test` (26 formula tests, 16 workbook tests; all passed).
+  warnings`, `cargo test` (26 formula tests, 16 workbook tests; all passed),
+  `npm install`, `npm run build` (TypeScript + Vite passed),
+  `cargo check -p lwrk-desktop` (failed at `glib-sys` because system `-dev`
+  packages are absent).
+- **Desktop scaffold added after the first commit:** minimal Tauri 2 shell
+  (`src-tauri/`), one typed `app_info` command, strict CSP plus a dev CSP,
+  `core:default`-only capability, generated PNG icons, and a one-page React
+  skeleton. The native build remains unverified until the user installs the
+  documented apt packages.
 - **Environment changes:** user-local rustup toolchain at `~/.rustup` and
   `~/.cargo`; `rustfmt` and `clippy` components added. No system packages were
   installed by the agent.

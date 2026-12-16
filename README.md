@@ -80,7 +80,8 @@ crates/lwrk-core/           Tauri-independent analysis core
   tests/                    extraction and formula coverage tests
 fixtures/                   synthetic .xlsx/.xlsm test data + NOTICE
 tools/generate_fixtures.py  reproducible fixture generator
-src-tauri/, src/            not created; blocked on Linux -dev packages
+src-tauri/                  minimal Tauri 2 shell (native build blocked)
+src/                        minimal React/Vite skeleton (frontend builds)
 ```
 
 Development commands:
@@ -89,14 +90,19 @@ Development commands:
 export PATH="$HOME/.cargo/bin:$PATH"   # user-local rustup this machine
 cargo fmt --all
 cargo clippy --all-targets -- -D warnings
-cargo test
+cargo test                             # default member: lwrk-core
+cargo check -p lwrk-desktop            # requires the system packages below
 python3 tools/generate_fixtures.py     # regenerate synthetic fixtures
+npm install
+npm run build                          # TypeScript + Vite frontend build
+npm run tauri build -- --debug         # requires the system packages below
 ```
 
 Desktop shell blocker: `libwebkit2gtk-4.1-dev`, `libgtk-3-dev`,
 `libayatana-appindicator3-dev`, `librsvg2-dev`, and `libxdo-dev` are not
 installed. Installing them requires sudo and is documented in
-`docs/15_PHASE0_PREFLIGHT.md`. No Tauri build is claimed until that is done.
+`docs/15_PHASE0_PREFLIGHT.md`. The frontend builds; the native shell does not
+compile yet, and no Tauri build is claimed until that is resolved.
 
 ## Development status and toolchain
 

@@ -76,19 +76,32 @@ sudo apt install libwebkit2gtk-4.1-dev libgtk-3-dev \
   libayatana-appindicator3-dev librsvg2-dev libxdo-dev
 ```
 
-This is an OS-level change and was **not** applied automatically. Until it is
-applied, the `src-tauri` desktop shell remains unbuilt and no Tauri build is
-claimed.
+Concrete failure reproduced on this machine:
+
+```text
+pkg-config exited with status code 1
+> PKG_CONFIG_ALLOW_SYSTEM_CFLAGS=1 pkg-config --libs --cflags glib-2.0 'glib-2.0 >= 2.70'
+Package 'glib-2.0', required by 'virtual:world', not found
+The system library `glib-2.0` required by crate `glib-sys` was not found.
+```
+
+`cargo check -p lwrk-desktop` reaches this build-script failure; no further
+Rust compilation occurs. The frontend half of the shell builds normally (see
+section 7). This is an OS-level change and was **not** applied automatically.
+Until it is applied, no Tauri build is claimed.
 
 ## 4. Verified upstream versions (2026-12-16)
 
 | Dependency | Version | License | MSRV | Verification |
 |---|---|---|---|---|
-| Tauri | 2.13.1 | Apache-2.0 OR MIT | 1.92 | crates.io metadata; current version at time of check |
+| Tauri | 2.13.1 | Apache-2.0 OR MIT | 1.92 | crates.io metadata; current stable at time of check |
+| tauri-build | 2.8.1 | Apache-2.0 OR MIT | — | crates.io metadata; `tauri-build` is versioned on a different line than `tauri` and has no 2.13.x release |
 | tauri-cli | 2.13.1 | Apache-2.0 OR MIT | — | crates.io metadata |
 | @tauri-apps/api | 2.13.0 | Apache-2.0 OR MIT | — | npm registry |
+| @tauri-apps/cli | 2.13.1 | Apache-2.0 OR MIT | — | npm registry |
 | Vite | 8.4.4 | MIT | Node ^20.19.0 or >=22.12.0 | npm registry; Node 24.22.3 satisfies |
 | React | 19.3.1 | MIT | — | npm registry |
+| TypeScript | 7.0.2 | Apache-2.0 | Node >=16.20.0 | npm registry |
 | calamine | 0.40.0 | MIT | 1.89 | crates.io metadata; released 2026-12-07 |
 | formualizer-parse | 4.4.1 | MIT OR Apache-2.0 | not declared | crates.io metadata; released 2026-12-10 |
 
@@ -121,7 +134,7 @@ distribution.
 ## 6. What was built
 
 ```text
-Cargo.toml                      workspace
+Cargo.toml                      workspace (lwrk-core + lwrk-desktop)
 Cargo.lock                      resolved Rust versions
 crates/lwrk-core/               Tauri-independent analysis core
   src/lib.rs
@@ -132,9 +145,21 @@ crates/lwrk-core/               Tauri-independent analysis core
   tests/workbook_extraction.rs  16 extraction tests
 fixtures/                       synthetic workbooks + one vendored MIT fixture
 tools/generate_fixtures.py      reproducible fixture generator (stdlib only)
+src-tauri/                      minimal Tauri 2 shell
+  src/lib.rs                    app_info IPC command, no product logic
+  src/main.rs
+  tauri.conf.json               strict CSP, dev CSP for Vite HMR
+  capabilities/default.json     core:default only; no fs/shell/dialog grants
+  icons/                        generated flat PNG icons
+src/                            minimal React 19 skeleton (one status page)
+  main.tsx, App.tsx, styles.css
+index.html, vite.config.ts, tsconfig.json, package.json
+package-lock.json               committed npm lockfile
 ```
 
-The core has no Tauri, SQLite, network, shell, or report dependencies.
+The core has no Tauri, SQLite, network, shell, or report dependencies. The
+desktop shell currently exposes one typed command (`app_info`) so the IPC
+boundary can be verified; it has no scan, file-dialog, or report features yet.
 
 ## 7. Commands run and results
 
@@ -142,6 +167,9 @@ The core has no Tauri, SQLite, network, shell, or report dependencies.
 cargo fmt --all
 cargo clippy --all-targets -- -D warnings
 cargo test
+npm install
+npm run build
+cargo check -p lwrk-desktop   # expected to fail; see section 3
 ```
 
 | Command | Result |
@@ -149,6 +177,14 @@ cargo test
 | `cargo fmt --all` | passed (no output) |
 | `cargo clippy --all-targets -- -D warnings` | passed, 0 warnings |
 | `cargo test` | passed: 26 formula tests + 16 workbook tests, 0 failed |
+| `npm install` | passed: 29 packages, 0 vulnerabilities reported |
+| `npm run build` (`tsc --noEmit && vite build`) | passed: TypeScript check clean, 18 modules transformed, `dist/` produced |
+| `cargo metadata --locked` | passed after lockfile update |
+| `cargo check -p lwrk-desktop` | **failed at `glib-sys` build script** because `glib-2.0` dev headers are absent (section 3) |
+
+The workspace sets `default-members = ["crates/lwrk-core"]`, so plain `cargo
+test` and `cargo clippy` stay runnable without GUI system libraries. The
+desktop crate is built explicitly with `-p lwrk-desktop`.
 
 Fixture hashes were recorded before and after the test run. The
 `source_bytes_are_unchanged_after_inspection` test also verifies byte equality
@@ -156,7 +192,10 @@ for every fixture except the intentionally invalid ones.
 
 ## 8. Known limitations recorded during the spike
 
-1. **Tauri desktop shell not built.** Blocked by missing `-dev` packages (section 3).
+1. **Tauri desktop shell Rust build blocked.** The frontend builds and the
+   scaffold is committed, but the native shell cannot compile until the missing
+   `-dev` packages in section 3 are installed. No desktop run or bundle is
+   claimed.
 2. **`calamine::vba_project()` reads the whole `vbaProject.bin` entry into memory
    with no adapter-visible limit.** Our file-size limit bounds the compressed
    file, not decompressed growth. Phase 2 must address this (pre-scan the ZIP
@@ -178,8 +217,13 @@ for every fixture except the intentionally invalid ones.
 
 ## 9. Next smallest task
 
-Complete Phase 0's desktop-shell exit criterion after the system prerequisites
-are installed: scaffold the minimal Tauri 2 + React/Vite shell, run
-`npm run build` and `cargo build` (or `npm run tauri build -- --debug`), and
-record the result. Then proceed to Phase 2 (domain model and bounded scan
-pipeline), including the ZIP pre-scan fix for item 2 above.
+Install the missing system packages in section 3, then verify the desktop shell:
+
+```sh
+npm run tauri build -- --debug
+```
+
+Record whether the build reaches a runnable window, then close Phase 0. After
+that, start Phase 2 (domain model and bounded scan pipeline), including the ZIP
+pre-scan fix for item 2 above. Do not begin Phase 4 UI work before the Phase 2
+core has deterministic fixture-folder results.

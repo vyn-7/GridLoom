@@ -4,6 +4,11 @@
   "updated": "2026-12-16",
   "files": [
     {
+      "path": ".gitignore",
+      "bytes": 204,
+      "sha256": "466c5f472c6cf94b88406d1e028474cdc450d200c4f9df61a68c010cc04e2731"
+    },
+    {
       "path": "AGENTS.md",
       "bytes": 8896,
       "sha256": "c4877ce3aeb65d4f2ad0490d57893aae95d9b1a9a92b1c6550a05d70eaa7c7cc"
@@ -15,18 +20,18 @@
     },
     {
       "path": "Cargo.lock",
-      "bytes": 15140,
-      "sha256": "c111c6762f8d99056b2332e55677b3fde90e51e57a6c3040047c3feb5bd1fe56"
+      "bytes": 100807,
+      "sha256": "4cffa8c6ca2f1b02cd43be9e55600c4515ed9c164879f134c03ffef288b4e0f4"
     },
     {
       "path": "Cargo.toml",
-      "bytes": 226,
-      "sha256": "90a85b67959637af1584e3d5d78e0a545ac11387e1c5f5faea25a4092266a17f"
+      "bytes": 436,
+      "sha256": "44df07b3073f8e3969ea8f44796daea31572dceaa6ae19b9213f39157eff4455"
     },
     {
       "path": "README.md",
-      "bytes": 8042,
-      "sha256": "0cbc6f3eda9c31730b00eec8ba472f277b05dbcf0ed428bb49c590eeaaa357b1"
+      "bytes": 8479,
+      "sha256": "8409ee01498403ffc21f75f37d97209533c3e0500c9a76ef989ef19289d1b602"
     },
     {
       "path": "crates/lwrk-core/Cargo.toml",
@@ -150,8 +155,8 @@
     },
     {
       "path": "docs/15_PHASE0_PREFLIGHT.md",
-      "bytes": 7970,
-      "sha256": "5ba2c123b97082b369be423de4aa7faa31ef5ca229072f897a6e2be77d63e017"
+      "bytes": 10328,
+      "sha256": "3b6e8e098600c565cdacedda90b2b286e2f0eddc6eb86043b23be25a0aa33b6c"
     },
     {
       "path": "docs/16_FORMULA_COVERAGE_MATRIX.md",
@@ -160,8 +165,8 @@
     },
     {
       "path": "docs/17_AI_USAGE_LOG.md",
-      "bytes": 2413,
-      "sha256": "ea2bd0d19f2ef90d5dc3303108e230ca3c3f306090b5dd54ebdd70343df4ecbf"
+      "bytes": 2903,
+      "sha256": "a4cf115dfbba84a14b2e2439937682b474ef13f705779f228ba84d80a5c26059"
     },
     {
       "path": "fixtures/NOTICE.md",
@@ -229,10 +234,125 @@
       "sha256": "2fe9f89f4a969658c1e3f9b0e8c70ccb155840aa6ee1bad6b15df603f41da1c0"
     },
     {
+      "path": "index.html",
+      "bytes": 313,
+      "sha256": "2cff4a0a6002b5b387e6cb05ddfd7bf2f5ccd5f6144e12146bb30fd0f399b4c6"
+    },
+    {
+      "path": "package-lock.json",
+      "bytes": 50505,
+      "sha256": "7c9a3dc316feb6aa246521ce2288629873b9a49fed38020a11a917bd83345f83"
+    },
+    {
+      "path": "package.json",
+      "bytes": 660,
+      "sha256": "47503d6e0e1251f3cac501b485c1d4c655f3a36329f18041b0004d0bbf97dcb5"
+    },
+    {
+      "path": "src/App.tsx",
+      "bytes": 2359,
+      "sha256": "6836c1fe0f25754bcb696d4dd8277e81f779c318955d2c5db8091a0db5b6360d"
+    },
+    {
+      "path": "src/main.tsx",
+      "bytes": 340,
+      "sha256": "6e80d1d8dc6e1d40d25cd764fdc3b7db1cc6dcef50e6c6e215835092f35137cb"
+    },
+    {
+      "path": "src/styles.css",
+      "bytes": 1941,
+      "sha256": "788efc564f62647eb3a0714657819b6aa8e7436be47149bda8df8dea9097c465"
+    },
+    {
+      "path": "src/vite-env.d.ts",
+      "bytes": 38,
+      "sha256": "65996936fbb042915f7b74a200fcdde7e410f32a669b1ab9597cfaa4b0faddb5"
+    },
+    {
+      "path": "src-tauri/Cargo.toml",
+      "bytes": 430,
+      "sha256": "8eb2f130652dc54c589caa20fc7c4dae5f7c95efeb476dadafb0f6d39beed760"
+    },
+    {
+      "path": "src-tauri/build.rs",
+      "bytes": 39,
+      "sha256": "487059eaf8a947b80f20a9aacac038a5047b2ad69d2401b827376c67d6fe847f"
+    },
+    {
+      "path": "src-tauri/capabilities/default.json",
+      "bytes": 268,
+      "sha256": "99dd1b6387a93ba9880fde1e1d2e5fda810e8558160c55cee8680240b4ad5f89"
+    },
+    {
+      "path": "src-tauri/icons/128x128.png",
+      "bytes": 3056,
+      "sha256": "2430db596c42cf8ec358e9fc4e62d266cb3680021d9818965858abaaf5a66596"
+    },
+    {
+      "path": "src-tauri/icons/128x128@2x.png",
+      "bytes": 5175,
+      "sha256": "17ad23a0fc3540be5f21553210821c536aa2ef1b92bcd6486184997b87f42d24"
+    },
+    {
+      "path": "src-tauri/icons/32x32.png",
+      "bytes": 1171,
+      "sha256": "a312466d7e23623e1b6ce46dc027c2975ce40320cf6865d2441aa1d0b047c39d"
+    },
+    {
+      "path": "src-tauri/icons/Square150x150Logo.png",
+      "bytes": 3846,
+      "sha256": "37caf1ca50a0e6bde2dad90e5b4ae95029b158fa89c675a6a550b339d75be556"
+    },
+    {
+      "path": "src-tauri/icons/Square310x310Logo.png",
+      "bytes": 7200,
+      "sha256": "64a46c54a4583a765443da300ede9079ce96cfd45efb9f1bd3f92ff7ffe5f727"
+    },
+    {
+      "path": "src-tauri/icons/Square44x44Logo.png",
+      "bytes": 1613,
+      "sha256": "c5a6591857f79850ab4337898379a191d93f2cdc55f6dc5bfae58b3d09ff2888"
+    },
+    {
+      "path": "src-tauri/icons/StoreLogo.png",
+      "bytes": 1658,
+      "sha256": "0e1a80e4df6acc58c18d4526565646a89be2729edaa3b662e12327abdb56101d"
+    },
+    {
+      "path": "src-tauri/icons/icon.png",
+      "bytes": 10705,
+      "sha256": "c7271fadd4e007c209aa952057c58ed0e62933f11c03278ccc1ff376f2ad3401"
+    },
+    {
+      "path": "src-tauri/src/lib.rs",
+      "bytes": 987,
+      "sha256": "908244534130bd95ac78a45771c624136d1974724e00055045524c809976d27d"
+    },
+    {
+      "path": "src-tauri/src/main.rs",
+      "bytes": 176,
+      "sha256": "563534b1423d4f0725b17884e22a70fd57ec8697b8638d817af21504b9a68617"
+    },
+    {
+      "path": "src-tauri/tauri.conf.json",
+      "bytes": 1099,
+      "sha256": "cb7774a3f33913d51edfeecf00c917d14b16d724575afbfb5d84bf838ddb6e5a"
+    },
+    {
       "path": "tools/generate_fixtures.py",
       "bytes": 16961,
       "sha256": "671187d8f9be58279b41196c0712a2592250dd41ac050dec526a9dcabe1089b4"
+    },
+    {
+      "path": "tsconfig.json",
+      "bytes": 418,
+      "sha256": "b66f96c84887de313821ff2425e980fe8d7d119b965175b4b5482388f491439d"
+    },
+    {
+      "path": "vite.config.ts",
+      "bytes": 823,
+      "sha256": "85f40ad7c90f3a1973c709067ce3ebdfea98dd6c5f321785895e3b2cf1dbf1c4"
     }
   ],
-  "note": "Repository manifest for the Phase 0/1 state: documentation pack plus the lwrk-core parser spike, synthetic fixtures, and tests. Regenerate after intentional changes."
+  "note": "Repository manifest for the Phase 0/1 state: documentation pack, lwrk-core parser spike with fixtures/tests, and the minimal Tauri shell scaffold. Regenerate after intentional changes."
 }
