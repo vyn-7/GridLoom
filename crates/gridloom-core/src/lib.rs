@@ -1,4 +1,4 @@
-//! Analysis core for Legacy Workbook Rescue Kit (LWRK).
+//! Analysis core for GridLoom.
 //!
 //! This crate reads supported Excel workbooks as untrusted data. It never
 //! executes VBA, evaluates formulas, activates external links, or writes to

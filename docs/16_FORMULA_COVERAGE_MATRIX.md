@@ -3,8 +3,8 @@
 - **Parser:** `formualizer-parse` 4.4.1, parsing features only (no evaluation,
   no mutation).
 - **Workbook reader:** `calamine` 0.40.0.
-- **Adapter:** `crates/lwrk-core/src/formula.rs`.
-- **Executable tests:** `crates/lwrk-core/tests/formula_coverage.rs`.
+- **Adapter:** `crates/gridloom-core/src/formula.rs`.
+- **Executable tests:** `crates/gridloom-core/tests/formula_coverage.rs`.
 - **Date verified:** 2026-12-16.
 
 Status meanings:
@@ -68,7 +68,7 @@ Status meanings:
 If either parser version changes, re-run:
 
 ```sh
-cargo test -p lwrk-core --test formula_coverage
+cargo test -p gridloom-core --test formula_coverage
 ```
 
 and update this table. A row marked supported is supported **by this test

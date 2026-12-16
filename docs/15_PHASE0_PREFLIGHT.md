@@ -115,7 +115,7 @@ Rust 1.100.1 satisfies every declared minimum. Vite 8 requires Node
 
 ### Transitive license scan
 
-`cargo metadata` was inspected for the `lwrk-core` dependency graph. All
+`cargo metadata` was inspected for the `gridloom-core` dependency graph. All
 resolved transitive crates use permissive licenses (MIT, Apache-2.0,
 BSD-3-Clause, ISC-equivalent Unlicense/MIT, Zlib, CC0-1.0/MIT-0/Apache-2.0,
 Unicode-3.0). No copyleft-only dependency was found. Notable entries:
@@ -139,9 +139,9 @@ distribution.
 ## 6. What was built
 
 ```text
-Cargo.toml                      workspace (lwrk-core + lwrk-desktop)
+Cargo.toml                      workspace (gridloom-core + gridloom-desktop)
 Cargo.lock                      resolved Rust versions
-crates/lwrk-core/               Tauri-independent analysis core
+crates/gridloom-core/               Tauri-independent analysis core
   src/lib.rs
   src/limits.rs
   src/formula.rs                formualizer-parse adapter, no evaluation
@@ -174,7 +174,7 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 npm install
 npm run build
-cargo check -p lwrk-desktop
+cargo check -p gridloom-desktop
 npm run tauri build -- --debug
 ```
 
@@ -186,27 +186,27 @@ npm run tauri build -- --debug
 | `npm install` | passed: 29 packages, 0 vulnerabilities reported |
 | `npm run build` (`tsc --noEmit && vite build`) | passed: TypeScript check clean, 18 modules transformed, `dist/` produced |
 | `cargo metadata --locked` | passed after lockfile update |
-| `cargo check -p lwrk-desktop` | passed after prerequisites were installed (finished in 1m 56s) |
+| `cargo check -p gridloom-desktop` | passed after prerequisites were installed (finished in 1m 56s) |
 | `npm run tauri build -- --debug` | passed: debug binary built; 4 Linux bundles produced |
-| launch check (`timeout 8s ./target/debug/lwrk-desktop`) | stayed running for the full timeout with no stderr output (exit 124), so the window opened |
+| launch check (`timeout 8s ./target/debug/gridloom-desktop`) | stayed running for the full timeout with no stderr output (exit 124), so the window opened |
 | visual check (screenshot) | window rendered the status page and reported "IPC reachable. Static analysis only: yes." |
 
 Bundle artifacts produced by the debug build (not committed; `target/` is
 ignored):
 
-- `target/debug/bundle/deb/Legacy Workbook Rescue Kit_0.1.0_amd64.deb`
-- `target/debug/bundle/rpm/Legacy Workbook Rescue Kit-0.1.0-1.x86_64.rpm`
-- `target/debug/bundle/appimage/Legacy Workbook Rescue Kit_0.1.0_amd64.AppImage`
-- `target/debug/bundle/pacman/Legacy Workbook Rescue Kit_0.1.0_x86_64.tar.gz`
+- `target/debug/bundle/deb/GridLoom_0.1.0_amd64.deb`
+- `target/debug/bundle/rpm/GridLoom-0.1.0-1.x86_64.rpm`
+- `target/debug/bundle/appimage/GridLoom_0.1.0_amd64.AppImage`
+- `target/debug/bundle/pacman/GridLoom_0.1.0_x86_64.tar.gz`
 
 The AppImage bundling step downloaded `AppRun` and `linuxdeploy` helpers from
 GitHub. That is a **build-time** action by the Tauri bundler, not runtime
 network access by the application. The analysis core still performs no network
 access.
 
-The workspace sets `default-members = ["crates/lwrk-core"]`, so plain `cargo
+The workspace sets `default-members = ["crates/gridloom-core"]`, so plain `cargo
 test` and `cargo clippy` stay runnable without GUI system libraries. The
-desktop crate is built explicitly with `-p lwrk-desktop`.
+desktop crate is built explicitly with `-p gridloom-desktop`.
 
 Fixture hashes were recorded before and after the test run. The
 `source_bytes_are_unchanged_after_inspection` test also verifies byte equality
@@ -249,6 +249,6 @@ Phase 3 persistence tests pass.
 
 Phase 0 exit evidence on this machine:
 
-- the native binary `target/debug/lwrk-desktop` builds and launches;
+- the native binary `target/debug/gridloom-desktop` builds and launches;
 - the status page reaches the `app_info` command and displays "IPC reachable";
 - the Tauri bundler produced `.deb`, `.rpm`, AppImage, and pacman artifacts.

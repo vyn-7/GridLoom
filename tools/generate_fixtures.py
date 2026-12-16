@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate the synthetic workbook fixtures used by lwrk-core tests.
+"""Generate the synthetic workbook fixtures used by gridloom-core tests.
 
 This script uses only the Python standard library. It writes small, valid
 OOXML packages directly so every fixture is reproducible and safe to publish.
@@ -462,7 +462,7 @@ def write_unresolved_formula() -> None:
 def write_unsupported() -> None:
     # Extension-only fixture; the scanner must not attempt to parse it.
     (FIXTURE_DIR / "legacy.xls").write_bytes(
-        b"LWRK synthetic unsupported-format placeholder; not a real BIFF workbook.\n"
+        b"GridLoom synthetic unsupported-format placeholder; not a real BIFF workbook.\n"
     )
 
 

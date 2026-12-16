@@ -4,7 +4,7 @@ Use this as the opening task when giving this repository to a coding agent. `AGE
 
 ## Product
 
-Build Legacy Workbook Rescue Kit, a local-first desktop application that statically inspects supported Excel workbooks and exports an evidence-based rescue report. The intended stack is Tauri 2 + Rust + React/TypeScript + SQLite, but the first task is to verify that the dependency plan is viable. Do not treat intended architecture as permission to assume an API exists.
+Build GridLoom, a local-first desktop application that statically inspects supported Excel workbooks and exports an evidence-based rescue report. The intended stack is Tauri 2 + Rust + React/TypeScript + SQLite, but the first task is to verify that the dependency plan is viable. Do not treat intended architecture as permission to assume an API exists.
 
 ## Required reading
 

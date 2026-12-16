@@ -37,7 +37,7 @@ export default function App() {
     <main className="shell">
       <header className="shell__header">
         <p className="eyebrow">Desktop shell skeleton</p>
-        <h1>Legacy Workbook Rescue Kit</h1>
+        <h1>GridLoom</h1>
         <p className="lede">
           Static inspection of supported Excel workbooks. No macros are run, no
           formulas are evaluated, and source files are never modified.

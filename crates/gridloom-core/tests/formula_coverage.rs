@@ -4,14 +4,14 @@
 //! describe what was observed with formualizer-parse 4.4.1 and are not claims
 //! of complete Excel compatibility.
 
-use lwrk_core::formula::{ExtractedReference, FormulaStatus, analyse_formula};
-use lwrk_core::limits::AnalysisLimits;
+use gridloom_core::formula::{ExtractedReference, FormulaStatus, analyse_formula};
+use gridloom_core::limits::AnalysisLimits;
 
-fn analyse(text: &str) -> lwrk_core::formula::FormulaAnalysis {
+fn analyse(text: &str) -> gridloom_core::formula::FormulaAnalysis {
     analyse_formula(text, &AnalysisLimits::default())
 }
 
-fn cells(analysis: &lwrk_core::formula::FormulaAnalysis) -> Vec<(Option<String>, u32, u32)> {
+fn cells(analysis: &gridloom_core::formula::FormulaAnalysis) -> Vec<(Option<String>, u32, u32)> {
     analysis
         .references
         .iter()

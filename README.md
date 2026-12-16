@@ -1,4 +1,4 @@
-# Legacy Workbook Rescue Kit
+# GridLoom
 
 **Project status:** Phase 0 environment/build shell, Phase 1 parser spike, and
 Phase 2 core domain + bounded scan pipeline are complete and verified on Linux
@@ -13,7 +13,7 @@ environment details and earlier limitations.
 
 ## What it is
 
-Legacy Workbook Rescue Kit (LWRK) is intended to help a user understand a folder of legacy Excel workbooks before attempting a repair, handoff, audit, or migration. It inventories workbook structure, extracts supported formula and VBA metadata without executing macros, maps detectable dependencies, identifies review candidates, and exports a portable rescue report.
+GridLoom is intended to help a user understand a folder of legacy Excel workbooks before attempting a repair, handoff, audit, or migration. It inventories workbook structure, extracts supported formula and VBA metadata without executing macros, maps detectable dependencies, identifies review candidates, and exports a portable rescue report.
 
 The app is not an Excel replacement, a calculation engine, a macro sandbox, a repair tool, a compliance certification, or an AI chatbot. It will not promise that a workbook is correct or safe merely because no findings were reported. Static analysis has blind spots; those blind spots must be visible in the product.
 
@@ -78,7 +78,7 @@ schema, Tauri scan IPC, report export, or product UI yet.
 
 ```text
 Cargo.toml                  Rust workspace (committed Cargo.lock)
-crates/lwrk-core/           Tauri-independent analysis core
+crates/gridloom-core/           Tauri-independent analysis core
   src/limits.rs             explicit scan and per-workbook limits
   src/archive.rs            ZIP preflight and capped VBA entry check
   src/fingerprint.rs        streaming SHA-256 with byte cap
@@ -89,7 +89,7 @@ crates/lwrk-core/           Tauri-independent analysis core
   src/findings.rs           versioned initial finding rules
   src/domain.rs             serializable report DTOs (privacy-scoped)
   src/scan.rs               folder scan pipeline, coverage, totals
-  src/bin/lwrk-scan.rs      CLI harness emitting deterministic JSON
+  src/bin/gridloom-scan.rs      CLI harness emitting deterministic JSON
   tests/                    26 formula, 16 extraction, 26 scan-pipeline tests
 fixtures/                   synthetic .xlsx/.xlsm test data + NOTICE
 tools/generate_fixtures.py  reproducible fixture generator
@@ -112,16 +112,16 @@ Development commands:
 export PATH="$HOME/.cargo/bin:$PATH"   # user-local rustup this machine
 cargo fmt --all
 cargo clippy --all-targets -- -D warnings
-cargo test                             # default member: lwrk-core (82 tests)
-cargo run -q -p lwrk-core --bin lwrk-scan -- fixtures
-cargo check -p lwrk-desktop            # native shell
+cargo test                             # default member: gridloom-core (82 tests)
+cargo run -q -p gridloom-core --bin gridloom-scan -- fixtures
+cargo check -p gridloom-desktop            # native shell
 python3 tools/generate_fixtures.py     # regenerate synthetic fixtures (byte-identical)
 npm install
 npm run build                          # TypeScript + Vite frontend build
 npm run tauri build -- --debug         # desktop binary + Linux bundles
 ```
 
-Desktop shell verified: `cargo check -p lwrk-desktop` and `npm run tauri build
+Desktop shell verified: `cargo check -p gridloom-desktop` and `npm run tauri build
 -- --debug` pass after installing the documented Tauri prerequisites. The debug
 binary launches, renders the status page, and reaches the `app_info` IPC
 command. Bundles are written under `target/debug/bundle/` (ignored by git).

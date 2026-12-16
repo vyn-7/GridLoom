@@ -29,7 +29,7 @@ The current docs describe a pure-Rust reader for Excel/OpenDocument spreadsheet 
 
 - Repository: <https://github.com/McBorisson/Excel-formualizer>
 
-The project advertises a formula parser/AST as well as a larger workbook/evaluation engine. The LWRK analyzer should use only parsing/reference extraction if the crate's architecture and feature configuration permit a clean separation. Do not enable formula evaluation or workbook mutation for the MVP. Verify project maturity, package/version, license, and test coverage at the point of use.
+The project advertises a formula parser/AST as well as a larger workbook/evaluation engine. The GridLoom analyzer should use only parsing/reference extraction if the crate's architecture and feature configuration permit a clean separation. Do not enable formula evaluation or workbook mutation for the MVP. Verify project maturity, package/version, license, and test coverage at the point of use.
 
 ### Petgraph
 
@@ -60,7 +60,7 @@ Review the `bundled` feature and target platform behavior. Verify license and bu
 | Vite | 8.4.4 (planned) | MIT | npm registry; Node ^20.19.0 or >=22.12.0 | — | Node 24.22.3 satisfies |
 | React | 19.3.1 (planned) | MIT | npm registry | — | — |
 
-The `lwrk-core` crate enables **no optional calamine features** (default
+The `gridloom-core` crate enables **no optional calamine features** (default
 features are empty) and no formualizer features. `zip` uses
 `default-features = false` with only `deflate`; no AES, bzip2, lzma, zstd,
 ppmd, xz, or time features are enabled by our manifest. Note that `deflate`
@@ -69,7 +69,7 @@ definitions, which pulls in `zopfli`, `flate2`, and `zlib-rs`. No evaluation,
 mutation, network, or shell dependency is linked.
 
 Transitive license scan (cargo metadata, re-run 2026-12-16 after Phase 2
-dependencies): 63 dependency crates resolved for `lwrk-core` under
+dependencies): 63 dependency crates resolved for `gridloom-core` under
 `x86_64-unknown-linux-gnu`; all permissive (MIT, Apache-2.0, MIT OR Apache-2.0,
 Apache-2.0 OR MIT with BSD-3-Clause or Unicode-3.0, Zlib, 0BSD/MIT/Apache-2.0,
 CC0-1.0/MIT-0/Apache-2.0, Unlicense/MIT, and similar). No copyleft-only

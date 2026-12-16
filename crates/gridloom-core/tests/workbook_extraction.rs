@@ -6,8 +6,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use lwrk_core::limits::AnalysisLimits;
-use lwrk_core::workbook::{
+use gridloom_core::limits::AnalysisLimits;
+use gridloom_core::workbook::{
     CellAddress, ExtractionWarning, SheetKind, SheetVisibility, SourceFormat, WorkbookError,
     inspect_workbook,
 };
@@ -18,7 +18,7 @@ fn fixture(name: &str) -> PathBuf {
         .join(name)
 }
 
-fn inspect(name: &str) -> lwrk_core::workbook::WorkbookInspection {
+fn inspect(name: &str) -> gridloom_core::workbook::WorkbookInspection {
     inspect_workbook(&fixture(name), &AnalysisLimits::default())
         .unwrap_or_else(|err| panic!("fixture {name} should inspect: {err}"))
 }
@@ -248,7 +248,7 @@ fn unsupported_extension_is_rejected_before_reading() {
 
 #[test]
 fn oversized_file_is_rejected_before_parsing() {
-    let dir = std::env::temp_dir().join(format!("lwrk-oversize-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("gridloom-oversize-{}", std::process::id()));
     fs::create_dir_all(&dir).expect("create temp dir");
     let path = dir.join("big.xlsx");
     let file = fs::File::create(&path).expect("create file");

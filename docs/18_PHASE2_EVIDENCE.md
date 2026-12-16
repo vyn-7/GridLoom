@@ -12,7 +12,7 @@
 ## 1. Modules added or changed
 
 ```text
-crates/lwrk-core/src/
+crates/gridloom-core/src/
   limits.rs       AnalysisLimits + ScanLimits defaults (table below)
   text.rs         reason sanitizing and relative path rendering
   archive.rs      ZIP central-directory preflight and VBA entry cap
@@ -24,10 +24,10 @@ crates/lwrk-core/src/
   findings.rs     8 versioned rule constants and finding constructors
   domain.rs       serializable scan report and graph DTOs
   scan.rs         per-file pipeline, totals, coverage, status, findings
-  bin/lwrk-scan.rs  CLI harness printing deterministic pretty JSON
+  bin/gridloom-scan.rs  CLI harness printing deterministic pretty JSON
 ```
 
-The analysis logic remains in `lwrk-core` with no Tauri, network, shell, or
+The analysis logic remains in `gridloom-core` with no Tauri, network, shell, or
 persistence dependency. Raw formula text, VBA source, defined-name
 definitions, cell values, and absolute paths are excluded from the report DTOs.
 
@@ -88,7 +88,7 @@ Command:
 
 ```sh
 export PATH="$HOME/.cargo/bin:$PATH"
-cargo run -q -p lwrk-core --bin lwrk-scan -- fixtures
+cargo run -q -p gridloom-core --bin gridloom-scan -- fixtures
 ```
 
 Observed structured output for `fixtures/` (deterministic across runs):
@@ -179,7 +179,7 @@ Not implemented in this phase (no parser evidence/fixture yet):
 | `cargo clippy --all-targets -- -D warnings` | passed, 0 warnings |
 | `cargo test` | passed: 82 tests (14 unit + 26 formula coverage + 26 scan pipeline + 16 workbook extraction), 0 failed |
 | `python3 tools/generate_fixtures.py` | passed; SHA-256 of every fixture byte-identical before/after |
-| `cargo run -q -p lwrk-core --bin lwrk-scan -- fixtures` | exit 0; summary in section 4 |
+| `cargo run -q -p gridloom-core --bin gridloom-scan -- fixtures` | exit 0; summary in section 4 |
 | `cargo metadata --format-version 1 --locked` | passed; lockfile resolves all dependencies |
 
 `scan_pipeline.rs` covers:
@@ -229,7 +229,7 @@ tests) continue to pass.
   `source_changed_during_scan`.
 - **`modified_at_unix`** is OS metadata and is the only intentionally
   environment-dependent report field; determinism tests run on the same folder.
-- **No persistence or UI integration** yet; `lwrk-core` is exercised through
+- **No persistence or UI integration** yet; `gridloom-core` is exercised through
   its library API and CLI harness only.
 
 ## 9. Next smallest step

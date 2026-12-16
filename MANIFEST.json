@@ -1,5 +1,5 @@
 {
-  "project": "Legacy Workbook Rescue Kit",
+  "project": "GridLoom",
   "created": "2026-12-16",
   "updated": "2026-12-16",
   "files": [
@@ -10,113 +10,113 @@
     },
     {
       "path": "AGENTS.md",
-      "bytes": 8896,
-      "sha256": "c4877ce3aeb65d4f2ad0490d57893aae95d9b1a9a92b1c6550a05d70eaa7c7cc"
+      "bytes": 8871,
+      "sha256": "6f754e3f672b578fb0eb544da43373fca84325a90fa11f5346af0ed6f074572c"
     },
     {
       "path": "BUILD_BRIEF.md",
-      "bytes": 4202,
-      "sha256": "f90d18dfccfec61dec05f58f4ac89106acce70fda50cc57814de3e090d1359f8"
+      "bytes": 4184,
+      "sha256": "bdd17270dd8ce73c7de0cb231312cc32f8ecc1156210d1c310666bd033e15823"
     },
     {
       "path": "Cargo.lock",
-      "bytes": 100849,
-      "sha256": "0effba48479ba5b6bddde54ec8403a23b3e92b7cb69f054f3cb8b89222ca8c50"
+      "bytes": 100857,
+      "sha256": "3439111aa62ba05c96a63f1237b945e4c640a280ef84fb28b8e9538ec1ed747d"
     },
     {
       "path": "Cargo.toml",
-      "bytes": 608,
-      "sha256": "695a0bab53c17c86d61436d7c69a7f8b9726c31578079da89c803e8fb8f4fa71"
+      "bytes": 620,
+      "sha256": "ec9281e32023b01fa25e9a24d829d3de57a5108dd40cc833a30f557088183c0f"
     },
     {
       "path": "README.md",
-      "bytes": 10025,
-      "sha256": "f1fe8feef55c5c95ef67b9837fb3e31738f47ebc488718429c48aaca4359c02b"
+      "bytes": 10010,
+      "sha256": "41727c992a86f1647a72db6f6e2249e32cad0ca6c76ff67fba8a283a8d127bb3"
     },
     {
-      "path": "crates/lwrk-core/Cargo.toml",
-      "bytes": 526,
-      "sha256": "5aab8493a8b486ecac3b32b22134490547e0e9a03802931f783e5305eddf7546"
+      "path": "crates/gridloom-core/Cargo.toml",
+      "bytes": 512,
+      "sha256": "13116d1c781ff1bfb8773c715e7073d91f1d383d5b82d0598a46fc326b123b00"
     },
     {
-      "path": "crates/lwrk-core/src/archive.rs",
+      "path": "crates/gridloom-core/src/archive.rs",
       "bytes": 8522,
       "sha256": "494c2e8efbc3a90be77546c28105828b76b45ffb80715c0e67e1a765a8ea6886"
     },
     {
-      "path": "crates/lwrk-core/src/bin/lwrk-scan.rs",
-      "bytes": 1422,
-      "sha256": "e429c13caa448a34788ebae7151876e61f27a91eefcca007cce2b94525e58329"
+      "path": "crates/gridloom-core/src/bin/gridloom-scan.rs",
+      "bytes": 1446,
+      "sha256": "43f7dd8982cb2e06bf168a21b63b45895e54852084c88ffbdc0ca76668944550"
     },
     {
-      "path": "crates/lwrk-core/src/domain.rs",
+      "path": "crates/gridloom-core/src/domain.rs",
       "bytes": 7920,
       "sha256": "bb27e8ebb2abaa07f08cd0c93b8acfa8bbf37dc0d280a9aa866b825b6a6f0604"
     },
     {
-      "path": "crates/lwrk-core/src/findings.rs",
+      "path": "crates/gridloom-core/src/findings.rs",
       "bytes": 16811,
       "sha256": "f246902b271c0d0208b7be658195a63d3465f1dea281efcd257e1ef578b1c023"
     },
     {
-      "path": "crates/lwrk-core/src/fingerprint.rs",
-      "bytes": 4649,
-      "sha256": "8ea1cbde5f24f27ee548dba57d49703a3b8d1e6a1f056e7f7caa945eec61acd3"
+      "path": "crates/gridloom-core/src/fingerprint.rs",
+      "bytes": 4675,
+      "sha256": "64f0f119a76e58e7b02ee45d984c833a7fba6b0e7cb61481c2acfc65eda0c7b6"
     },
     {
-      "path": "crates/lwrk-core/src/formula.rs",
+      "path": "crates/gridloom-core/src/formula.rs",
       "bytes": 10338,
       "sha256": "e6e9b6550a7c6dc63813e1452caeaa04396f74726d9390fd82a3d3ff68a966d5"
     },
     {
-      "path": "crates/lwrk-core/src/graph.rs",
+      "path": "crates/gridloom-core/src/graph.rs",
       "bytes": 29520,
       "sha256": "a00ec6d764dd5085b6a5fc4f76c1cb32aa27bd5b878981fe29ab168224f30df5"
     },
     {
-      "path": "crates/lwrk-core/src/lib.rs",
-      "bytes": 725,
-      "sha256": "4cce53e11b9c5ba858fe8b0c809890d23b0a0bf8754cfb8bae9b562f0d36e19e"
+      "path": "crates/gridloom-core/src/lib.rs",
+      "bytes": 700,
+      "sha256": "e1846de8603e352a7b9543dc6859490fd4bb116b046f9e44ebac8efbb44ce6e3"
     },
     {
-      "path": "crates/lwrk-core/src/limits.rs",
+      "path": "crates/gridloom-core/src/limits.rs",
       "bytes": 3667,
       "sha256": "f39018366bbdf1b5c4ae49a1c0654aa7cd75b1d0a5f93f4d5970f4713f14c444"
     },
     {
-      "path": "crates/lwrk-core/src/scan.rs",
+      "path": "crates/gridloom-core/src/scan.rs",
       "bytes": 33153,
       "sha256": "59162387a81bb0644fd4f728f0576a22cf379f444614bb8ff331ffb24deb1f3f"
     },
     {
-      "path": "crates/lwrk-core/src/text.rs",
+      "path": "crates/gridloom-core/src/text.rs",
       "bytes": 2662,
       "sha256": "5342252237226f0c29ce4b4a62d728310219cebb89d68d4aed9c15de59899fc3"
     },
     {
-      "path": "crates/lwrk-core/src/traverse.rs",
+      "path": "crates/gridloom-core/src/traverse.rs",
       "bytes": 11986,
       "sha256": "52751f945d0945968ad88d6198d9e0ecfcd9dee0bc59f43b75f30c503ad330a5"
     },
     {
-      "path": "crates/lwrk-core/src/workbook.rs",
+      "path": "crates/gridloom-core/src/workbook.rs",
       "bytes": 15493,
       "sha256": "47f543175e72f52bd2576e8c66446041b3a7a31cb6425935c869e5ee8a9fa15b"
     },
     {
-      "path": "crates/lwrk-core/tests/formula_coverage.rs",
-      "bytes": 12940,
-      "sha256": "a180e3358cf4661445fe4e24b81a85cf1abe269e8fe571bc5358ee834fb219d7"
+      "path": "crates/gridloom-core/tests/formula_coverage.rs",
+      "bytes": 12956,
+      "sha256": "fbaddfa2e2f01d3321f0e7c8c8d5a030300c05383613daf0603f59f9c20e374e"
     },
     {
-      "path": "crates/lwrk-core/tests/scan_pipeline.rs",
-      "bytes": 55777,
-      "sha256": "59121f9123319854810d9bcc79595fbd25c2bb29935670669ed56393bf04ea97"
+      "path": "crates/gridloom-core/tests/scan_pipeline.rs",
+      "bytes": 55857,
+      "sha256": "696a6990ddb48702a04982eb66b2025f866e61c401763e8a369f65378ebca67e"
     },
     {
-      "path": "crates/lwrk-core/tests/workbook_extraction.rs",
-      "bytes": 10221,
-      "sha256": "fff79556f1977a8b8f812ed2810401e6fc99b6e51c7cc28a49af51b4bb51999b"
+      "path": "crates/gridloom-core/tests/workbook_extraction.rs",
+      "bytes": 10237,
+      "sha256": "ee82e058df295e601346a0af92380f6e0181b329d13f599422cd2793c5af711f"
     },
     {
       "path": "decisions/ADR-0001-desktop-rust-tauri.md",
@@ -130,13 +130,13 @@
     },
     {
       "path": "docs/00_PROJECT_BRIEF.md",
-      "bytes": 3735,
-      "sha256": "13ab59b5da1fb111aea90eb9c8b57ac9f293b4590ec7f78741d2f525f92b10a5"
+      "bytes": 3709,
+      "sha256": "b92c274529ceb034e792f83288886994c2fc60521c56e02c73fd612d022e2322"
     },
     {
       "path": "docs/01_PRODUCT_SPEC.md",
-      "bytes": 7581,
-      "sha256": "5c06da3b30ee2971d8f1662e1671135680ff41c93502d59f0c4dd82efd80a58f"
+      "bytes": 7585,
+      "sha256": "f3e6d8ba21c4472adefb191db77e29940a8f8e841983aed73882c76819f669d0"
     },
     {
       "path": "docs/02_ARCHITECTURE.md",
@@ -145,18 +145,18 @@
     },
     {
       "path": "docs/03_ANALYSIS_ENGINE.md",
-      "bytes": 10726,
-      "sha256": "8d0f823f3d31e29a3e5b9f8ded23d914a04f1f4ab3211e52ab6427d909b5fb40"
+      "bytes": 10730,
+      "sha256": "86f180947dd298cd386746214c93ef8277e6ee9d99eb937eb99299ec1b962c29"
     },
     {
       "path": "docs/04_SECURITY_AND_PRIVACY.md",
-      "bytes": 12292,
-      "sha256": "5093f35c43d51a3aec45864b22865bafb0c808122bc97f70df0b6ca61446bbc1"
+      "bytes": 12308,
+      "sha256": "ae58de6f036115b912db645e328cce4b93b73f2b8496ff96f2d6c7a255a73303"
     },
     {
       "path": "docs/05_THREAT_MODEL.md",
-      "bytes": 6217,
-      "sha256": "ffe8173949b9432c38d2a000baf602debecceddcfdfc907e6fecc0196d5f15fd"
+      "bytes": 6221,
+      "sha256": "0696d263f5919bb37b98bd053a9c56e4761f905d7e29b802a064d2a1e2a36d1e"
     },
     {
       "path": "docs/06_UI_UX_SPEC.md",
@@ -175,13 +175,13 @@
     },
     {
       "path": "docs/09_IMPLEMENTATION_PLAN.md",
-      "bytes": 7300,
-      "sha256": "442fb26ea668f798ff6e365e3ef329a2ea6670711812397058d75594400bcfb4"
+      "bytes": 7308,
+      "sha256": "2bca14f0c2004579d8c088c9be8236a231afebc885ec155a3987f313d97df633"
     },
     {
       "path": "docs/10_MARKET_VALIDATION.md",
-      "bytes": 6353,
-      "sha256": "a674e8cb4098e46668831e458d4a0f405fe09c2e00e8e9f00275016385b5c3d1"
+      "bytes": 6335,
+      "sha256": "21c0053e85cc84569c9ae8762d5f46296c4d780fab2e4652fbd60fb2fb532912"
     },
     {
       "path": "docs/11_CS50X_SUBMISSION.md",
@@ -190,13 +190,13 @@
     },
     {
       "path": "docs/12_DECISIONS_AND_OPEN_QUESTIONS.md",
-      "bytes": 12143,
-      "sha256": "396666b31412af7fd3f3473e84b294377c0562620d576d79680aa2915ba1e89f"
+      "bytes": 12159,
+      "sha256": "84b627f202ecbeb39c1897be3f0e6429d8d5d63bc19dc370b838df83a8a00c45"
     },
     {
       "path": "docs/13_DEPENDENCY_AND_RESEARCH_NOTES.md",
-      "bytes": 8395,
-      "sha256": "8737f4ffbe8d61d2370ae9b714a19991cc2b25b57f6647697fad270eb13117bf"
+      "bytes": 8407,
+      "sha256": "3459bc17692dc85b0d2afb34d884312cc4ac2e7301e85f1c07bba9d9bbee55a3"
     },
     {
       "path": "docs/14_RELEASE_CHECKLIST.md",
@@ -205,23 +205,23 @@
     },
     {
       "path": "docs/15_PHASE0_PREFLIGHT.md",
-      "bytes": 11992,
-      "sha256": "8487e4e15bf6a073f3a5f33cbb9fa5f9796f7298d640859445fa5ff688c417c4"
+      "bytes": 11960,
+      "sha256": "fcf98532aac88e5a0d348544dd7a10ae8965639390338694c4c231454c4c7488"
     },
     {
       "path": "docs/16_FORMULA_COVERAGE_MATRIX.md",
-      "bytes": 7581,
-      "sha256": "d57c0e2029d8631d4ba3a52daf66a57553a5a0889ef1a2b58ab4e782d2428d5d"
+      "bytes": 7593,
+      "sha256": "fb4f304b0d424ee822f10f51f6f82fc351d146dcb5239e8d189175b65a420642"
     },
     {
       "path": "docs/17_AI_USAGE_LOG.md",
-      "bytes": 6715,
-      "sha256": "1186323f5a8717049e691b33c6757a17cb79e5c6c16c9c72a1263b5a9ae0acbf"
+      "bytes": 7997,
+      "sha256": "63e91ae75c89b25509b9e5b72847ab90e1056f733a4d580ca7c340346f8b64d2"
     },
     {
       "path": "docs/18_PHASE2_EVIDENCE.md",
-      "bytes": 11344,
-      "sha256": "d10caab9d73c474e894cb3fba8973c4ca859345a2dce9bebb598441a9a93dd03"
+      "bytes": 11376,
+      "sha256": "57f25f8ed09afba0d30992eb5a97fe53023796071f38ee58be693d2c571b7a5d"
     },
     {
       "path": "fixtures/NOTICE.md",
@@ -250,8 +250,8 @@
     },
     {
       "path": "fixtures/legacy.xls",
-      "bytes": 73,
-      "sha256": "4116f1e6367919fd0a6dfd122db3ada6f365cbb442c188d8d74b015ec567998f"
+      "bytes": 77,
+      "sha256": "611f12c30845662b3fe8baa90c519c965a2b88fdcc6f70bce1419d6bb158cc45"
     },
     {
       "path": "fixtures/malformed.xlsx",
@@ -300,43 +300,23 @@
     },
     {
       "path": "index.html",
-      "bytes": 313,
-      "sha256": "2cff4a0a6002b5b387e6cb05ddfd7bf2f5ccd5f6144e12146bb30fd0f399b4c6"
+      "bytes": 295,
+      "sha256": "8a2ab1fd9b84526793c23b7e7516f14f05171dcdc7e8f6bae8cb7f8b1ad75c59"
     },
     {
       "path": "package-lock.json",
-      "bytes": 50505,
-      "sha256": "7c9a3dc316feb6aa246521ce2288629873b9a49fed38020a11a917bd83345f83"
+      "bytes": 50513,
+      "sha256": "e7cf0187e3b7faff42811f25419536c42931ad1e4d9e15a6691d9bf645ca095c"
     },
     {
       "path": "package.json",
-      "bytes": 660,
-      "sha256": "47503d6e0e1251f3cac501b485c1d4c655f3a36329f18041b0004d0bbf97dcb5"
-    },
-    {
-      "path": "src/App.tsx",
-      "bytes": 2359,
-      "sha256": "6836c1fe0f25754bcb696d4dd8277e81f779c318955d2c5db8091a0db5b6360d"
-    },
-    {
-      "path": "src/main.tsx",
-      "bytes": 340,
-      "sha256": "6e80d1d8dc6e1d40d25cd764fdc3b7db1cc6dcef50e6c6e215835092f35137cb"
-    },
-    {
-      "path": "src/styles.css",
-      "bytes": 1941,
-      "sha256": "788efc564f62647eb3a0714657819b6aa8e7436be47149bda8df8dea9097c465"
-    },
-    {
-      "path": "src/vite-env.d.ts",
-      "bytes": 38,
-      "sha256": "65996936fbb042915f7b74a200fcdde7e410f32a669b1ab9597cfaa4b0faddb5"
+      "bytes": 646,
+      "sha256": "7a713a8c104bf0ee5395700d82445ae4f7e36c08ca3ed1bfd0cd70bea6323b34"
     },
     {
       "path": "src-tauri/Cargo.toml",
-      "bytes": 430,
-      "sha256": "8eb2f130652dc54c589caa20fc7c4dae5f7c95efeb476dadafb0f6d39beed760"
+      "bytes": 420,
+      "sha256": "8b9ee1f702ef9245d39d1f4a4d89b85e7b2c302164d140a253e69f3a7d652663"
     },
     {
       "path": "src-tauri/build.rs",
@@ -410,23 +390,43 @@
     },
     {
       "path": "src-tauri/src/lib.rs",
-      "bytes": 987,
-      "sha256": "908244534130bd95ac78a45771c624136d1974724e00055045524c809976d27d"
+      "bytes": 955,
+      "sha256": "9ffd51d571ad77e97a3f37f3ea3788ca10be601e9e6c933374abbcc283f6acdf"
     },
     {
       "path": "src-tauri/src/main.rs",
-      "bytes": 176,
-      "sha256": "563534b1423d4f0725b17884e22a70fd57ec8697b8638d817af21504b9a68617"
+      "bytes": 180,
+      "sha256": "3a273374f0434fe32fdbf9b22f80c9b6e409bb92e097561c1f5da8ac2805d70d"
     },
     {
       "path": "src-tauri/tauri.conf.json",
-      "bytes": 1099,
-      "sha256": "cb7774a3f33913d51edfeecf00c917d14b16d724575afbfb5d84bf838ddb6e5a"
+      "bytes": 1067,
+      "sha256": "8591c0d81a0a10a7b1c66253d5d745f8b69e281b614a5cc066075c1862925afc"
+    },
+    {
+      "path": "src/App.tsx",
+      "bytes": 2341,
+      "sha256": "151b41cb5ec6c524996e0bf8cf59e7edb9a77f18bb2095896c66ed2e12c92920"
+    },
+    {
+      "path": "src/main.tsx",
+      "bytes": 340,
+      "sha256": "6e80d1d8dc6e1d40d25cd764fdc3b7db1cc6dcef50e6c6e215835092f35137cb"
+    },
+    {
+      "path": "src/styles.css",
+      "bytes": 1941,
+      "sha256": "788efc564f62647eb3a0714657819b6aa8e7436be47149bda8df8dea9097c465"
+    },
+    {
+      "path": "src/vite-env.d.ts",
+      "bytes": 38,
+      "sha256": "65996936fbb042915f7b74a200fcdde7e410f32a669b1ab9597cfaa4b0faddb5"
     },
     {
       "path": "tools/generate_fixtures.py",
-      "bytes": 18238,
-      "sha256": "50b1276ca1d1a78754b22764711819c8d9c54c17abd172cb11ba0413b7fd128d"
+      "bytes": 18246,
+      "sha256": "72d7e077919cd1b2dfe3b86438496a23621973e24a79c87291053464e7601839"
     },
     {
       "path": "tsconfig.json",
@@ -439,5 +439,5 @@
       "sha256": "85f40ad7c90f3a1973c709067ce3ebdfea98dd6c5f321785895e3b2cf1dbf1c4"
     }
   ],
-  "note": "Repository manifest for the completed Phase 2 state: documentation pack, lwrk-core analysis core/scan pipeline with fixtures/tests, and a verified minimal Tauri shell. Regenerate after intentional changes."
+  "note": "Repository manifest for the completed Phase 2 state: documentation pack, gridloom-core analysis core/scan pipeline with fixtures/tests, and a verified minimal Tauri shell. Regenerate after intentional changes."
 }

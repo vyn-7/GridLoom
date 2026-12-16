@@ -1,13 +1,13 @@
 [package]
-name = "lwrk-desktop"
-description = "Legacy Workbook Rescue Kit desktop shell"
+name = "gridloom-desktop"
+description = "GridLoom desktop shell"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT"
 
 [lib]
-name = "lwrk_desktop_lib"
+name = "gridloom_desktop_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

@@ -1,9 +1,9 @@
 {
-  "name": "lwrk-desktop",
+  "name": "gridloom-desktop",
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "Legacy Workbook Rescue Kit desktop shell",
+  "description": "GridLoom desktop shell",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",

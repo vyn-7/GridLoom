@@ -1,8 +1,8 @@
 # Project Brief
 
-## Working name
+## Product name
 
-**Legacy Workbook Rescue Kit (LWRK)**. The name is provisional and may change after real-user interviews and competitor verification.
+**GridLoom**. The analysis approach remains provisional until validated with real users; naming is settled.
 
 ## One-sentence definition
 

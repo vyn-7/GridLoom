@@ -1,6 +1,6 @@
 # Agent Operating Contract
 
-This file governs all AI coding agents and automated contributors working on Legacy Workbook Rescue Kit (LWRK). Read it before modifying anything.
+This file governs all AI coding agents and automated contributors working on GridLoom. Read it before modifying anything.
 
 ## 1. Mission
 

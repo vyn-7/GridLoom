@@ -1,6 +1,6 @@
 [package]
-name = "lwrk-core"
-description = "Static, read-only Excel workbook inspection core for Legacy Workbook Rescue Kit"
+name = "gridloom-core"
+description = "Static, read-only Excel workbook inspection core for GridLoom"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

@@ -156,7 +156,7 @@ Readers may expose cached formula results that are stale or inconsistent with th
 
 ## 9. Golden-master comparison (later phase)
 
-A golden-master case is a user-defined set of named inputs and expected outputs captured from the user's normal, trusted workbook environment. LWRK stores/imports baseline outputs and compares them with a later user-supplied result set. It does not run the workbook or calculate Excel formulas.
+A golden-master case is a user-defined set of named inputs and expected outputs captured from the user's normal, trusted workbook environment. GridLoom stores/imports baseline outputs and compares them with a later user-supplied result set. It does not run the workbook or calculate Excel formulas.
 
 The diff must report added/missing outputs, value/type differences, and exact comparisons used. Numeric tolerance, date formatting, blank versus zero, and error values must be explicit per test case or documented global defaults. Do not silently normalize meaningful distinctions.
 

@@ -2,5 +2,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-    lwrk_desktop_lib::run()
+    gridloom_desktop_lib::run()
 }

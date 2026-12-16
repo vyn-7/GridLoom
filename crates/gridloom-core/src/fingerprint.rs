@@ -111,8 +111,10 @@ mod tests {
 
     fn temp_file(bytes: &[u8]) -> std::path::PathBuf {
         let id = COUNTER.fetch_add(1, Ordering::Relaxed);
-        let path =
-            std::env::temp_dir().join(format!("lwrk-fingerprint-{}-{id}.bin", std::process::id()));
+        let path = std::env::temp_dir().join(format!(
+            "gridloom-fingerprint-{}-{id}.bin",
+            std::process::id()
+        ));
         fs::write(&path, bytes).expect("write temp file");
         path
     }

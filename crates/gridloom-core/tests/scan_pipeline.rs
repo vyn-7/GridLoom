@@ -12,17 +12,17 @@ use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use lwrk_core::archive::{ArchiveError, VbaPreflight, preflight_archive};
-use lwrk_core::domain::{
+use gridloom_core::archive::{ArchiveError, VbaPreflight, preflight_archive};
+use gridloom_core::domain::{
     ANALYZER_VERSION, FileStatus, Finding, GraphEdgeKind, GraphNodeKind, REPORT_SCHEMA_VERSION,
     RULE_CATALOG_VERSION, Resolution, ScanReport, ScanStatus, Severity,
 };
-use lwrk_core::findings::IMPLEMENTED_RULES;
-use lwrk_core::fingerprint::fingerprint_file;
-use lwrk_core::limits::{AnalysisLimits, ScanLimits};
-use lwrk_core::scan::{ScanError, scan_directory};
-use lwrk_core::traverse::{DiscoveryError, DiscoveryLimit};
-use lwrk_core::workbook::{ExtractionWarning, WorkbookError, inspect_workbook};
+use gridloom_core::findings::IMPLEMENTED_RULES;
+use gridloom_core::fingerprint::fingerprint_file;
+use gridloom_core::limits::{AnalysisLimits, ScanLimits};
+use gridloom_core::scan::{ScanError, scan_directory};
+use gridloom_core::traverse::{DiscoveryError, DiscoveryLimit};
+use gridloom_core::workbook::{ExtractionWarning, WorkbookError, inspect_workbook};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
@@ -40,7 +40,7 @@ impl TempDir {
             .expect("system time after epoch")
             .as_nanos();
         let path = std::env::temp_dir().join(format!(
-            "lwrk-scan-{tag}-{}-{id}-{nanos}",
+            "gridloom-scan-{tag}-{}-{id}-{nanos}",
             std::process::id()
         ));
         fs::create_dir_all(&path).expect("create temp dir");
@@ -109,7 +109,7 @@ fn details_with_rule<'a>(report: &'a ScanReport, rule_id: &str) -> Vec<&'a Findi
 fn file_record<'a>(
     report: &'a ScanReport,
     relative_path: &str,
-) -> &'a lwrk_core::domain::FileRecord {
+) -> &'a gridloom_core::domain::FileRecord {
     report
         .files
         .iter()
@@ -223,7 +223,7 @@ fn fixture_scan_reports_inventory_findings_and_coverage() {
     assert_eq!(report.unsupported_files.len(), 1);
     assert_eq!(report.unsupported_files[0].relative_path, "legacy.xls");
     assert_eq!(report.unsupported_files[0].extension, "xls");
-    assert_eq!(report.unsupported_files[0].size_bytes, Some(73));
+    assert_eq!(report.unsupported_files[0].size_bytes, Some(77));
 
     assert_eq!(
         details_with_rule(&report, "LINK.EXTERNAL_REFERENCE").len(),
@@ -366,7 +366,7 @@ fn fixture_scan_is_deterministic_and_privacy_scoped() {
     let root_text = fixture_root().to_string_lossy().into_owned();
     assert!(!json.contains(&root_text));
     assert!(!json.contains("/home/"));
-    assert!(!json.contains("crates/lwrk-core"));
+    assert!(!json.contains("crates/gridloom-core"));
 
     // Raw formula text, defined-name definitions, and VBA source are excluded.
     for forbidden in [
@@ -426,7 +426,7 @@ fn fixture_scan_is_deterministic_and_privacy_scoped() {
 
 #[test]
 fn cli_emits_report_and_rejects_bad_arguments() {
-    let binary = env!("CARGO_BIN_EXE_lwrk-scan");
+    let binary = env!("CARGO_BIN_EXE_gridloom-scan");
     let expected = scan_directory(&fixture_root(), &ScanLimits::default()).expect("scan");
     let expected_value = serde_json::to_value(&expected).expect("serialize expected report");
 
@@ -469,7 +469,7 @@ fn cli_emits_report_and_rejects_bad_arguments() {
     assert!(help.status.success());
     assert!(String::from_utf8_lossy(&help.stdout).contains("usage:"));
 
-    let missing = fixture_root().join("definitely-missing-lwrk-root");
+    let missing = fixture_root().join("definitely-missing-gridloom-root");
     let missing_result = Command::new(binary)
         .arg(&missing)
         .output()
@@ -828,7 +828,7 @@ fn weird_names_remain_plain_data_with_ascii_graph_ids() {
 #[test]
 fn graph_resolves_known_targets_and_marks_ambiguous_or_unresolved_edges() {
     let report = scan_directory(&fixture_root(), &ScanLimits::default()).expect("fixture scan");
-    let nodes_by_id: std::collections::HashMap<&str, &lwrk_core::domain::GraphNode> = report
+    let nodes_by_id: std::collections::HashMap<&str, &gridloom_core::domain::GraphNode> = report
         .graph
         .nodes
         .iter()
@@ -843,7 +843,7 @@ fn graph_resolves_known_targets_and_marks_ambiguous_or_unresolved_edges() {
         .find(|node| node.kind == GraphNodeKind::Workbook && node.label == "multi_sheet.xlsx")
         .expect("multi_sheet workbook node");
     assert_eq!(multi_workbook.id, "workbook:multi_sheet.xlsx");
-    let multi_sheets: Vec<&lwrk_core::domain::GraphNode> = report
+    let multi_sheets: Vec<&gridloom_core::domain::GraphNode> = report
         .graph
         .nodes
         .iter()
@@ -853,7 +853,7 @@ fn graph_resolves_known_targets_and_marks_ambiguous_or_unresolved_edges() {
     assert!(multi_sheets.iter().any(|node| {
         node.id == "sheet:workbook:multi_sheet.xlsx:1:My%20Data" && node.label == "My Data"
     }));
-    let multi_edges: Vec<&lwrk_core::domain::GraphEdge> = report
+    let multi_edges: Vec<&gridloom_core::domain::GraphEdge> = report
         .graph
         .edges
         .iter()
@@ -903,7 +903,7 @@ fn graph_resolves_known_targets_and_marks_ambiguous_or_unresolved_edges() {
             .iter()
             .all(|(_, id)| { id.starts_with("external:workbook:external_refs.xlsx:") })
     );
-    let external_edges: Vec<&lwrk_core::domain::GraphEdge> = report
+    let external_edges: Vec<&gridloom_core::domain::GraphEdge> = report
         .graph
         .edges
         .iter()
@@ -930,7 +930,7 @@ fn graph_resolves_known_targets_and_marks_ambiguous_or_unresolved_edges() {
 
     // Defined names are resolved to nodes but marked ambiguous because scope is
     // not exposed by calamine.
-    let defined_edges: Vec<&lwrk_core::domain::GraphEdge> = report
+    let defined_edges: Vec<&gridloom_core::domain::GraphEdge> = report
         .graph
         .edges
         .iter()
@@ -959,7 +959,7 @@ fn graph_resolves_known_targets_and_marks_ambiguous_or_unresolved_edges() {
     );
 
     // Unparseable formulas produce explicit unresolved edges, not guessed cells.
-    let unresolved_edges: Vec<&lwrk_core::domain::GraphEdge> = report
+    let unresolved_edges: Vec<&gridloom_core::domain::GraphEdge> = report
         .graph
         .edges
         .iter()
@@ -981,7 +981,7 @@ fn graph_resolves_known_targets_and_marks_ambiguous_or_unresolved_edges() {
     }));
 
     // Structured references are mapped to table nodes but remain ambiguous.
-    let table_edges: Vec<&lwrk_core::domain::GraphEdge> = report
+    let table_edges: Vec<&gridloom_core::domain::GraphEdge> = report
         .graph
         .edges
         .iter()

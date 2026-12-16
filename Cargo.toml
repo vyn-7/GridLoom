@@ -1,9 +1,9 @@
 [workspace]
 resolver = "3"
-members = ["crates/lwrk-core", "src-tauri"]
+members = ["crates/gridloom-core", "src-tauri"]
 # The desktop crate needs Linux GUI dev headers; keep core tooling testable
-# without them. Use `cargo check -p lwrk-desktop` to target the shell explicitly.
-default-members = ["crates/lwrk-core"]
+# without them. Use `cargo check -p gridloom-desktop` to target the shell explicitly.
+default-members = ["crates/gridloom-core"]
 
 [workspace.package]
 version = "0.1.0"

@@ -61,11 +61,11 @@ This is the authoritative record for technical/product assumptions. Update it wh
 ## Phase 1 evidence (2026-12-16)
 
 These entries record what the spike actually verified. They do not upgrade the
-product claims beyond the tests in `crates/lwrk-core/tests/`.
+product claims beyond the tests in `crates/gridloom-core/tests/`.
 
 ### D-005 validation — calamine 0.40.0 accepted for the adapter (with caveats)
 
-**Evidence:** `cargo test -p lwrk-core` reads synthetic `.xlsx` and `.xlsm`
+**Evidence:** `cargo test -p gridloom-core` reads synthetic `.xlsx` and `.xlsm`
 fixtures and extracts sheet names/visibility, formula cells, defined names, and
 VBA module names. Exact versions, commands, and outputs are in
 `docs/15_PHASE0_PREFLIGHT.md`; the formula matrix is in
@@ -200,8 +200,8 @@ Full details, limits, graph policy, and command results are recorded in
   partial on any limit or skipped entry.
 - Per-file fingerprinting (streaming SHA-256 with a hard byte cap), read-only
   calamine inspection, formula parsing, graph construction, findings, coverage
-  notes, and JSON report serialization are implemented in `lwrk-core`.
-- `lwrk-scan <folder>` emits deterministic pretty JSON; scanning `fixtures/`
+  notes, and JSON report serialization are implemented in `gridloom-core`.
+- `gridloom-scan <folder>` emits deterministic pretty JSON; scanning `fixtures/`
   produces `status: partial`, 13 candidate files (8 parsed, 3 partial, 2
   failed), 1 unsupported file, 26 formulas (20 supported, 4 partial, 2
   unresolved), an 80-node/54-edge graph, and 13 findings.

@@ -34,7 +34,7 @@ These requirements are mandatory. A workbook analyzer receives untrusted files t
 - Never accept an arbitrary output path from an untrusted frontend payload without validation and a user-selected destination.
 - Do not overwrite an existing report without an explicit confirmation.
 
-Phase 2 implementation (`crates/lwrk-core/src/traverse.rs`): discovery canonicalizes
+Phase 2 implementation (`crates/gridloom-core/src/traverse.rs`): discovery canonicalizes
 the root, walks entries in sorted order, skips symlinks and special files
 without following them, verifies candidate canonical paths stay under the
 canonical root, enforces entry/file/depth/skip-record limits, and reports every
@@ -54,7 +54,7 @@ Modern Excel formats are container packages. Treat their archives and XML as att
 - Do not automatically retry a maliciously large file with higher limits.
 - Make limits explicit in documentation and errors. Limits can be tuned after tests and real-workbook trials, but never removed without an alternative resource model.
 
-Phase 2 implementation (`crates/lwrk-core/src/archive.rs`, `fingerprint.rs`,
+Phase 2 implementation (`crates/gridloom-core/src/archive.rs`, `fingerprint.rs`,
 `workbook.rs`, `scan.rs`):
 
 - Supported workbook files are fingerprinted with streaming SHA-256 under the
@@ -114,7 +114,7 @@ Do not persist by default:
 - entire workbook packages;
 - workbook data in logs or telemetry.
 
-Phase 2 report privacy (`crates/lwrk-core/src/domain.rs`, `scan.rs`): the scan
+Phase 2 report privacy (`crates/gridloom-core/src/domain.rs`, `scan.rs`): the scan
 report DTO includes relative paths, sizes, modification times, SHA-256,
 sheet/module/defined-name names, counts, graph node IDs/labels derived from
 workbook and reference text, findings with safe evidence text, and coverage
@@ -181,7 +181,7 @@ If a later feature proposes network access, it requires a written decision in `d
 - [ ] Test workbook names and cells containing HTML/script payloads in the UI and HTML export.
 - [ ] Test CSV formula injection cases.
 - [ ] Test cancellation and interrupted scans.
-- [x] Confirm no network requests are made during scanning (no network client dependency in `lwrk-core`; runtime network observation remains a release check).
+- [x] Confirm no network requests are made during scanning (no network client dependency in `gridloom-core`; runtime network observation remains a release check).
 - [ ] Review Tauri capabilities, CSP, and IPC command list (shell reviewed in Phase 0; re-review when scan IPC is added).
 - [x] Confirm raw formulas/VBA are not persisted or exported without explicit opt-in (Phase 2 report DTO tests; persistence/export tests pending Phases 3/5).
 - [ ] Confirm a user can delete local project data.

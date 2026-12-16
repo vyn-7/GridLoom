@@ -27,7 +27,7 @@ Implement vertical slices. The first objective is not to create the entire produ
 
 **Status:** complete 2026-12-16 against synthetic fixtures. Evidence:
 `docs/15_PHASE0_PREFLIGHT.md`, `docs/16_FORMULA_COVERAGE_MATRIX.md`, and the
-tests in `crates/lwrk-core/tests/`. Real-world workbook coverage is still
+tests in `crates/gridloom-core/tests/`. Real-world workbook coverage is still
 unverified.
 
 ### Tasks
@@ -52,7 +52,7 @@ unverified.
 ## Phase 2 — core domain and scan pipeline
 
 **Status:** complete 2026-12-16 on synthetic fixtures. Evidence:
-`docs/18_PHASE2_EVIDENCE.md` and `crates/lwrk-core/tests/scan_pipeline.rs`
+`docs/18_PHASE2_EVIDENCE.md` and `crates/gridloom-core/tests/scan_pipeline.rs`
 (26 tests). No persistence, Tauri IPC, UI, or export work is included.
 
 ### Tasks

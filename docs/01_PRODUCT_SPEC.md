@@ -15,7 +15,7 @@ Help a user answer four questions about a selected folder of legacy workbooks:
 - “The person who maintained this model left, and I need to understand the structure.”
 - “I need a handoff package for a consultant, reviewer, or future maintainer.”
 - “I need to understand what may break if an input workbook or external file moves.”
-- “I need to record known output behavior before a controlled change.” The final job is a later-phase feature and does not imply that LWRK recalculates Excel.
+- “I need to record known output behavior before a controlled change.” The final job is a later-phase feature and does not imply that GridLoom recalculates Excel.
 
 ## 3. User personas
 

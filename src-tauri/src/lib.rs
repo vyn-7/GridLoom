@@ -1,7 +1,7 @@
-//! Minimal Tauri shell for Legacy Workbook Rescue Kit.
+//! Minimal Tauri shell for GridLoom.
 //!
 //! This file is the only place in the desktop app that knows about Tauri. The
-//! analysis core lives in `crates/lwrk-core` and is deliberately not wired to
+//! analysis core lives in `crates/gridloom-core` and is deliberately not wired to
 //! the UI yet; product screens and scan commands arrive in later phases.
 
 use serde::Serialize;
@@ -18,7 +18,7 @@ struct AppInfo {
 #[tauri::command]
 fn app_info() -> AppInfo {
     AppInfo {
-        name: "Legacy Workbook Rescue Kit",
+        name: "GridLoom",
         version: env!("CARGO_PKG_VERSION"),
         static_analysis_only: true,
     }

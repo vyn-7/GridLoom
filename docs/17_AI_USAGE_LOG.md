@@ -5,6 +5,29 @@ for CS50x disclosure and for the author's own review. Entries describe what the
 tool produced and what was accepted, modified, or rejected. The student remains
 responsible for understanding and defending every part of the code.
 
+## 2026-12-16 — GridLoom branding rename
+
+- **Tool/model:** OpenCode coding agent, DeepSeek V4.1 Flash 1214 Free
+  (provider `opencode`).
+- **Task:** apply the user-specified product branding **GridLoom** across the
+  repository instead of the provisional "Legacy Workbook Rescue Kit (LWRK)"
+  name.
+- **Changes:**
+  - Renamed crates/CLI/desktop identifiers: `gridloom-core`,
+    `gridloom-desktop`, `gridloom_desktop_lib`, bin `gridloom-scan`, npm
+    package `gridloom-desktop`, Tauri product/title `GridLoom`, identifier
+    `com.gridloom.desktop`.
+  - Updated all user-facing docs, README, Tauri/React status page, HTML title,
+    and fixture generator placeholder text.
+  - Regenerated fixtures: only `fixtures/legacy.xls` changed (synthetic
+    placeholder string; 73 → 77 bytes); all other fixture bytes unchanged.
+  - Updated test expectation for the new placeholder size and regenerated
+    `Cargo.lock`, `package-lock.json`, and `MANIFEST.json`.
+- **Commands actually run (all passed):** `cargo fmt --all`,
+  `cargo clippy --all-targets -- -D warnings`, `cargo test` (82 tests),
+  `npm run build`, `python3 tools/generate_fixtures.py` (only `legacy.xls`
+  changed), and `cargo run -q -p gridloom-core --bin gridloom-scan -- fixtures`.
+
 ## 2026-12-16 — Phase 2 core domain and scan pipeline
 
 - **Tool/model:** OpenCode coding agent, DeepSeek V4.1 Flash 1214 Free
@@ -14,16 +37,16 @@ responsible for understanding and defending every part of the code.
   deterministic dependency graph, initial finding catalogue, report DTOs,
   scan pipeline, CLI harness, integration tests, and documentation updates.
 - **Output produced by the agent:**
-  - New `lwrk-core` modules `archive.rs`, `text.rs`, `fingerprint.rs`,
+  - New `gridloom-core` modules `archive.rs`, `text.rs`, `fingerprint.rs`,
     `traverse.rs`, `graph.rs`, `findings.rs`, `domain.rs`, `scan.rs`, and
-    `bin/lwrk-scan.rs`; changes wiring limits/preflight into `workbook.rs` and
+    `bin/gridloom-scan.rs`; changes wiring limits/preflight into `workbook.rs` and
     exports in `lib.rs`.
   - Added Rust dependencies `serde` (derive), `serde_json`, `sha2`, `zip`
     (pinned in workspace `Cargo.toml` and `Cargo.lock`).
   - New deterministic fixtures `unresolved_formula.xlsx` and placeholder
     `legacy.xls`; fixed ZIP timestamps/metadata in `tools/generate_fixtures.py`
     so reruns are byte-identical; updated `fixtures/NOTICE.md`.
-  - `crates/lwrk-core/tests/scan_pipeline.rs` with 26 integration tests covering
+  - `crates/gridloom-core/tests/scan_pipeline.rs` with 26 integration tests covering
     mixed folders, determinism, privacy, CLI, traversal/archive limits,
     symlink/non-UTF-8/unreadable paths, graph resolution, source preservation,
     and rescans.
@@ -50,7 +73,7 @@ responsible for understanding and defending every part of the code.
   (82 tests: 14 unit + 26 formula + 26 scan pipeline + 16 extraction),
   `python3 tools/generate_fixtures.py` followed by fixture SHA-256 comparison
   (byte-identical), and
-  `cargo run -q -p lwrk-core --bin lwrk-scan -- fixtures` (exit 0, report
+  `cargo run -q -p gridloom-core --bin gridloom-scan -- fixtures` (exit 0, report
   summarized in `docs/18_PHASE2_EVIDENCE.md`).
 - **Known AI-introduced risks to review:** `ZipArchive::new` still parses the
   central directory after only the 64 MiB file cap; calamine's internal XML/cell
@@ -66,7 +89,7 @@ responsible for understanding and defending every part of the code.
   calamine and formualizer-parse adapters; generate synthetic fixtures; write
   and run tests; record results in the docs.
 - **Accepted after review/verification:**
-  - Workspace layout (`crates/lwrk-core`, Tauri-independent analysis core).
+  - Workspace layout (`crates/gridloom-core`, Tauri-independent analysis core).
   - `workbook.rs` and `formula.rs` adapters, with explicit partial/unresolved
     states for dynamic references.
   - Synthetic fixture generator (`tools/generate_fixtures.py`).
@@ -84,7 +107,7 @@ responsible for understanding and defending every part of the code.
 - **Tests actually run:** `cargo fmt --all`, `cargo clippy --all-targets -- -D
   warnings`, `cargo test` (26 formula tests, 16 workbook tests; all passed),
   `npm install`, `npm run build` (TypeScript + Vite passed),
-  `cargo check -p lwrk-desktop` (passed after prerequisites were installed),
+  `cargo check -p gridloom-desktop` (passed after prerequisites were installed),
   `npm run tauri build -- --debug` (passed, 4 Linux bundles), and an 8-second
   launch smoke test with a screenshot check.
 - **Desktop scaffold added after the first commit:** minimal Tauri 2 shell
@@ -95,7 +118,7 @@ responsible for understanding and defending every part of the code.
   install the Tauri prerequisites, sudo was authenticated through a one-time
   secret prompt (password file deleted immediately after use). The agent ran
   `apt-get install` for the documented packages and changed nothing else.
-- **Native build verified afterwards:** `cargo check -p lwrk-desktop` passed;
+- **Native build verified afterwards:** `cargo check -p gridloom-desktop` passed;
   `npm run tauri build -- --debug` produced `.deb`, `.rpm`, AppImage, and
   pacman bundles; the binary ran for the 8-second smoke test and a screenshot
   confirmed the window rendered with "IPC reachable. Static analysis only:

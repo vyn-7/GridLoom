@@ -2,7 +2,7 @@
 
 ## 1. Status of the idea
 
-The selection of Legacy Workbook Rescue Kit was a provisional hypothesis in the source research report. That report expressly stated that live competitor research, current marketplace checks, and willingness-to-pay evidence had not been verified. This document preserves that uncertainty. A good prototype is not evidence of demand.
+The selection of GridLoom was a provisional hypothesis in the source research report. That report expressly stated that live competitor research, current marketplace checks, and willingness-to-pay evidence had not been verified. This document preserves that uncertainty. A good prototype is not evidence of demand.
 
 ## 2. Target segment to test first
 
