@@ -104,39 +104,53 @@ export component Logo {
     width: root.size;
     height: root.size;
 
+    // Faithful to assets/icon.svg: dark rounded square, woven grid, traced
+    // thread, hollow source cell, filled target cell. Strokes scale with size
+    // so the small sidebar mark renders identically to the hero mark.
     Rectangle {
         background: #141e2d;
         border-radius: root.size * 0.19;
 
-        // grid (warp and weft)
-        Rectangle { x: root.size * 0.125; y: root.size * 0.3125; width: root.size * 0.75; height: root.size * 0.02; background: #3d5774; }
-        Rectangle { x: root.size * 0.125; y: root.size * 0.5;   width: root.size * 0.75; height: root.size * 0.02; background: #3d5774; }
-        Rectangle { x: root.size * 0.125; y: root.size * 0.6875; width: root.size * 0.75; height: root.size * 0.02; background: #3d5774; }
-        Rectangle { x: root.size * 0.3125; y: root.size * 0.125; width: root.size * 0.02; height: root.size * 0.75; background: #3d5774; }
-        Rectangle { x: root.size * 0.5;    y: root.size * 0.125; width: root.size * 0.02; height: root.size * 0.75; background: #3d5774; }
-        Rectangle { x: root.size * 0.6875; y: root.size * 0.125; width: root.size * 0.02; height: root.size * 0.75; background: #3d5774; }
+        // grid warp and weft (3 horizontal, 3 vertical)
+        Rectangle { x: root.size * 0.125; y: root.size * 0.3125; width: root.size * 0.75; height: root.size * 0.0234; background: #3d5774; }
+        Rectangle { x: root.size * 0.125; y: root.size * 0.5;   width: root.size * 0.75; height: root.size * 0.0234; background: #3d5774; }
+        Rectangle { x: root.size * 0.125; y: root.size * 0.6875; width: root.size * 0.75; height: root.size * 0.0234; background: #3d5774; }
+        Rectangle { x: root.size * 0.3125; y: root.size * 0.125; width: root.size * 0.0234; height: root.size * 0.75; background: #3d5774; }
+        Rectangle { x: root.size * 0.5;    y: root.size * 0.125; width: root.size * 0.0234; height: root.size * 0.75; background: #3d5774; }
+        Rectangle { x: root.size * 0.6875; y: root.size * 0.125; width: root.size * 0.0234; height: root.size * 0.75; background: #3d5774; }
 
-        // traced thread (the dependency path)
+        // weave overlays (the SVG's second grid pass)
+        Rectangle { x: root.size * 0.125; y: root.size * 0.4375; width: root.size * 0.25; height: root.size * 0.0234; background: #2c425c; }
+        Rectangle { x: root.size * 0.4375; y: root.size * 0.625; width: root.size * 0.4375; height: root.size * 0.0234; background: #2c425c; }
+        Rectangle { x: root.size * 0.4375; y: root.size * 0.125; width: root.size * 0.0234; height: root.size * 0.2344; background: #2c425c; }
+        Rectangle { x: root.size * 0.625; y: root.size * 0.5; width: root.size * 0.0234; height: root.size * 0.3125; background: #2c425c; }
+
+        // traced thread (dependency path), light blue like the SVG gradient
         Path {
             width: root.size;
             height: root.size;
             viewbox-width: 512;
             viewbox-height: 512;
-            stroke: #6fb2e8;
-            stroke-width: 26px;
+            stroke: #9ac2e8;
+            stroke-width: root.size * 0.051;
+            stroke-line-cap: round;
+            stroke-line-join: round;
+            fill: transparent;
             commands: "M 160 352 L 256 352 L 256 256 L 352 256 L 352 160";
         }
-        // source cell (hollow) and inspected target (lit)
+
+        // source cell: hollow ring
         Rectangle {
-            x: root.size * 0.3125 - root.size * 0.055;
-            y: root.size * 0.6875 - root.size * 0.055;
-            width: root.size * 0.11;
-            height: root.size * 0.11;
-            border-radius: root.size * 0.055;
+            x: root.size * 0.3125 - root.size * 0.0625;
+            y: root.size * 0.6875 - root.size * 0.0625;
+            width: root.size * 0.125;
+            height: root.size * 0.125;
+            border-radius: root.size * 0.0625;
             background: #0e1622;
             border-width: root.size * 0.028;
-            border-color: #6fb2e8;
+            border-color: #9ac2e8;
         }
+        // inspected target: filled light cell
         Rectangle {
             x: root.size * 0.6875 - root.size * 0.05;
             y: root.size * 0.3125 - root.size * 0.05;
@@ -147,7 +161,6 @@ export component Logo {
         }
     }
 }
-
 
 // ---- Design primitives added for the icon-driven UI pass ----
 
