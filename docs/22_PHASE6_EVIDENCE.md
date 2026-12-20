@@ -11,18 +11,18 @@
 
 ## 1. Full test matrix
 
-`cargo test --workspace` — **116 passed, 0 failed** (fmt and
+`cargo test --workspace` — **120 passed, 0 failed** (fmt and
 `clippy --workspace --all-targets -- -D warnings` clean):
 
 | Suite | Tests | Covers |
 |---|---|---|
-| `gridloom-core` unit tests | 20 | archive preflight, fingerprinting, graph model, findings rules, text sanitizing, persistence pragmas, dependencies summarizer, bench percentile helper |
+| `gridloom-core` unit tests | 24 | archive preflight, fingerprinting, graph model, findings rules, text sanitizing, persistence pragmas, dependencies summarizer, bench percentile helper |
 | `gridloom-bench` unit tests | 2 | percentile interpolation and rejection of empty samples |
 | `dependencies.rs` | 2 | sheet-level dependency table over fixtures (consistency, dangling edges) |
 | `export.rs` | 3 | CSV export: formula-injection defusal (`=`,`+`,`-`,`@`), RFC 4180 quoting with embedded newlines, manifest disclosure |
 | `formula_coverage.rs` | 26 | the Phase 1 formula coverage matrix |
 | `persistence.rs` | 8 | migrations, schema privacy, restart survival, state transitions, rollback, deletion cascades |
-| `scan_pipeline.rs` | 26 | traversal limits, symlink/escape guards, archive bombs, VBA cap, determinism, privacy scoping, CLI contract |
+| `scan_pipeline.rs` | 26 (fixture totals updated 2026-12-20 for defined-name resolution + High parse-failure severity) | traversal limits, symlink/escape guards, archive bombs, VBA cap, determinism, privacy scoping, CLI contract |
 | `scan_progress.rs` | 4 | real stage/counts reporting and cancellation boundaries |
 | `workbook_extraction.rs` | 16 | calamine adapter: sheets, formulas, defined names, VBA names, malformed packages, source immutability |
 | `gridloom-app` unit tests | 7 | app info, data-dir init and permissions, project lifecycle, scan lifecycle, honest terminal states, dependency table, worker events |

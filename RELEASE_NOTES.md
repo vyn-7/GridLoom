@@ -23,6 +23,9 @@ source-level verification, not installers.
   VBA module names (names only), fingerprints, parse status.
 - Formula reference parsing (no evaluation) with a deterministic dependency
   graph and explicit `resolved`/`ambiguous`/`unresolved` edges.
+- Defined-name resolution: name references resolve through their definitions
+  (read from the workbook, parsed with the same static parser, definition text
+  never persisted). Unreadable files report `FILE.PARSE_FAILED` at High.
 - Findings with rule IDs + versions, evidence, limitations, and
   recommendations; severity/confidence badges explained in plain language.
 - Sheet-level dependency table plus a bounded graph overview (table remains

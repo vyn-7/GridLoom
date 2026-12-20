@@ -75,8 +75,11 @@ fn fixture_scan_dependency_summary_is_consistent_and_explicit() {
     let opaque = find(DependencyTargetKind::ExternalWorkbook, "[2]");
     assert_eq!(opaque.resolution, Resolution::Ambiguous);
 
-    let tax_rate = find(DependencyTargetKind::DefinedName, "TaxRate");
-    assert_eq!(tax_rate.resolution, Resolution::Ambiguous);
+    // The TaxRate name's definition ('Sheet1'!$B$1) now resolves through to
+    // the actual cell, so the table folds it into a resolved Sheet row instead
+    // of an ambiguous defined-name row.
+    let tax_rate = find(DependencyTargetKind::Sheet, "Sheet1");
+    assert_eq!(tax_rate.resolution, Resolution::Resolved);
     assert_eq!(tax_rate.source_workbook, "defined_names.xlsx");
 
     let table = find(DependencyTargetKind::Table, "Table1");

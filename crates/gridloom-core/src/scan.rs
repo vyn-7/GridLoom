@@ -659,6 +659,7 @@ fn scan_candidate(
         &relative,
         &inspection.sheets,
         &inspection.defined_names,
+        limits,
     );
     process_warnings(
         &inspection.warnings,

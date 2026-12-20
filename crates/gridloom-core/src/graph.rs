@@ -66,6 +66,11 @@ impl GraphBuilder {
         }
     }
 
+    /// Read-only access to the edges built so far (used by tests).
+    pub fn edges(&self) -> &[GraphEdge] {
+        &self.edges
+    }
+
     pub fn has_node(&self, id: &str) -> bool {
         self.node_ids.contains(id)
     }
@@ -144,11 +149,38 @@ struct SheetEntry {
     id: String,
 }
 
+/// What a defined name's definition text resolves to, determined once at
+/// build time by parsing the definition with the same formula adapter used
+/// for cell formulas. The definition text itself is never stored; only the
+/// resolution class and, where applicable, the parsed target reference are.
+#[derive(Debug, Clone, PartialEq)]
+enum NameTarget {
+    /// The definition is exactly one static cell reference, e.g. `'S'!$B$1`.
+    Cell {
+        sheet: Option<String>,
+        row: u32,
+        column: u32,
+    },
+    /// The definition is exactly one static range reference.
+    Range {
+        sheet: Option<String>,
+        start_row: Option<u32>,
+        start_column: Option<u32>,
+        end_row: Option<u32>,
+        end_column: Option<u32>,
+    },
+    /// The definition is a literal constant with no reference.
+    Constant,
+    /// Anything else (dynamic functions, multiple references, unparseable).
+    Unmappable,
+}
+
 #[derive(Debug, Clone)]
 struct DefinedNameEntry {
     name: String,
     folded: String,
     id: String,
+    target: NameTarget,
 }
 
 /// Per-workbook graph context with stable IDs for sheets and defined names.
@@ -166,6 +198,7 @@ impl GraphWorkbook {
         relative_path: &str,
         sheets: &[SheetInfo],
         defined_names: &[DefinedName],
+        limits: &crate::limits::AnalysisLimits,
     ) -> Self {
         let workbook_id = builder.ensure_workbook_node(relative_path);
         let mut sheet_entries = Vec::with_capacity(sheets.len());
@@ -195,6 +228,7 @@ impl GraphWorkbook {
                 name: name.name.clone(),
                 folded: fold_name(&name.name),
                 id: defined_name_node_id(&workbook_id, index),
+                target: resolve_definition(&name.definition, limits),
             })
             .collect();
         Self {
@@ -481,17 +515,104 @@ impl GraphWorkbook {
                     connect!(target_id, GraphNodeKind::Table, name, resolution);
                 }
                 ExtractedReference::NamedReference { name } => match self.find_defined_name(name) {
-                    Some(entry) => {
-                        outcome.named_ambiguous += 1;
-                        let target_id = entry.id.clone();
-                        let resolution = Resolution::Ambiguous;
-                        connect!(
-                            target_id,
-                            GraphNodeKind::DefinedName,
-                            entry.name,
-                            resolution
-                        );
-                    }
+                    Some(entry) => match &entry.target {
+                        NameTarget::Cell { sheet, row, column } => {
+                            let target_sheet_name = sheet.as_deref().unwrap_or(formula_sheet);
+                            let cell = CellAddress {
+                                row: *row,
+                                column: *column,
+                            }
+                            .a1();
+                            match self.find_sheet(target_sheet_name) {
+                                Some(sheet_entry) => {
+                                    let target_id = cell_node_id(&sheet_entry.id, &cell);
+                                    let label = format!("{}!{}", sheet_entry.name, cell);
+                                    connect!(
+                                        target_id,
+                                        GraphNodeKind::Cell,
+                                        label,
+                                        Resolution::Resolved
+                                    );
+                                }
+                                None => {
+                                    outcome.missing_sheet_references += 1;
+                                    let target_id = unresolved_node_id(
+                                        &self.workbook_id,
+                                        &format!("missing-sheet:{target_sheet_name}:{cell}"),
+                                    );
+                                    let label =
+                                        format!("Unknown sheet: {target_sheet_name}!{cell}");
+                                    connect!(
+                                        target_id,
+                                        GraphNodeKind::Unresolved,
+                                        label,
+                                        Resolution::Unresolved
+                                    );
+                                }
+                            }
+                        }
+                        NameTarget::Range {
+                            sheet,
+                            start_row,
+                            start_column,
+                            end_row,
+                            end_column,
+                        } => {
+                            let target_sheet_name = sheet.as_deref().unwrap_or(formula_sheet);
+                            let range =
+                                range_label(*start_row, *start_column, *end_row, *end_column);
+                            match self.find_sheet(target_sheet_name) {
+                                Some(sheet_entry) => {
+                                    let target_id = range_node_id(&sheet_entry.id, &range);
+                                    let label = format!("{}!{range}", sheet_entry.name);
+                                    connect!(
+                                        target_id,
+                                        GraphNodeKind::Range,
+                                        label,
+                                        Resolution::Resolved
+                                    );
+                                }
+                                None => {
+                                    outcome.missing_sheet_references += 1;
+                                    let target_id = unresolved_node_id(
+                                        &self.workbook_id,
+                                        &format!("missing-sheet:{target_sheet_name}:{range}"),
+                                    );
+                                    let label =
+                                        format!("Unknown sheet: {target_sheet_name}!{range}");
+                                    connect!(
+                                        target_id,
+                                        GraphNodeKind::Unresolved,
+                                        label,
+                                        Resolution::Unresolved
+                                    );
+                                }
+                            }
+                        }
+                        // The name is a constant: the dependency target is the
+                        // name itself and it is fully known.
+                        NameTarget::Constant => {
+                            let target_id = entry.id.clone();
+                            connect!(
+                                target_id,
+                                GraphNodeKind::DefinedName,
+                                entry.name,
+                                Resolution::Resolved
+                            );
+                        }
+                        // Dynamic or unparseable definition: the honest result
+                        // is still ambiguity, never a guessed target.
+                        NameTarget::Unmappable => {
+                            outcome.named_ambiguous += 1;
+                            let target_id = entry.id.clone();
+                            connect!(
+                                target_id,
+                                GraphNodeKind::DefinedName,
+                                entry.name,
+                                Resolution::Ambiguous
+                            );
+                        }
+                    },
                     None => {
                         outcome.named_unresolved += 1;
                         let target_id =
@@ -528,6 +649,46 @@ impl GraphWorkbook {
 fn push_unique(values: &mut Vec<String>, value: &str) {
     if !values.iter().any(|existing| existing == value) {
         values.push(value.to_string());
+    }
+}
+
+/// Classify a defined name's definition by parsing it with the same
+/// formula adapter used for cell formulas. Definitions are frequently
+/// reference-shaped (`'Sheet'!$B$1`), sometimes constants (`42`), sometimes
+/// dynamic (`INDIRECT(...)`). Only the classification and parsed target
+/// survive; the definition text does not.
+fn resolve_definition(definition: &str, limits: &crate::limits::AnalysisLimits) -> NameTarget {
+    let analysis = crate::formula::analyse_formula(definition, limits);
+    if analysis.status != FormulaStatus::Supported {
+        return NameTarget::Unmappable;
+    }
+    match analysis.references.as_slice() {
+        [
+            ExtractedReference::Cell {
+                sheet, row, column, ..
+            },
+        ] => NameTarget::Cell {
+            sheet: sheet.clone(),
+            row: *row,
+            column: *column,
+        },
+        [
+            ExtractedReference::Range {
+                sheet,
+                start_row,
+                start_column,
+                end_row,
+                end_column,
+            },
+        ] => NameTarget::Range {
+            sheet: sheet.clone(),
+            start_row: *start_row,
+            start_column: *start_column,
+            end_row: *end_row,
+            end_column: *end_column,
+        },
+        [] => NameTarget::Constant,
+        _ => NameTarget::Unmappable,
     }
 }
 
@@ -922,13 +1083,16 @@ mod tests {
                 name: "TaxRate".to_string(),
                 definition: "'Inputs'!$A$1".to_string(),
             }],
+            &AnalysisLimits::default(),
         );
         let analysis = analyse_formula(
             "=Inputs!A1+Missing!B2+TaxRate+[Budget.xlsx]Sheet1!C3+Table1[Amount]",
             &limits,
         );
         let outcome = wb.add_formula(&mut builder, "Calc", "D1", &analysis);
-        assert_eq!(outcome.named_ambiguous, 1);
+        // TaxRate's definition ('Inputs'!$A$1) resolves to that cell, so the
+        // named reference is no longer ambiguous.
+        assert_eq!(outcome.named_ambiguous, 0);
         assert_eq!(outcome.missing_sheet_references, 1);
         assert_eq!(outcome.external_labels, vec!["Budget.xlsx".to_string()]);
         assert_eq!(outcome.external_node_ids.len(), 1);
@@ -944,12 +1108,25 @@ mod tests {
         assert!(graph.nodes.iter().any(|node| {
             node.kind == GraphNodeKind::Unresolved && node.label == "Unknown sheet: Missing!B2"
         }));
+        // The TaxRate reference resolves through its definition straight to
+        // the Inputs!A1 cell, so no intermediate defined-name node is created.
         assert!(
-            graph
+            !graph
                 .nodes
                 .iter()
-                .any(|node| { node.kind == GraphNodeKind::DefinedName && node.label == "TaxRate" })
+                .any(|node| node.kind == GraphNodeKind::DefinedName && node.label == "TaxRate")
         );
+        let inputs_cell = graph
+            .nodes
+            .iter()
+            .find(|node| node.kind == GraphNodeKind::Cell && node.label == "Inputs!A1")
+            .expect("resolved defined-name target cell node");
+        assert!(graph.edges.iter().any(|edge| {
+            edge.kind == GraphEdgeKind::FormulaReference
+                && edge.resolution == Resolution::Resolved
+                && edge.evidence.cell.as_deref() == Some("D1")
+                && edge.target == inputs_cell.id
+        }));
         assert!(graph.nodes.iter().any(|node| {
             node.kind == GraphNodeKind::ExternalWorkbook && node.label == "Budget.xlsx"
         }));
@@ -967,20 +1144,24 @@ mod tests {
                 .count(),
             1
         );
+        // Ambiguous: the structured-table reference only. The external
+        // reference resolves (named book token) and TaxRate resolves through
+        // its definition.
         assert_eq!(
             graph
                 .edges
                 .iter()
                 .filter(|edge| edge.resolution == Resolution::Ambiguous)
                 .count(),
-            2
+            1
         );
+        // The one ambiguous edge is the structured-table reference.
         assert!(graph.edges.iter().any(|edge| {
             edge.resolution == Resolution::Ambiguous
                 && graph
                     .nodes
                     .iter()
-                    .any(|node| node.id == edge.target && node.kind == GraphNodeKind::DefinedName)
+                    .any(|node| node.id == edge.target && node.kind == GraphNodeKind::Table)
         }));
     }
 
@@ -988,7 +1169,13 @@ mod tests {
     fn graph_edge_limit_truncates_explicitly() {
         let limits = AnalysisLimits::default();
         let mut builder = GraphBuilder::new(1);
-        let wb = GraphWorkbook::new(&mut builder, "book.xlsx", &[sheet("Sheet1")], &[]);
+        let wb = GraphWorkbook::new(
+            &mut builder,
+            "book.xlsx",
+            &[sheet("Sheet1")],
+            &[],
+            &AnalysisLimits::default(),
+        );
         // One edge is consumed by the sheet containment edge.
         let analysis = analyse_formula("=A1+B1", &limits);
         let outcome = wb.add_formula(&mut builder, "Sheet1", "C1", &analysis);
@@ -1002,7 +1189,13 @@ mod tests {
     fn unresolved_formula_creates_an_explicit_unresolved_edge() {
         let limits = AnalysisLimits::default();
         let mut builder = GraphBuilder::new(10);
-        let wb = GraphWorkbook::new(&mut builder, "book.xlsx", &[sheet("Sheet1")], &[]);
+        let wb = GraphWorkbook::new(
+            &mut builder,
+            "book.xlsx",
+            &[sheet("Sheet1")],
+            &[],
+            &AnalysisLimits::default(),
+        );
         let analysis = analyse_formula("=SUM(", &limits);
         let outcome = wb.add_formula(&mut builder, "Sheet1", "A1", &analysis);
         assert!(outcome.related_nodes.len() >= 2);
@@ -1012,5 +1205,112 @@ mod tests {
             edge.kind == GraphEdgeKind::FormulaReference
                 && edge.resolution == Resolution::Unresolved
         }));
+    }
+
+    fn defined_name(name: &str, definition: &str) -> DefinedName {
+        DefinedName {
+            name: name.to_string(),
+            definition: definition.to_string(),
+        }
+    }
+
+    fn formula(
+        sheet_name: &str,
+        cell: &str,
+        text: &str,
+        wb: &GraphWorkbook,
+        b: &mut GraphBuilder,
+    ) -> FormulaGraphOutcome {
+        let analysis = analyse_formula(text, &AnalysisLimits::default());
+        wb.add_formula(b, sheet_name, cell, &analysis)
+    }
+
+    #[test]
+    fn named_reference_to_a_cell_definition_resolves_to_that_cell() {
+        let mut b = GraphBuilder::new(1000);
+        let wb = GraphWorkbook::new(
+            &mut b,
+            "book.xlsx",
+            &[sheet("Data"), sheet("Calc")],
+            &[defined_name("TaxRate", "'Data'!$B$1")],
+            &AnalysisLimits::default(),
+        );
+        let outcome = formula("Calc", "A1", "=TaxRate*2", &wb, &mut b);
+        assert_eq!(
+            outcome.named_ambiguous, 0,
+            "cell-targeted name must not be ambiguous"
+        );
+        assert_eq!(outcome.named_unresolved, 0);
+        // The edge must land on the actual referenced cell, resolved.
+        let edge = b
+            .edges()
+            .iter()
+            .find(|edge| {
+                edge.target.contains("cell:")
+                    && edge.source.contains("cell:")
+                    && edge.evidence.cell.as_deref() == Some("A1")
+            })
+            .expect("resolved edge to the definition's target cell");
+        assert_eq!(edge.resolution, Resolution::Resolved);
+        assert!(
+            edge.target.ends_with("B1"),
+            "edge target is the definition's cell, got {}",
+            edge.target
+        );
+    }
+
+    #[test]
+    fn constant_defined_name_resolves_without_ambiguity() {
+        let mut b = GraphBuilder::new(1000);
+        let wb = GraphWorkbook::new(
+            &mut b,
+            "book.xlsx",
+            &[sheet("Data")],
+            &[defined_name("ConstantName", "42")],
+            &AnalysisLimits::default(),
+        );
+        let outcome = formula("Data", "C1", "=ConstantName*2", &wb, &mut b);
+        assert_eq!(outcome.named_ambiguous, 0);
+        assert_eq!(outcome.named_unresolved, 0);
+        let edge = b
+            .edges()
+            .iter()
+            .find(|edge| edge.target.contains("defined-name:"))
+            .expect("edge to the defined-name node");
+        assert_eq!(edge.resolution, Resolution::Resolved);
+    }
+
+    #[test]
+    fn unparseable_or_nonreference_definition_stays_ambiguous() {
+        let mut b = GraphBuilder::new(1000);
+        let wb = GraphWorkbook::new(
+            &mut b,
+            "book.xlsx",
+            &[sheet("Data")],
+            &[defined_name("Broken", "=+not a definition")],
+            &AnalysisLimits::default(),
+        );
+        let outcome = formula("Data", "D1", "=Broken+1", &wb, &mut b);
+        assert_eq!(
+            outcome.named_ambiguous, 1,
+            "unmappable definition stays ambiguous"
+        );
+    }
+
+    #[test]
+    fn dynamic_definition_cannot_be_claimed_resolved() {
+        let mut b = GraphBuilder::new(1000);
+        let wb = GraphWorkbook::new(
+            &mut b,
+            "book.xlsx",
+            &[sheet("Data")],
+            &[defined_name("Dyn", "INDIRECT(\"A\")")],
+            &AnalysisLimits::default(),
+        );
+        let outcome = formula("Data", "E1", "=Dyn+1", &wb, &mut b);
+        assert_eq!(
+            outcome.named_ambiguous, 1,
+            "INDIRECT-based definition must stay ambiguous"
+        );
     }
 }

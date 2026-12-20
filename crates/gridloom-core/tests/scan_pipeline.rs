@@ -175,9 +175,12 @@ fn fixture_scan_reports_inventory_findings_and_coverage() {
     assert_eq!(report.analyzer_version, ANALYZER_VERSION);
     assert_eq!(report.rule_catalog_version, RULE_CATALOG_VERSION);
 
+    // defined_names.xlsx is fully parsed since defined names resolve through
+    // their definitions; the two unreadable files carry High-severity
+    // FILE.PARSE_FAILED findings.
     assert_eq!(report.totals.candidate_files, 13);
-    assert_eq!(report.totals.parsed_files, 8);
-    assert_eq!(report.totals.partial_files, 3);
+    assert_eq!(report.totals.parsed_files, 9);
+    assert_eq!(report.totals.partial_files, 2);
     assert_eq!(report.totals.failed_files, 2);
     assert_eq!(report.totals.skipped_files, 0);
     assert_eq!(report.totals.unsupported_files, 1);
@@ -190,9 +193,9 @@ fn fixture_scan_reports_inventory_findings_and_coverage() {
     assert_eq!(report.totals.graph_edges, report.graph.edges.len());
     assert_eq!(report.totals.findings_total, report.findings.len());
     assert_eq!(report.totals.findings_by_severity.critical, 0);
-    assert_eq!(report.totals.findings_by_severity.high, 0);
-    assert_eq!(report.totals.findings_by_severity.medium, 4);
-    assert_eq!(report.totals.findings_by_severity.low, 7);
+    assert_eq!(report.totals.findings_by_severity.high, 2);
+    assert_eq!(report.totals.findings_by_severity.medium, 2);
+    assert_eq!(report.totals.findings_by_severity.low, 6);
     assert_eq!(report.totals.findings_by_severity.info, 2);
 
     assert_eq!(report.files.len(), 13);
@@ -240,9 +243,12 @@ fn fixture_scan_reports_inventory_findings_and_coverage() {
         details_with_rule(&report, "FILE.UNSUPPORTED_FORMAT").len(),
         1
     );
+    // Only dynamic.xlsx keeps an uninspected-feature finding (INDIRECT);
+    // defined_names.xlsx no longer has one because its names resolve through
+    // their definitions.
     assert_eq!(
         details_with_rule(&report, "ANALYSIS.FEATURE_UNINSPECTED").len(),
-        2
+        1
     );
     assert!(details_with_rule(&report, "FILE.RESOURCE_LIMIT").is_empty());
 
@@ -928,8 +934,10 @@ fn graph_resolves_known_targets_and_marks_ambiguous_or_unresolved_edges() {
         2
     );
 
-    // Defined names are resolved to nodes but marked ambiguous because scope is
-    // not exposed by calamine.
+    // Defined names resolve through their definition text: TaxRate and
+    // SalesData land on their referenced cell/range, LocalOnly on its scoped
+    // cell, and ConstantName (a literal) on the defined-name node itself —
+    // all Resolved. Dynamic definitions would stay ambiguous.
     let defined_edges: Vec<&gridloom_core::domain::GraphEdge> = report
         .graph
         .edges
@@ -945,7 +953,7 @@ fn graph_resolves_known_targets_and_marks_ambiguous_or_unresolved_edges() {
                     && edge.resolution == Resolution::Ambiguous
             })
             .count(),
-        3
+        0
     );
     let defined_labels: HashSet<&str> = defined_edges
         .iter()
@@ -953,10 +961,7 @@ fn graph_resolves_known_targets_and_marks_ambiguous_or_unresolved_edges() {
         .filter(|node| node.kind == GraphNodeKind::DefinedName)
         .map(|node| node.label.as_str())
         .collect();
-    assert_eq!(
-        defined_labels,
-        HashSet::from(["TaxRate", "SalesData", "ConstantName"])
-    );
+    assert_eq!(defined_labels, HashSet::from(["ConstantName"]));
 
     // Unparseable formulas produce explicit unresolved edges, not guessed cells.
     let unresolved_edges: Vec<&gridloom_core::domain::GraphEdge> = report

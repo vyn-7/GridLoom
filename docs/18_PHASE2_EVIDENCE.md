@@ -107,7 +107,7 @@ Findings by rule:
 
 | Rule | Count | Severity |
 |---|---|---|
-| `FILE.PARSE_FAILED` | 2 (`malformed.xlsx`, `truncated.xlsx`) | Medium |
+| `FILE.PARSE_FAILED` | 2 (`malformed.xlsx`, `truncated.xlsx`) | High |
 | `FORMULA.PARSE_UNRESOLVED` | 2 (`unresolved_formula.xlsx` cells A1, A2) | Medium |
 | `LINK.EXTERNAL_REFERENCE` | 3 (`external_refs.xlsx`) | Low |
 | `SHEET.HIDDEN` | 2 (`multi_sheet.xlsx`) | Low |
@@ -131,7 +131,7 @@ Implemented and fixture-tested:
 | Rule | Severity | Confidence |
 |---|---|---|
 | `FILE.UNSUPPORTED_FORMAT` | Info | Confirmed |
-| `FILE.PARSE_FAILED` | Medium | Confirmed |
+| `FILE.PARSE_FAILED` | High | Confirmed |
 | `FILE.RESOURCE_LIMIT` | Medium | Confirmed |
 | `SHEET.HIDDEN` | Low | Confirmed |
 | `FORMULA.PARSE_UNRESOLVED` | Medium | Confirmed |

@@ -315,3 +315,26 @@ crates/gridloom-desktop/src/main.rs
   interaction surface.
 - Labels elide at 20 chars; full labels remain available in the table and in
   the stored report.
+
+
+## Post-Phase-6 product slice (2026-12-20): defined-name resolution + severity escalation
+
+Owner direction: shrink removable limitations. Two changes:
+
+1. **Defined names resolve through their definitions.** Calamine already
+   exposes `name -> definition`; `graph.rs` now parses each definition with the
+   same static formula adapter (`resolve_definition`) and classifies it as a
+   cell target, a range target, a constant, or unmappable (dynamic/unparseable).
+   `NamedReference` edges follow: cell/range targets become `Resolved` edges to
+   the actual node; constant names become `Resolved` edges to the defined-name
+   node; dynamic definitions stay honestly `Ambiguous`. The definition text is
+   never persisted (privacy scope unchanged).
+2. **`FILE.PARSE_FAILED` escalated Medium -> High** per owner expectation for
+   unreadable files.
+
+Fixture effects (verified): `defined_names.xlsx` partial -> parsed; totals now
+9 parsed / 2 partial / 2 failed; findings 13 -> 12; severity high 2 / medium 2 /
+low 6 / info 2; the remaining partial files are the irreducible ones
+(`dynamic.xlsx` INDIRECT, `unresolved_formula.xlsx`). Tests: 4 new graph unit
+tests; fixture expectations updated to verified actuals; 120 workspace tests
+passing, clippy `-D warnings` clean.

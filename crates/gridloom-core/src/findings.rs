@@ -135,7 +135,7 @@ pub fn unsupported_format(relative_path: &str, extension: &str) -> Finding {
 pub fn parse_failed(relative_path: &str, evidence: &str) -> Finding {
     make(
         FILE_PARSE_FAILED,
-        Severity::Medium,
+        Severity::High,
         Confidence::Confirmed,
         Some(relative_path.to_string()),
         None,
