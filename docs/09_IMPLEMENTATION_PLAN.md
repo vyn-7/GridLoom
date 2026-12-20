@@ -149,9 +149,12 @@ alternative) 2026-12-20. Evidence in `docs/21_PHASE5_EVIDENCE.md`.
 (116 passed), fixture benchmarks with a determinism check, release-build Linux
 verification (CLI + desktop launch smoke), technical design document
 (`docs/23_TECHNICAL_DESIGN.md`), and demo script (`docs/24_DEMO_SCRIPT.md`)
-done; evidence in `docs/22_PHASE6_EVIDENCE.md`. Windows x64 packaging is
-honestly untested (no Windows toolchain on this machine) and no installer
-artifacts were produced. Phase 7 (commercial validation) remains independent
+done; evidence in `docs/22_PHASE6_EVIDENCE.md`. Cross-compile checks pass for
+Windows (x86_64-pc-windows-msvc) and macOS (aarch64-apple-darwin) across all
+crates, and for core+app on iOS and Android (desktop shell blocked only by the
+desktop-only `rfd` dialogs); all check-only, nothing linked or executed off-
+host. Windows/macOS runtime behavior, packaging artifacts, and mobile shells
+remain untested/ unbuilt. Phase 7 (commercial validation) remains independent
 and unproven.
 
 ### Tasks

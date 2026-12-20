@@ -16,7 +16,7 @@ This is the authoritative record for technical/product assumptions. Update it wh
 **Decision:** use Rust for file/graph/domain logic and Slint for a native desktop shell, with a native mobile application as a first-class target (not a web app).  
 **Reason:** full-Rust desktop and mobile applications; no TypeScript/web frontend and no HTML artifacts. The toolkit-agnostic application layer (`crates/gridloom-app`) is the shared core that the Slint desktop shell uses today and a Slint mobile shell (Android/iOS) reuses later. The toolkit-agnostic application layer (`crates/gridloom-app`) and the Slint UI (`crates/gridloom-desktop`) replace the Tauri 2 + React/TypeScript webview shell.  
 **Trade-off:** leaving the Tauri webview ecosystem; Slint's dual GPL/commercial licensing implies an open question for possible future commercial releases.  
-**Validation:** `crates/gridloom-app` with 6+ unit tests; `crates/gridloom-desktop` with Slint UI authored and debug binary smoke-tested; `docs/20_PHASE4_EVIDENCE.md`.  
+**Validation:** `crates/gridloom-app` with unit tests; `crates/gridloom-desktop` Slint UI authored and release binary launch-smoked; cross-compile checks pass for windows-msvc and darwin (all crates) and for iOS/Android (core+app; desktop shell blocked only by desktop-only `rfd`) — see `docs/22_PHASE6_EVIDENCE.md` §4.  
 **Reversal condition:** target users strongly prefer a controlled central deployment, or the desktop build cannot support safe/usable parsing, or the mobile target strategy changes.
 
 ### D-003 — React + TypeScript UI (superseded)

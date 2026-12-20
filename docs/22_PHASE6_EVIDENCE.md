@@ -72,19 +72,41 @@ gross regressions. **No claim is made about production-scale folder sizes.**
 - No system-wide installation (deb/rpm/AppImage) is claimed; `cargo build`
   from the repository is the supported install path on this machine.
 
-## 4. Windows x64 packaging — honestly untested
+## 4. Cross-platform verification (2026-12-20) — compile-level
 
-No Windows toolchain or VM exists on this development machine, so **no
-Windows build, installer, or runtime behavior has been tested**. Known
-Windows-specific unknowns recorded for the future attempt:
+Rust std for the target triples was added with `rustup target add`; every
+check below is **compile-only** (`cargo check`). Nothing was linked or
+executed for a non-host target, and no Windows/macOS/Android/iOS runtime
+behavior has been verified.
 
-- Slint's winit/femtovg backend and `rfd` (Windows dialogs) are expected to
-  work but are unverified here.
-- `gridloom-app::paths` has a Windows branch (`%APPDATA%` + identifier) that
-  is compile-tested only, never executed.
-- Unix permission hardening (0700/0600) is `#[cfg(unix)]` and does not apply;
-  Windows ACL handling is undefined behavior territory for this project and
-  must be designed before any Windows release.
+**Build-script workaround (recorded):** `libsqlite3-sys` `bundled` needs a
+C compiler for the target. For check-only runs we set
+`LIBSQLITE3_SYS_USE_PKG_CONFIG=1`, which points the build script at the
+host's pkg-config SQLite (3.45.1) and skips C compilation; the emitted link
+flags are unused because `cargo check` does not link. Real builds for a
+target require that target's C toolchain (MSVC or mingw for Windows, osxcross
+or a Mac for macOS, NDK clang for Android).
+
+| Target | gridloom-core | gridloom-app | gridloom-desktop | Notes |
+|---|---|---|---|---|
+| `x86_64-pc-windows-msvc` | ✓ | ✓ | ✓ | `%APPDATA%` path branch now compile-verified |
+| `aarch64-apple-darwin` | ✓ | ✓ | ✓ | |
+| `aarch64-apple-ios` | ✓ | ✓ | ✗ `rfd` build script fails | rfd is desktop-only; a mobile shell must not depend on it |
+| `aarch64-linux-android` | ✓ | ✓ | ✗ `rfd` build script fails | same rfd cause |
+
+Findings and next steps:
+
+- The **application layer and analysis core are portable as-is** to Windows,
+  macOS, iOS, and Android at the compile level.
+- The **desktop shell's `rfd` dependency is the only mobile blocker**. A
+  future `gridloom-mobile` crate would use Slint's Android backend
+  (`backend-android-activity-06` exists in slint 1.19.1) plus per-platform
+  folder-selection (Android SAF picker via JNI, iOS document picker), and
+  would share `gridloom-app` unchanged.
+- Still honestly untested: linking, packaging (MSI/MSIX, .app bundle, APK),
+  and any runtime behavior on Windows, macOS, Android, or iOS. The Unix
+  permission hardening is `#[cfg(unix)]` and does not apply on Windows;
+  Windows ACL handling remains undesigned.
 
 ## 5. Documentation
 

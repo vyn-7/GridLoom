@@ -102,3 +102,28 @@ The strongest differentiator may be that analysis runs locally, but validate thi
 ## 10. Research quality requirements
 
 Every competitive claim must include a current source and access date. Separate product claims, observed behavior, user quotes, and hypotheses. If access to the web or a marketplace is unavailable, state that limitation and do not present the research as comprehensive.
+
+
+## 11. Phase 7 status (2026-12-20) — engineering ready, gates unmet
+
+Phase 7 is commercial validation; its gates (section 6) require **external
+evidence that only real outreach can produce**. None of them are met, and none
+may be claimed from engineering progress:
+
+| Gate (section 6) | Status |
+|---|---|
+| ≥5 substantive conversations with target users | **0 — not started** |
+| ≥3 consenting workbook folders or representative synthetic customer-like samples | **0 real folders; 13 synthetic fixtures only** |
+| ≥2 users confirm a materially useful finding or reduced scoping uncertainty | **0** |
+| ≥1 paid pilot, deposit, or budget-backed commitment | **0** |
+
+What engineering has contributed (context, not demand evidence): a working
+local-first scanner with 116 passing tests, deterministic reports, CSV export
+with injection defense, and cross-compile checks for Windows/macOS/iOS/Android
+(`docs/22_PHASE6_EVIDENCE.md` §4). A prototype is not evidence of demand.
+
+The first validation experiment remains exactly as specified in section 5 of
+this document (outreach to the section 2 segment, synthetic-sample demos using
+`docs/24_DEMO_SCRIPT.md`, measure against section 6 gates). Until those gates
+produce evidence, all product claims stay provisional and this file's
+uncertainty statement in section 1 remains in force.
