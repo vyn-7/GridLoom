@@ -28,6 +28,7 @@ export component ProjectsView {
                 text: "Create project";
                 primary: true;
                 clicked => { UiActions.toggle-create-form(); }
+                }
             }
         }
 
@@ -123,44 +124,45 @@ export component ProjectsView {
             }
         }
 
-        if AppUi.show-create-form : Card {
-            SectionTitle {
-                title: "Create project";
-                hint: "A project stores a local label and the selected folder so it can be rescanned later.";
-            }
+        // Create form: compact, centered, never fullscreen-wide.
+        if AppUi.show-create-form : HorizontalLayout {
+            alignment: center;
 
-            VerticalLayout {
-                spacing: Theme.space-1;
-                Text {
-                    text: "Project name";
-                    color: Theme.text;
-                    font-size: Theme.text-secondary;
-                    font-weight: 600;
+            Card {
+                width: 480px;
+                SectionTitle {
+                    title: "Create project";
                 }
-                LineEdit {
-                    text <=> AppUi.form-name;
-                    placeholder-text: "Project name";
-                    enabled: !AppUi.form-submitting;
-                    edited(value) => { UiActions.form-name-edited(value); }
-                }
-                Text {
-                    text: "A local label for this review. It is stored only in the local database.";
-                    color: Theme.muted;
-                    font-size: Theme.text-label;
-                    wrap: word-wrap;
-                }
-            }
 
-            VerticalLayout {
-                spacing: Theme.space-1;
-                Text {
-                    text: "Workbook folder";
-                    color: Theme.text;
-                    font-size: Theme.text-secondary;
-                    font-weight: 600;
-                }
                 HorizontalLayout {
-                    spacing: Theme.space-2;
+                    spacing: Theme.space-3;
+                    Text {
+                        width: 110px;
+                        text: "Name";
+                        color: Theme.text;
+                        font-size: Theme.text-secondary;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                    }
+                    LineEdit {
+                        horizontal-stretch: 1;
+                        text <=> AppUi.form-name;
+                        placeholder-text: "Project name";
+                        enabled: !AppUi.form-submitting;
+                        edited(value) => { UiActions.form-name-edited(value); }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: Theme.space-3;
+                    Text {
+                        width: 110px;
+                        text: "Folder";
+                        color: Theme.text;
+                        font-size: Theme.text-secondary;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                    }
                     LineEdit {
                         horizontal-stretch: 1;
                         text: AppUi.form-root-path;
@@ -168,62 +170,38 @@ export component ProjectsView {
                         read-only: true;
                     }
                     Button {
-                        text: "Choose folder…";
+                        text: "Browse";
                         enabled: !AppUi.form-submitting;
                         clicked => { UiActions.form-pick-folder(); }
                     }
                 }
+
                 Text {
-                    text: "The selected folder path is stored with the project so it can be rescanned later";
+                    text: "Stored locally. Creating does not start a scan.";
                     color: Theme.muted;
                     font-size: Theme.text-label;
-                    wrap: word-wrap;
                 }
-            }
 
-            Rectangle {
-                background: Theme.neutral-bg;
-                border-radius: Theme.radius-small;
-                border-width: 1px;
-                border-color: Theme.neutral-border;
-                VerticalLayout {
-                    padding: Theme.space-3;
+                if AppUi.form-error != "" : Callout {
+                    tone: "error";
+                    body: AppUi.form-error;
+                }
+
+                HorizontalLayout {
                     spacing: Theme.space-2;
-                    Text {
-                        text: AppUi.form-limits;
-                        color: Theme.neutral-text;
-                        font-size: Theme.text-secondary;
-                        wrap: word-wrap;
+                    Button {
+                        text: AppUi.form-submitting ? "Creating project…" : "Create project";
+                        primary: true;
+                        enabled: !AppUi.form-submitting;
+                        clicked => { UiActions.form-submit(); }
                     }
-                    Text {
-                        text: "Creating a project does not start parsing";
-                        color: Theme.neutral-text;
-                        font-size: Theme.text-secondary;
-                        wrap: word-wrap;
+                    Button {
+                        text: "Cancel";
+                        enabled: !AppUi.form-submitting;
+                        clicked => { UiActions.form-cancel(); }
                     }
                 }
             }
-
-            if AppUi.form-error != "" : Callout {
-                tone: "error";
-                body: AppUi.form-error;
-            }
-
-            HorizontalLayout {
-                spacing: Theme.space-2;
-                Button {
-                    text: AppUi.form-submitting ? "Creating project…" : "Create project";
-                    primary: true;
-                    enabled: !AppUi.form-submitting;
-                    clicked => { UiActions.form-submit(); }
-                }
-                Button {
-                    text: "Cancel";
-                    enabled: !AppUi.form-submitting;
-                    clicked => { UiActions.form-cancel(); }
-                }
-            }
-        }
 
         if !AppUi.has-projects : Card {
             VerticalLayout {
