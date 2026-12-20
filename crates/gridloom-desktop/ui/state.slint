@@ -329,6 +329,12 @@ export global AppUi {
     in-out property <string> delete-confirm-project-path: "";
     in-out property <string> delete-error: "";
     in-out property <string> delete-button-label: "Delete project data";
+
+    // Export preview
+    in-out property <bool> preview-visible: false;
+    in-out property <string> preview-title: "";
+    in-out property <string> preview-kind: "html"; // html | csv
+    in-out property <string> preview-text: "";
 }
 
 export global UiActions {
@@ -377,6 +383,9 @@ export global UiActions {
     callback dependency-retry();
     callback export-html();
     callback export-csv();
+    callback preview-open(string);
+    callback preview-close();
+    callback preview-save();
     callback delete-request();
     callback delete-cancel();
     callback delete-confirm();

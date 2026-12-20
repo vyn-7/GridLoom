@@ -226,12 +226,24 @@ crates/gridloom-desktop/src/main.rs    export handlers (rfd save dialog,
 | `cargo fmt --all -- --check` | clean |
 | `cargo check -p gridloom-desktop` | pass (desktop wiring compiles) |
 
+### Slice 2b — in-app export preview (2026-12-20)
+
+`PreviewDialog` in `app.slint` plus `preview-open(string)` / `preview-close()` /
+`preview-save()` callbacks: the Overview export card gains "Preview" actions
+that generate the exact export content, show it in a scrollable monospace
+modal (Escape/overlay close, focus-trapped), and only then open the native
+save dialog. The saved bytes are the previewed bytes; the save destination is
+user-selected and overwrite is confirmed by the native dialog. Property state
+lives in `AppUi` (`preview-visible/title/kind/text`); pending export content
+is held in the view model (`pending_export`).
+
 ### Residual limitations
 
 - **Graph visualization (task 2)** remains unbuilt; the dependency table is
   the required table alternative.
-- **Report preview in the UI** (task 4) is not built; exports open outside
-  the app.
+- **Report preview in the UI** (task 4) is now the slice-2b preview modal;
+  a rendered-HTML preview inside the app is not built (the preview shows the
+  exact file text, which is the honest contract).
 - The CSV `'` defusal prefix is visible text in spreadsheet applications; it
   is the standard documented defense and is called out in this file and in
   `export.rs`.

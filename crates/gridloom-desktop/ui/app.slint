@@ -292,6 +292,103 @@ component DeleteDialog inherits FocusScope {
     }
 }
 
+component PreviewDialog inherits FocusScope {
+    width: 100%;
+    height: 100%;
+    forward-focus: preview-close-button;
+
+    key-pressed(event) => {
+        if event.text == Key.Escape {
+            UiActions.preview-close();
+            return accept;
+        }
+        return reject;
+    }
+
+    Rectangle {
+        background: #17202b99;
+    }
+    TouchArea {
+        clicked => { UiActions.preview-close(); }
+    }
+
+    VerticalLayout {
+        alignment: center;
+        HorizontalLayout {
+            alignment: center;
+            Rectangle {
+                width: 720px;
+                height: 82%;
+                background: Theme.surface;
+                border-radius: 10px;
+                border-width: 1px;
+                border-color: Theme.border;
+
+                TouchArea { clicked => { } }
+
+                VerticalLayout {
+                    padding: 20px;
+                    spacing: 10px;
+
+                    HorizontalLayout {
+                        spacing: 12px;
+                        Text {
+                            horizontal-stretch: 1;
+                            text: AppUi.preview-title;
+                            color: Theme.text;
+                            font-size: 18px;
+                            font-weight: 700;
+                            wrap: word-wrap;
+                        }
+                        preview-close-button := Button {
+                            text: "Close";
+                            clicked => { UiActions.preview-close(); }
+                        }
+                    }
+
+                    Text {
+                        text: "This is the exact content that will be written. Workbook-derived text is escaped (HTML) or defused (CSV). Choose Save to pick a destination; existing files are confirmed before overwrite.";
+                        color: Theme.muted;
+                        font-size: 12px;
+                        wrap: word-wrap;
+                    }
+
+                    Rectangle {
+                        vertical-stretch: 1;
+                        background: Theme.surface-alt;
+                        border-radius: Theme.radius-small;
+                        border-width: 1px;
+                        border-color: Theme.border;
+                        ScrollView {
+                            VerticalLayout {
+                                padding: 10px;
+                                Text {
+                                    width: 100%;
+                                    text: AppUi.preview-text;
+                                    color: Theme.text;
+                                    font-family: "monospace";
+                                    font-size: 11px;
+                                    wrap: no-wrap;
+                                }
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: end;
+                        Button {
+                            text: AppUi.preview-kind == "html" ? "Save HTML report" : "Save findings CSV";
+                            primary: true;
+                            clicked => { UiActions.preview-save(); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 export component AppWindow inherits Window {
     title: "GridLoom";
     preferred-width: 1280px;
@@ -645,6 +742,13 @@ export component AppWindow inherits Window {
     }
 
     if AppUi.delete-confirm-visible : DeleteDialog {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+    }
+
+    if AppUi.preview-visible : PreviewDialog {
         x: 0;
         y: 0;
         width: 100%;
