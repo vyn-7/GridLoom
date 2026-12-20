@@ -5,135 +5,159 @@
 <h1 align="center">GridLoom</h1>
 
 <p align="center">
-  <strong>Know what is in your legacy Excel workbooks — before you rely on them.</strong><br />
-  A local-first desktop application that statically inventories supported Excel
-  workbooks, maps their dependencies, and produces an evidence-based rescue report.
+  <img alt="platform" src="https://img.shields.io/badge/platform-Linux%20%7C%20Windows%20%7C%20macOS-informational">
+  <img alt="tests" src="https://img.shields.io/badge/tests-124%20passing-success">
+  <img alt="rust" src="https://img.shields.io/badge/Rust-1.100-orange?logo=rust">
+  <img alt="ui" src="https://img.shields.io/badge/UI-Slint%201.19-blue">
+  <img alt="license" src="https://img.shields.io/badge/license-proprietary-red">
+  <img alt="status" src="https://img.shields.io/badge/status-CS50x%20final%20project-8a63d2">
 </p>
 
----
+<p align="center">
+  <code>workbook-inventory</code> <code>dependency-graph</code> <code>static-analysis</code> <code>xlsx</code> <code>xlsm</code> <code>rescue-report</code> <code>sqlcipher</code> <code>desktop-app</code>
+</p>
 
-## Why GridLoom exists
+<p align="center">
+  <strong>Static workbook inspection for folders of Excel files.</strong><br />
+  A local-first, closed-source desktop application that inventories supported
+  workbooks, maps formula dependencies, and produces an evidence-backed rescue
+  report without running or changing anything inside the files.
+</p>
 
-Handing over, auditing, or migrating a folder of legacy workbooks is guesswork:
-which files are broken? Which formulas reach into other files? Which sheets are
-hidden? Which files could not be inspected at all?
+## What it does
 
-Spreadsheet "repair" tools answer a different question — *how do I recover this
-one corrupted file?* — by silently dropping what they cannot salvage, and often
-by uploading your data. GridLoom answers the question that comes **before** any
-repair:
+GridLoom answers the questions that come before repairing or migrating a
+workbook folder:
 
-- What is actually in this folder of workbooks?
-- What do the formulas depend on, and what is unresolved or external?
-- What could the scanner **not** inspect — and exactly why?
+- What files are present, and which ones could not be parsed?
+- Which sheets, formulas, defined names, external references, and VBA modules
+  are present?
+- What do formulas depend on, and which references are resolved, ambiguous, or
+  unresolved?
+- What could the scanner not inspect, and why?
 
-It never executes workbook code, never modifies the original files, and never
-sends data anywhere.
+It never executes workbook content, never modifies source workbooks, and makes
+no network requests.
+
+## Product boundaries
+
+- **Read-only analysis.** `.xlsx` and `.xlsm` files are opened read-only and
+  fingerprinted with SHA-256 before and after inspection.
+- **No execution.** VBA, macros, formulas, external connections, and linked
+  workbooks are never run, evaluated, or opened.
+- **No network access.** No telemetry, update checks, cloud sync, remote
+  models, or URL fetching from the scanning engine or UI.
+- **No unsupported certainty.** A missing finding is not proof of safety.
+  Reports separate outcomes, evidence, confidence, limitations, and coverage
+  gaps.
+- **No raw-value harvesting by default.** Cell values, raw formula text,
+  defined-name definitions, and VBA source are not stored or displayed.
+- **No automatic overwrite.** CSV exports are previewed, written only to a
+  chosen destination, and require in-app confirmation before replacing an
+  existing file.
+
+The full security contract is in [SECURITY.md](SECURITY.md). The visual and
+interaction contract is in [DESIGN.md](DESIGN.md).
 
 ## Capabilities
 
-- **Bounded, read-only scanning** of `.xlsx` / `.xlsm` folders with per-file
-  failure isolation, resource limits, and honest `partial` status on any limit hit.
-- **Workbook inventory**: sheets and visibility, formula counts, defined-name
-  names, VBA module names, sizes, SHA-256 fingerprints.
-- **Static formula dependency mapping** (parse-only, no evaluation) with a
-  deterministic graph, defined names resolved through their definitions, and
+- **Bounded scanning** of `.xlsx` / `.xlsm` folders with sorted traversal,
+  archive preflight caps, per-file failure isolation, and honest `partial`
+  status when a limit is reached.
+- **Workbook inventory** with sheet visibility, formula counts, formula
+  coverage, defined-name and module names, sizes, and fingerprints.
+- **Static formula dependency mapping** with a deterministic bounded graph and
   explicit `resolved` / `ambiguous` / `unresolved` classification.
-- **Evidence-based findings** with rule IDs and versions, plain-language
-  explanations, limitations, and recommendations — including `FILE.PARSE_FAILED`
-  (High) for unreadable files and `LINK.TARGET_MISSING` when a linked workbook
-  is absent from the scanned folder.
-- **Dependency views**: an aggregated sheet-level table plus a bounded graph
-  overview; the table remains the complete, accessible alternative.
-- **CSV export** with an in-app preview, a version/scope manifest, RFC 4180
-  quoting, and spreadsheet formula-injection defusal.
-- **Encrypted local storage**: SQLCipher at rest, with an honest threat-model
-  statement in the app (protects against casual copying, not a compromised account).
-- **Desktop-native UI** (Rust + Slint): restrained, information-dense, with
-  keyboard focus support, real progress, safe cancellation, and genuine
-  empty / partial / failure states.
-
-## What GridLoom deliberately does not do
-
-- No macro or formula execution — nothing in a workbook ever runs.
-- No file modification — originals are opened read-only and hash-verified.
-- No network access — no telemetry, uploads, or remote fetching.
-- No certainty claims — **a missing finding is not proof of safety.** Every
-  view and export states what was and was not inspected.
-
-## Quick start
-
-Requires Rust 1.85+ (built and verified with 1.100 on Linux).
-
-```sh
-git clone https://github.com/vyn-7/GridLoom.git
-cd GridLoom
-cargo build --release --workspace
-
-# the desktop application
-./target/release/gridloom-desktop
-
-# or the headless scanner (deterministic JSON report on stdout)
-./target/release/gridloom-scan ./your-workbook-folder
-
-# benchmark harness over a folder (includes a built-in determinism check)
-./target/release/gridloom-bench ./your-workbook-folder
-```
-
-Try it immediately on the synthetic fixture set:
-
-```sh
-./target/release/gridloom-scan fixtures
-```
-
-Regenerate the fixtures byte-identically with `python3 tools/generate_fixtures.py`.
-
-## Quality and verification
-
-- **124 automated tests** across the workspace: archive-bomb and traversal
-  guards, privacy-scoping checks, schema/migration tests, determinism checks,
-  export injection-defusal tests, app lifecycle tests.
-- `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt` clean.
-- Release benchmarks on the fixture set: ~4–6 ms per scan, with results
-  verified identical across iterations (timings are machine-specific — see
-  [docs/22](docs/22_PHASE6_EVIDENCE.md) §2).
-- Cross-compile checks pass for Windows (`x86_64-pc-windows-msvc`) and macOS
-  (`aarch64-apple-darwin`) across all crates, and for the core/application
-  layers on iOS and Android. Runtime behavior on those platforms is honestly
-  recorded as untested ([details](docs/22_PHASE6_EVIDENCE.md) §4).
+- **Evidence-backed findings** with rule IDs, rule versions, plain-language
+  explanations, confidence, limitations, and suggested manual follow-up.
+- **Dependency views**: a bounded graph overview and a complete table
+  alternative with filtering and sorting.
+- **CSV findings export** with an in-app preview, manifest, RFC 4180 quoting,
+  and spreadsheet formula-injection defusal.
+- **Encrypted local storage** using SQLCipher in the platform application-data
+  directory. The key file sits beside the database, so this protects against
+  casual copying rather than a compromised user account.
+- **Native desktop UI** built with Rust and Slint, including keyboard focus,
+  accessible controls, first-run setup, a Guide tutorial, honest progress, safe
+  cancellation, and explicit empty, partial, failure, and unsupported states.
 
 ## Architecture
 
-Three-crate layering, strict dependency direction downward:
-
-| Crate | Role |
+| Crate | Responsibility |
 |---|---|
-| `gridloom-core` | analysis engine, privacy-scoped domain model, SQLite persistence, exports — zero UI dependencies |
-| `gridloom-app` | toolkit-agnostic application layer: actions, state, scan workers, events |
-| `gridloom-desktop` | native Slint desktop shell |
+| `gridloom-core` | Analysis engine, privacy-scoped domain model, persistence, exports. No UI dependencies. |
+| `gridloom-app` | Toolkit-agnostic application layer: validated actions, scan workers, events, and state. |
+| `gridloom-desktop` | Native Slint desktop shell and presenter. |
 
-This keeps everything below the UI testable headlessly and leaves the
-application layer ready for a future mobile shell (core + app already
-cross-compile for iOS/Android).
+Dependencies point downward only: `gridloom-desktop` depends on
+`gridloom-app` and `gridloom-core`; `gridloom-app` depends on `gridloom-core`.
+The core and application layers are testable without a GUI.
+
+## Build and run
+
+Requirements:
+
+- Rust 1.95 or newer with Cargo (verified on Linux with Rust 1.100.1).
+- Linux desktop builds need the GTK 3 development headers and a C compiler for
+  the bundled SQLCipher/OpenSSL build.
+- Desktop runtime support is verified on Linux only. Windows, macOS, Android, and
+  iOS are not verified at runtime in this workspace; mobile shells are not
+  implemented.
+
+```sh
+# Build the workspace (core, app layer, desktop shell, and CLI tools)
+cargo build --release --workspace
+
+# Launch the desktop application
+./target/release/gridloom-desktop
+
+# Headless deterministic JSON report
+./target/release/gridloom-scan fixtures
+
+# Benchmark harness over a folder (includes a determinism check)
+./target/release/gridloom-bench fixtures
+```
+
+The crate workspace keeps `gridloom-core` as its default member so headless
+tests do not require GUI headers. Target the shell explicitly when needed:
+
+```sh
+cargo check -p gridloom-desktop
+cargo test -p gridloom-core -p gridloom-app
+```
+
+Synthetic workbooks for local testing live in `fixtures/`. Regenerate them
+byte-identically with:
+
+```sh
+python3 tools/generate_fixtures.py
+```
+
+## Data locations
+
+GridLoom stores its SQLCipher-encrypted database and `db.key` in the platform
+application-data directory for the `GridLoom` application identifier. The
+Settings and privacy page shows the exact database path and size on the
+current machine. Deleting a project removes its stored runs, reports, findings,
+and saved root path; it never deletes or changes source workbooks.
 
 ## Documentation
 
-| Document | Contents |
+| Document | Purpose |
 |---|---|
-| [Technical design](docs/23_TECHNICAL_DESIGN.md) | the system as actually implemented |
-| [Security & privacy](docs/04_SECURITY_AND_PRIVACY.md) | threat boundaries, privacy model, acceptance checklist |
-| [Phase evidence](docs/22_PHASE6_EVIDENCE.md) | test matrix, benchmarks, cross-platform record |
-| [Release notes](RELEASE_NOTES.md) | version 0.1.0 capabilities, limitations, known issues |
-| [Demo script](docs/24_DEMO_SCRIPT.md) | three-minute guided walkthrough |
-| [Decisions & open questions](docs/12_DECISIONS_AND_OPEN_QUESTIONS.md) | recorded product/engineering decisions |
-| [Implementation plan](docs/09_IMPLEMENTATION_PLAN.md) | phase-by-phase plan and status |
-| [AI usage log](docs/17_AI_USAGE_LOG.md) | CS50x AI-assistance disclosure |
+| [DESIGN.md](DESIGN.md) | Visual identity, layout rules, component contracts, motion, and accessibility for the desktop app. |
+| [SECURITY.md](SECURITY.md) | Product invariants, trust boundaries, parser caps, storage rules, export rules, and review requirements. |
+| [AI_USAGE.md](AI_USAGE.md) | Disclosure of AI assistance and the checks performed during development. |
 
-## License and status
+## Status and limitations
 
-Built as a CS50x final project; the full operating contract for contributors
-and agents lives in [AGENTS.md](AGENTS.md). The commercial opportunity remains
-**provisional** by the project's own honesty rules: demand has not been
-validated (see [docs/10](docs/10_MARKET_VALIDATION.md) §11 for the current
-gate status). Code and documentation in this repository are provided for
-educational review.
+- Verified runtime platform: Linux (`x86_64-unknown-linux-gnu`).
+- Supported workbook formats: `.xlsx` and `.xlsm`. Other spreadsheet formats
+  are inventoried as unsupported and are not parsed.
+- The dependency graph layout is bounded to 120 nodes and 400 edges; the table
+  view remains the complete alternative within the stored row cap.
+- Mobile shells for Android and iOS are planned for later; only the
+  toolkit-independent core and application layers are candidates for reuse.
+- OS-level reduced-motion reporting is not provided to Slint by the Linux winit
+  backend in the current build; animations are short and state-driven, and the
+  indeterminate scan indicator only runs while a scan is active.

@@ -6,7 +6,7 @@
 //! links, or write to the source file.
 //!
 //! Formula text is returned in memory for the current inspection only. Callers
-//! must not persist it by default (see `docs/04_SECURITY_AND_PRIVACY.md`).
+//! must not persist it by default (see `SECURITY.md`).
 
 use std::fmt;
 use std::fs;

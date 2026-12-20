@@ -246,18 +246,9 @@ export component OverviewView {
                         text: AppUi.latest-status-label;
                         tone: AppUi.latest-status-key;
                     }
-                    HorizontalLayout {
-                        spacing: 8px;
-                        Button {
-                            text: "Export findings CSV";
-                            clicked => { UiActions.export-csv(); }
-                        }
-                    }
-                    Text {
-                        text: "The CSV is saved to a location you choose and defuses spreadsheet formula injection. Existing files are confirmed before overwrite.";
-                        color: Theme.muted;
-                        font-size: 12px;
-                        wrap: word-wrap;
+                    Button {
+                        text: "Export findings CSV";
+                        clicked => { UiActions.preview-open("csv"); }
                     }
                 }
 

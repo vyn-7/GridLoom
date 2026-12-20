@@ -8,7 +8,7 @@
 //! It never exposes a generic filesystem or shell bridge: the UI selects a
 //! folder or supplies a path, and every action validates its inputs here.
 //!
-//! AI assistance: see `docs/17_AI_USAGE_LOG.md` (pure-Rust migration entry).
+//! AI assistance: see `AI_USAGE.md`.
 
 pub mod errors;
 pub mod events;

@@ -1,5 +1,5 @@
 //! Integration tests for the CSV export of a stored scan report. These tests
-//! verify the security posture required by `docs/04_SECURITY_AND_PRIVACY.md`
+//! verify the security posture required by `SECURITY.md`
 //! section 9: workbook-controlled strings must be CSV-quoted and defused
 //! against spreadsheet formula injection, and the export manifest must
 //! disclose versions, scope, and limitations.

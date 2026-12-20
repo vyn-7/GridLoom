@@ -1,6 +1,6 @@
 //! Formula coverage matrix as executable tests.
 //!
-//! Each test maps to a row in `docs/15_FORMULA_COVERAGE_MATRIX.md`. Statuses
+//! Each test covers one formula syntax family. Statuses
 //! describe what was observed with formualizer-parse 4.4.1 and are not claims
 //! of complete Excel compatibility.
 

@@ -8,7 +8,7 @@
 //! Slint event loop; no workbook content is ever executed, and source files
 //! are only read.
 //!
-//! AI assistance: see `docs/17_AI_USAGE_LOG.md`.
+//! AI assistance: see `AI_USAGE.md`.
 
 mod format;
 mod graph_layout;
@@ -977,42 +977,6 @@ fn wire_actions(ui: &AppWindow, vm: Arc<Mutex<Vm>>, sink: Arc<dyn EventSink>) {
         present_graph(&ui, &vm);
     });
 
-    // Export ---------------------------------------------------------------
-    let weak = ui.as_weak();
-    let vm_export = vm.clone();
-    actions.on_export_csv(move || {
-        let Some(ui) = weak.upgrade() else { return };
-        let vm = vm_export.lock().expect("view model mutex");
-        let Some(report) = vm.report.clone() else {
-            return;
-        };
-        let label = vm
-            .selected
-            .as_ref()
-            .map(|project| project.name.clone())
-            .unwrap_or_else(|| "project".to_string());
-        drop(vm);
-        let default_name = format!("{}-gridloom-findings.csv", sanitize_file_stem(&label));
-        let Some(path) = rfd::FileDialog::new()
-            .set_title("Save findings CSV")
-            .set_file_name(&default_name)
-            .save_file()
-        else {
-            return;
-        };
-        let csv = gridloom_core::export::csv_findings_export(&report, &label);
-        match std::fs::write(&path, csv) {
-            Ok(()) => {
-                ui.global::<AppUi>()
-                    .set_notice(format!("Findings CSV saved to {}", path.display()).into());
-            }
-            Err(_) => {
-                ui.global::<AppUi>()
-                    .set_notice("The CSV could not be saved to the chosen location.".into());
-            }
-        }
-    });
-
     let weak = ui.as_weak();
     let vm_preview = vm.clone();
     actions.on_preview_open(move |_kind| {
@@ -1578,6 +1542,11 @@ fn present_report_body(ui: &AppWindow, _vm: &Vm, report: &ScanReport) {
         app_ui.set_next_action_kind("workbooks".into());
     }
 
+    let total_findings: usize = totals.findings_by_severity.critical
+        + totals.findings_by_severity.high
+        + totals.findings_by_severity.medium
+        + totals.findings_by_severity.low
+        + totals.findings_by_severity.info;
     let severity_rows: Vec<SeverityCountRow> = SEVERITIES
         .iter()
         .map(|&severity| {
@@ -1593,6 +1562,11 @@ fn present_report_body(ui: &AppWindow, _vm: &Vm, report: &ScanReport) {
                 label: severity_label(severity).into(),
                 count: format_count_usize(count).into(),
                 description: severity_description(severity).into(),
+                share: if total_findings > 0 {
+                    count as f32 / total_findings as f32
+                } else {
+                    0.0
+                },
             }
         })
         .collect();

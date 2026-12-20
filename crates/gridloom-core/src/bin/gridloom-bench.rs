@@ -6,8 +6,7 @@
 //!
 //! No external benchmark framework is used: Phase 6 needs repeatable numbers
 //! on named synthetic fixtures, not statistical competition with criterion.
-//! Timings are machine-specific and are recorded as such in
-//! `docs/22_PHASE6_EVIDENCE.md`.
+//! Timings are machine-specific; compare runs on the same machine.
 //!
 //! Usage: `gridloom-bench [FOLDER] [ITERATIONS]` (defaults: `fixtures`, `7`).
 

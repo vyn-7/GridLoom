@@ -1,0 +1,67 @@
+# AI Usage Disclosure
+
+This file records substantial AI assistance on GridLoom for CS50x disclosure and for the author's own review. The student remains responsible for understanding and defending every part of the code, and for confirming that this record matches what was actually submitted. Nothing here claims manual work that the student did not do.
+
+## Tools used
+
+- OpenCode coding agent with model DeepSeek V4.1 Flash 1214 Free (provider `opencode`), used for the sessions summarized below.
+- AI-drafted code and text were reviewed, built, tested, and modified during each session before being accepted.
+
+## Chronological summary
+
+### 2026-12-16: Phase 0 and 1, core adapters and fixtures
+
+- **AI-produced:** workspace scaffold, `gridloom-core` workbook adapter (`calamine`) and formula parser adapter (`formualizer-parse`), synthetic fixture generator `tools/generate_fixtures.py`, initial tests, and early documentation.
+- **Corrections during the session:** fixed a formula adapter import path after a compiler error, removed an unused variable warning in the workbook adapter, reformatted with `cargo fmt`.
+- **Not done:** persistence, product UI, export, or dependency graph yet. No live or customer workbook data was used.
+- **Recorded checks:** `cargo fmt --all`, `cargo clippy --all-targets -- -D warnings`, `cargo test` (26 formula tests and 16 workbook tests), and an initial desktop shell launch check.
+
+### 2026-12-16: Phase 2, scan pipeline and dependency graph
+
+- **AI-produced:** `archive.rs`, `text.rs`, `fingerprint.rs`, `traverse.rs`, `graph.rs`, `findings.rs`, `domain.rs`, `scan.rs`, CLI binary `gridloom-scan`, integration tests in `scan_pipeline.rs`, deterministic fixtures, and documentation updates.
+- **Review changes:** replaced an eight-argument helper with a `FailureInfo` struct after clippy feedback; changed VBA entry matching to inspect raw bytes so non-UTF-8 prefixes cannot hide `vbaProject.bin`; aligned test expectations with actual scan output.
+- **Rejected:** adding findings that calamine cannot support with evidence; persisting or reporting raw formula text, defined-name definitions, VBA source, cell values, or absolute paths.
+- **Recorded checks:** fmt, clippy with no warnings, 82 tests passing, fixture regeneration producing identical bytes where expected, and a CLI scan of `fixtures/`.
+
+### 2026-12-16: branding rename and Phase 3 persistence
+
+- **AI-produced:** rename from the provisional project name to GridLoom across crates, identifiers, fixtures, and UI text; SQLite persistence, migrations, parameterized repositories, cascade deletion, and persistence integration tests.
+- **Recorded checks:** fmt, clippy, 82 tests after the rename; later Phase 3 checks covered 91 core tests and a clean workspace check.
+- **Not done in Phase 3:** scan UI, report export, and HTML or CSV injection defenses.
+
+### 2026-12-17: Phase 4 desktop shell
+
+- **AI-produced:** progress and cancellation boundary in the scan core, a Tauri-based desktop shell with typed commands and background scan worker, a React first-pass UI with project creation, progress, overview, workbook list, findings, and privacy settings, plus tests and documentation.
+- **Review fixes:** narrowed the Tauri capability to event listen/unlisten and folder-open only; added scan ID guards; fixed active scan reconciliation; added a modal focus trap; accurate Unix permission wording; scan outcome boxing; and several copy corrections.
+- **Known risks recorded then:** browser smoke used a stubbed bridge rather than a native click-through; database and WebView cache were not encrypted at rest at that time; parser memory residuals remained.
+- **Superseded:** the Tauri and React shell was later replaced by the native Rust and Slint shell described below.
+
+### 2026-12-18: Phase 5 dependency table
+
+- **AI-produced:** core dependency summary module (`dependencies.rs`) with deterministic grouping, row cap, containment exclusion, and coverage notes; graph node identity parsing; dependency table UI; tests.
+- **Session changes:** fixed test ordering, applied clippy let-chain cleanup, ran fmt, and used a temporary dump test for a browser smoke check without committing it.
+- **Not done:** graph visualization, export, finding acknowledgement, and native end-to-end automation.
+- **Recorded checks at the time:** 107 tests passed (102 core and 5 desktop), clippy and fmt clean, headless scan on fixtures, and a Playwright smoke check against a stubbed bridge.
+
+### 2026-12-20: Slint migration and Phase 6
+
+- **AI-produced:** extracted toolkit-agnostic `gridloom-app`; replaced the Tauri/React webview shell with native Rust and Slint (`gridloom-desktop`); implemented presenter-driven UI state and callbacks; added the dependency graph layout and bounded graph view; added CSV findings export with preview and injection defenses; removed the earlier HTML export; added the benchmark harness `gridloom-bench`; wrote phase evidence notes and demo notes.
+- **Recorded verification:** commands and numbers were run during the session (test suite, clippy, fmt, release benchmark on fixtures, cross-compile checks, desktop launch smoke). Cross-compiled Windows, macOS, iOS, and Android targets were compile checks only and were not runtime tested.
+- **Known risks:** parser allocation bounds and archive preflight residual risks; mobile shells not implemented; graph layout capped at 120 nodes and 400 edges; generated benchmark timings are machine-specific.
+
+### 2026-12-20: product UI redesign and documentation consolidation
+
+- **AI-produced:** the visual identity and interaction contract in `DESIGN.md`; consolidation of the specification set into `DESIGN.md`, `SECURITY.md`, `README.md`, and this disclosure; removal of superseded planning, evidence, and root process files; redesign of the Slint shell and pages with the `assets/icon.svg` identity, custom accessible controls, first-run setup wizard, getting-started strip, Guide dialog, visual scan progress, segmented report bars, workbook formula mix, and explicit export overwrite confirmation.
+- **Wiring changes:** onboarding, guide, and overwrite-confirmation state and callbacks added to `ui/state.slint` and `crates/gridloom-desktop/src/main.rs`; scan cancellation disabled during the non-cancellable saving stage; workbook and dependency visual summary fields computed in Rust.
+- **Verification claimed only from actual runs:** the build, formatting, automated tests, desktop launch, and click-through captures recorded in the session handoff. Linux was the only runtime platform available; reduced-motion reporting by the Linux winit backend is an upstream limitation.
+- **Student responsibility:** review every AI-generated file, be able to explain the architecture, privacy boundaries, and UI state flow, and modify the implementation as needed for the final submission.
+
+## What the student should be able to explain
+
+- Why workbook bytes are treated as untrusted and how the parser caps and isolation work.
+- Why the UI cannot execute shell commands, write arbitrary files, or reach the network.
+- What data is stored versus excluded, and the SQLCipher key-file limitation.
+- How scan progress, cancellation, partial results, and error states are derived from real events.
+- How findings, confidence levels, limitations, and dependency resolutions avoid overclaiming certainty.
+- How the Slint UI boundary separates display values in `AppUi` from actions in `UiActions`, and how Rust validates and presents every state.
+- Which parts of the code were AI-assisted and how they were tested or changed.

@@ -978,7 +978,7 @@ fn graph_resolves_known_targets_and_marks_ambiguous_or_unresolved_edges() {
 
     // Defined names resolve through their definition text: TaxRate and
     // SalesData land on their referenced cell/range, LocalOnly on its scoped
-    // cell, and ConstantName (a literal) on the defined-name node itself —
+    // cell, and ConstantName (a literal) on the defined-name node itself -
     // all Resolved. Dynamic definitions would stay ambiguous.
     let defined_edges: Vec<&gridloom_core::domain::GraphEdge> = report
         .graph

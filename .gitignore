@@ -1,13 +1,7 @@
 # Rust
 /target
 /crates/*/target
-/src-tauri/target
 **/*.rs.bk
-
-# Frontend
-node_modules/
-dist/
-.vite/
 
 # Local environment
 .env

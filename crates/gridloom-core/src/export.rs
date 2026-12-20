@@ -1,6 +1,6 @@
 //! CSV export of a stored scan report's findings.
 //!
-//! Security contract (`docs/04_SECURITY_AND_PRIVACY.md` section 9):
+//! Security contract (`SECURITY.md`):
 //! - Every workbook-controlled string is CSV-quoted (RFC 4180).
 //! - Fields are defused against spreadsheet formula injection: a value
 //!   beginning with `=`, `+`, `-`, or `@` (after leading whitespace) is
@@ -11,10 +11,8 @@
 //!   not proof of safety.
 //! - Exports never contain raw formula text, VBA source, cell values, or
 //!   absolute paths; the report DTO already excludes them.
-//! - The product exports CSV only: HTML output was removed on 2026-12-20 per
-//!   the no-HTML-artifacts direction for the native desktop + mobile product
-//!   (see D-008 in `docs/12_DECISIONS_AND_OPEN_QUESTIONS.md`). If HTML output
-//!   is ever reintroduced it requires escaping plus a security review.
+//! - The product exports CSV only. Any future HTML output requires escaping
+//!   plus a security review.
 //!
 //! These functions return strings. Writing files is the caller's job: the UI
 //! must use a user-selected destination and an explicit overwrite

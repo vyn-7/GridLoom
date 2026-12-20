@@ -1,7 +1,7 @@
 // Shared display models and UI-facing state for the GridLoom desktop shell.
 // Rust owns all filtering, sorting, formatting, and state transitions; this
 // file only carries display-ready values and invokes action callbacks.
-// AI assistance: see docs/17_AI_USAGE_LOG.md.
+// AI assistance: see AI_USAGE.md.
 
 export struct ProjectRow {
     id: int,
@@ -29,11 +29,19 @@ export struct MetricRow {
     tone: string,
 }
 
+export struct MixSegment {
+    key: string,
+    label: string,
+    count: string,
+    share: float,
+}
+
 export struct SeverityCountRow {
     severity-key: string,
     label: string,
     count: string,
     description: string,
+    share: float,
 }
 
 export struct NoteRow {
@@ -130,9 +138,16 @@ export global AppUi {
     in-out property <string> database-path: "";
     in-out property <string> app-version: "";
     in-out property <string> notice: "";
+    in-out property <string> notice-tone: "error";
     in-out property <string> events-error: "";
     in-out property <string> view: "projects";
     in-out property <bool> show-about: false;
+    in-out property <bool> guide-visible: false;
+    in-out property <int> guide-step: 0;
+
+    // Onboarding
+    in-out property <bool> onboarding-visible: false;
+    in-out property <int> onboarding-step: 0;
 
     // Sidebar
     in-out property <bool> has-selected-project: false;
@@ -172,6 +187,7 @@ export global AppUi {
     in-out property <string> overview-message-body: "";
     in-out property <string> overview-message-extra: "";
     in-out property <string> no-run-limits: "";
+    in-out property <bool> show-getting-started: false;
     in-out property <string> scan-stage-title: "";
     in-out property <string> scan-progress-summary: "";
     in-out property <bool> scan-determinate: false;
@@ -196,6 +212,8 @@ export global AppUi {
     in-out property <string> report-caveat-body: "";
     in-out property <string> report-run-line: "";
     in-out property <[MetricRow]> overview-metrics;
+    in-out property <[MixSegment]> overview-file-mix;
+    in-out property <[MixSegment]> overview-formula-mix;
     in-out property <string> next-heading: "";
     in-out property <string> next-body: "";
     in-out property <string> next-action-label: "";
@@ -250,6 +268,7 @@ export global AppUi {
     in-out property <string> wb-detail-formula-supported: "";
     in-out property <string> wb-detail-formula-partial: "";
     in-out property <string> wb-detail-formula-unresolved: "";
+    in-out property <[MixSegment]> wb-detail-formula-mix;
     in-out property <string> wb-detail-defined-name-count: "";
     in-out property <bool> wb-detail-defined-names-empty: false;
     in-out property <[string]> wb-detail-defined-names;
@@ -307,6 +326,7 @@ export global AppUi {
     in-out property <string> dependency-incomplete-message: "";
     in-out property <string> dependency-summary-line: "";
     in-out property <[ResolutionFactRow]> dependency-resolution-facts;
+    in-out property <[MixSegment]> dependency-resolution-mix;
     in-out property <[NoteRow]> dependency-coverage-notes;
     in-out property <bool> dependency-has-rows: false;
     in-out property <bool> dependency-filtered-empty: false;
@@ -349,11 +369,15 @@ export global AppUi {
     in-out property <[GraphEdgeVis]> graph-edges;
     in-out property <string> graph-note: "";
 
-    // Export preview
+    // Export preview and overwrite confirmation
     in-out property <bool> preview-visible: false;
     in-out property <string> preview-title: "";
     in-out property <string> preview-kind: "csv";
     in-out property <string> preview-text: "";
+    in-out property <bool> overwrite-visible: false;
+    in-out property <string> overwrite-file-name: "";
+    in-out property <string> overwrite-file-path: "";
+    in-out property <string> overwrite-error: "";
 }
 
 export global UiActions {
@@ -369,6 +393,13 @@ export global UiActions {
     callback form-name-edited(string);
     callback form-pick-folder();
     callback form-submit();
+    callback onboarding-next();
+    callback onboarding-back();
+    callback onboarding-skip();
+    callback guide-open();
+    callback guide-close();
+    callback guide-next();
+    callback guide-back();
     callback overview-refresh();
     callback overview-start-scan();
     callback overview-cancel-scan();
@@ -401,10 +432,11 @@ export global UiActions {
     callback dependency-clear-filters();
     callback dependency-retry();
     callback graph-view-toggled();
-    callback export-csv();
     callback preview-open(string);
     callback preview-close();
     callback preview-save();
+    callback overwrite-confirm();
+    callback overwrite-cancel();
     callback delete-request();
     callback delete-cancel();
     callback delete-confirm();

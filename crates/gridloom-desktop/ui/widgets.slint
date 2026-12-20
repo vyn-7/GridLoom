@@ -97,6 +97,57 @@ export global Theme {
     }
 }
 
+// GridLoom mark: woven inspection grid with one traced thread.
+// Drawn natively (no image pipeline) so it stays crisp at any size.
+export component Logo {
+    in property <length> size: 40px;
+    width: root.size;
+    height: root.size;
+
+    Rectangle {
+        background: #141e2d;
+        border-radius: root.size * 0.19;
+
+        // grid (warp and weft)
+        Rectangle { x: root.size * 0.125; y: root.size * 0.3125; width: root.size * 0.75; height: root.size * 0.02; background: #3d5774; }
+        Rectangle { x: root.size * 0.125; y: root.size * 0.5;   width: root.size * 0.75; height: root.size * 0.02; background: #3d5774; }
+        Rectangle { x: root.size * 0.125; y: root.size * 0.6875; width: root.size * 0.75; height: root.size * 0.02; background: #3d5774; }
+        Rectangle { x: root.size * 0.3125; y: root.size * 0.125; width: root.size * 0.02; height: root.size * 0.75; background: #3d5774; }
+        Rectangle { x: root.size * 0.5;    y: root.size * 0.125; width: root.size * 0.02; height: root.size * 0.75; background: #3d5774; }
+        Rectangle { x: root.size * 0.6875; y: root.size * 0.125; width: root.size * 0.02; height: root.size * 0.75; background: #3d5774; }
+
+        // traced thread (the dependency path)
+        Path {
+            width: root.size;
+            height: root.size;
+            viewbox-width: 512;
+            viewbox-height: 512;
+            stroke: #6fb2e8;
+            stroke-width: 26px;
+            commands: "M 160 352 L 256 352 L 256 256 L 352 256 L 352 160";
+        }
+        // source cell (hollow) and inspected target (lit)
+        Rectangle {
+            x: root.size * 0.3125 - root.size * 0.055;
+            y: root.size * 0.6875 - root.size * 0.055;
+            width: root.size * 0.11;
+            height: root.size * 0.11;
+            border-radius: root.size * 0.055;
+            background: #0e1622;
+            border-width: root.size * 0.028;
+            border-color: #6fb2e8;
+        }
+        Rectangle {
+            x: root.size * 0.6875 - root.size * 0.05;
+            y: root.size * 0.3125 - root.size * 0.05;
+            width: root.size * 0.1;
+            height: root.size * 0.1;
+            border-radius: root.size * 0.05;
+            background: #a8cdf0;
+        }
+    }
+}
+
 // A bordered surface used for every section of the workspace.
 export component Card {
     in property <length> pad: Theme.space-4;
