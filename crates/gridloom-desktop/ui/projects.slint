@@ -1,7 +1,7 @@
 // Projects / first launch screen.
 // AI assistance: see docs/17_AI_USAGE_LOG.md.
 
-import { Button, LineEdit } from "std-widgets.slint";
+import { Button, LineEdit, ScrollView } from "std-widgets.slint";
 import { AppUi, UiActions } from "state.slint";
 import {
     Theme, Logo, Icon,
@@ -9,6 +9,7 @@ import {
 } from "widgets.slint";
 
 export component ProjectsView {
+    ScrollView {
     VerticalLayout {
         spacing: Theme.space-4;
 
@@ -419,5 +420,6 @@ export component ProjectsView {
                 }
             }
         }
+    }
     }
 }

@@ -1,7 +1,7 @@
 // Workbook/sheet-level dependency table with honest resolution semantics.
 // AI assistance: see docs/17_AI_USAGE_LOG.md.
 
-import { Button, ComboBox, LineEdit, Spinner } from "std-widgets.slint";
+import { Button, ComboBox, LineEdit, Spinner, ScrollView } from "std-widgets.slint";
 import { AppUi, UiActions } from "state.slint";
 import {
     Theme,
@@ -10,6 +10,7 @@ import {
 } from "widgets.slint";
 
 export component DependenciesView {
+    ScrollView {
     VerticalLayout {
         spacing: Theme.space-4;
 
@@ -395,5 +396,6 @@ export component DependenciesView {
                 }
             }
         }
+    }
     }
 }

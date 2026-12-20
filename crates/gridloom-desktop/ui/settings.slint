@@ -2,12 +2,13 @@
 // and project-data deletion entry point. Confirmation modal lives at app root.
 // AI assistance: see docs/17_AI_USAGE_LOG.md.
 
-import { Button } from "std-widgets.slint";
+import { Button, ScrollView } from "std-widgets.slint";
 import { AppUi, UiActions } from "state.slint";
 import {
     Theme, Callout, Card, Fact, PageHeader, SectionTitle } from "widgets.slint";
 
 export component SettingsView {
+    ScrollView {
     VerticalLayout {
         spacing: Theme.space-4;
 
@@ -174,5 +175,6 @@ export component SettingsView {
                 wrap: word-wrap;
             }
         }
+    }
     }
 }

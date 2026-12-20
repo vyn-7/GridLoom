@@ -2,7 +2,7 @@
 // severity breakdown, coverage/limitations, and scope facts.
 // AI assistance: see docs/17_AI_USAGE_LOG.md.
 
-import { Button, ProgressIndicator, Spinner } from "std-widgets.slint";
+import { Button, ProgressIndicator, Spinner, ScrollView } from "std-widgets.slint";
 import { AppUi, UiActions } from "state.slint";
 import {
     Theme, Icon,
@@ -51,6 +51,7 @@ component GlyphButton inherits Rectangle {
 }
 
 export component OverviewView {
+    ScrollView {
     VerticalLayout {
         spacing: Theme.space-4;
 
@@ -587,5 +588,6 @@ export component OverviewView {
                 }
             }
         }
+    }
     }
 }

@@ -202,21 +202,6 @@ component AboutDialog inherits FocusScope {
                         wrap: word-wrap;
                     }
 
-                    Text {
-                        text: "Built with Slint 1.19.1, used under the Slint Royalty-free License 2.0. License text: https://slint.dev";
-                        color: Theme.muted;
-                        font-size: Theme.text-label;
-                        wrap: word-wrap;
-                    }
-
-                    HorizontalLayout {
-                        alignment: end;
-                        Button {
-                            text: "Close";
-                            primary: true;
-                            clicked => { UiActions.about-close(); }
-                        }
-                    }
                 }
             }
         }
