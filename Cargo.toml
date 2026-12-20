@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/gridloom-core", "src-tauri"]
+members = ["crates/gridloom-core", "crates/gridloom-app", "crates/gridloom-desktop"]
 # The desktop crate needs Linux GUI dev headers; keep core tooling testable
 # without them. Use `cargo check -p gridloom-desktop` to target the shell explicitly.
 default-members = ["crates/gridloom-core"]
@@ -9,7 +9,7 @@ default-members = ["crates/gridloom-core"]
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
-rust-version = "1.89"
+rust-version = "1.95"
 
 [workspace.dependencies]
 calamine = "0.40.0"
@@ -18,3 +18,4 @@ serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 sha2 = "0.11.3"
 zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
+rusqlite = { version = "0.44.0", default-features = false, features = ["bundled"] }

@@ -11,19 +11,21 @@ This is the authoritative record for technical/product assumptions. Update it wh
 **Trade-off:** cross-platform packaging, native dependencies, and updates are more complicated than a simple web app.  
 **Reversal condition:** target users strongly prefer a controlled central deployment, or the desktop build cannot support safe/usable parsing.
 
-### D-002 — Rust analysis core, Tauri 2 shell
+### D-002 — Rust analysis core, Slint desktop shell
 
-**Decision:** use Rust for file/graph/domain logic and Tauri 2 for a desktop shell.  
-**Reason:** native core, explicit control over filesystem boundaries, and separation between analysis and UI.  
-**Trade-off:** more learning and toolchain complexity than a Python/Flask prototype.  
-**Validation:** compile a minimal app on the current Linux environment before adding domain complexity.
+**Decision:** use Rust for file/graph/domain logic and Slint for a native desktop shell.  
+**Reason:** full-Rust desktop application with a future mobile target; no TypeScript/web frontend. The toolkit-agnostic application layer (`crates/gridloom-app`) and the Slint UI (`crates/gridloom-desktop`) replace the Tauri 2 + React/TypeScript webview shell.  
+**Trade-off:** leaving the Tauri webview ecosystem; Slint's dual GPL/commercial licensing implies an open question for possible future commercial releases.  
+**Validation:** `crates/gridloom-app` with 6+ unit tests; `crates/gridloom-desktop` with Slint UI authored and debug binary smoke-tested; `docs/20_PHASE4_EVIDENCE.md`.  
+**Reversal condition:** target users strongly prefer a controlled central deployment, or the desktop build cannot support safe/usable parsing, or the mobile target strategy changes.
 
-### D-003 — React + TypeScript UI
+### D-003 — React + TypeScript UI (superseded)
 
-**Decision:** use React, TypeScript, and Vite for the interface.  
-**Reason:** productive desktop UI development with reusable components and type-checked IPC contracts.  
-**Trade-off:** Node frontend tooling is an additional toolchain.  
-**Validation:** pin package manager/toolchain and keep frontend code limited to UI behavior.
+**Decision:** use React, TypeScript, and Vite for the interface *(superseded by the 2026-12 pivot to a full-Rust desktop application)*.  
+**Reason:** productive desktop UI development with reusable components and type-checked IPC contracts, but the product pivoted to a native Rust/Slint desktop shell.  
+**Trade-off:** Node frontend tooling is an additional toolchain, and the UI layer was replaced by Slint .slint files + `main.rs` glue.  
+**Validation:** pinned package manager/toolchain kept for reference.  
+**Superseded by:** D-002 (Rust analysis core, Slint desktop shell) and the pivot decision in `docs/12_DECISIONS_AND_OPEN_QUESTIONS.md`.
 
 ### D-004 — Static-only workbook analysis
 
@@ -214,6 +216,160 @@ Full details, limits, graph policy, and command results are recorded in
   because calamine does not expose the needed evidence.
 - Report timestamps are intentionally omitted for deterministic output in
   Phase 2; date fields belong to Phase 3 persistence / Phase 5 export.
+
+## Phase 3 evidence (2026-12-16)
+
+Full details are recorded in `docs/19_PHASE3_EVIDENCE.md`.
+
+- D-007 (SQLite with migrations) is implemented and tested: schema version 1
+  in `crates/gridloom-core/migrations/0001_initial.sql`, parameterized
+  repository queries, foreign keys enforced, future schema versions rejected,
+  and interrupted `running` runs recovered as `failed` on open.
+- Projects and scan runs persist across restart; completed/partial reports
+  round-trip exactly through `load_scan_report`; cancelled/failed runs are
+  terminal and never load a report.
+- Project deletion cascades to all stored scan data; original workbooks are
+  untouched.
+- Raw formula text, defined-name definitions, VBA source, and cell values
+  remain absent from the database (schema and byte-level tests).
+- At Phase 3 completion there was no Tauri scan IPC, product UI, or report
+  export (Phases 4–5); Phase 4 has since landed (below), while report export
+  remains unimplemented.
+
+## Phase 4 evidence (2026-12-17)
+
+Full details are recorded in `docs/20_PHASE4_EVIDENCE.md`.
+
+### D-009 — Native folder dialog with a minimal capability set
+
+**Decision:** add `tauri-plugin-dialog` 2.9.0 and
+`@tauri-apps/plugin-dialog` 2.9.0 for native folder selection, with the
+single main-window capability granting only `core:event:allow-listen`,
+`core:event:allow-unlisten`, and `dialog:allow-open`. The earlier Phase 0
+`core:default` capability was removed.
+**Reason:** the UI needs a native folder picker and scan-status events, but
+not generic filesystem, shell, HTTP, window, dialog-save, or event-emit
+permissions. Rust revalidates and canonicalizes every picked/saved path.
+**Trade-off:** the dialog crate declares `rust-version = "1.94"`, so the
+desktop crate's MSRV rose from 1.92 to 1.94 (the core crate remains 1.89);
+the default `gtk3` feature is enabled on Linux. The dialog crate compiles
+`tauri-plugin-fs` for scope types, but no fs plugin is initialized or
+permissioned and no asset protocol is configured.
+**Reversal condition:** replacing the dialog plugin or adding any filesystem,
+save-dialog, or event-emit permission requires a security review and threat
+model update.
+
+### D-010 — Scan progress/cancellation model and report persistence granularity
+
+**Decision:** core exposes `ScanStage` (`discovering_files`,
+`inspecting_workbooks`, `finalizing_report`), `ScanProgress` (actual counts and
+current relative path), `ScanCancellation`, and
+`ScanOutcome::{Report(Box<ScanReport>), Cancelled}` through
+`scan_directory_with_progress`; the existing `scan_directory` wrapper keeps
+its deterministic output. The desktop shell adds a non-cancellable
+`saving_results` stage before persistence. Cancellation stops scheduling,
+discards the in-memory partial report, and is rechecked under the state mutex
+before saving. Completed/partial reports are persisted in one transaction at
+the end of a scan; cancelled/failed runs record terminal status plus a
+sanitized summary and store no report.
+**Reason:** honest stage/count reporting without fabricated percentages, a
+cancel control that stops work promptly, and no cancelled or failed scan
+mislabeled as complete.
+**Trade-off / discrepancy:** this does not preserve already completed
+per-file results for cancelled or failed scans, unlike the suggestion in
+`docs/02_ARCHITECTURE.md` section 8 and `docs/07_DATA_MODEL.md` section 4;
+those sections now carry implementation notes. Also, progress events do not
+include a running `findings_count` (only actual file counts/stages) because
+findings are finalized with the report. Adding per-file persistence or a live
+finding count would require a separate persistence/event design decision.
+**Reversal condition:** a demonstrated user need for partial cancelled-scan
+reports; implement with an explicit transactional persistence design and
+tests.
+
+### D-011 — Scoped CSP inline-style exception
+
+**Decision:** production CSP allows `style-src 'self' 'unsafe-inline'` while
+keeping scripts restricted to `'self'` (no inline scripts, no
+`unsafe-eval`) and `connect-src` restricted to Tauri IPC; dev CSP additionally
+allows only the local Vite endpoints.
+**Reason:** React sets one inline width style for the real scan progress bar
+(`src/components/ScanProgressPanel.tsx`); without `'unsafe-inline'` that
+dynamic width would be blocked.
+**Trade-off:** inline styles are permitted, although workbook data is never
+inserted into style attributes and all workbook-derived text renders through
+React text nodes. No workbook HTML is injected.
+**Reversal condition:** replace the inline width style with a non-inline
+mechanism and remove `'unsafe-inline'` from `style-src`.
+
+### Phase 4 evidence summary
+
+- Eight typed commands (`app_info`, `list_projects`, `get_project`,
+  `create_project`, `delete_project`, `start_scan`, `cancel_scan`,
+  `get_scan_report`) validate arguments in Rust and return typed DTOs with
+  short `{ code, message }` errors.
+- The desktop UI implements first-launch explanation, project creation with
+  the native folder picker, explicit scan start, actual progress stages and
+  counts, cancellation, partial/failed/cancelled states, workbook inventory
+  and detail, findings list/filters/detail, settings/privacy, and confirmed
+  project deletion.
+- Progress/finished events carry only IDs, stages, counts, current relative
+  path, status, and sanitized summary; no raw formula/VBA/cell content or
+  absolute paths are emitted (the selected project root and database path are
+  disclosed separately in project/settings DTOs).
+- The scripted browser smoke with the real fixture report verified the flow,
+  filters, progress transitions, cancellation, delete modal/focus behavior,
+  800×560 layout, and literal rendering of the `<script>alert(1)</script>`
+  sheet name.
+- Not implemented in Phase 4: report export (HTML/CSV), dependency table and
+  graph views, finding acknowledgement/status, CSV formula-injection defense,
+  per-file partial persistence for cancelled/failed scans, frontend unit test
+  runner, and native interactive E2E automation.
+
+## Phase 5 evidence (2026-12-18, slice 1)
+
+### D-012 — Dependency table derived on demand from the stored graph
+
+**Decision:** `gridloom-core::dependencies::summarize_dependencies` folds the
+stored cell-level graph edges into deterministic, bounded workbook/sheet-level
+rows (source workbook/sheet, target kind, target label, resolution, reference
+count, up to five sample source cells), capped at 500 rows. The desktop command
+`get_dependency_table(scan_id)` loads the stored report through the existing
+`get_scan_report` path and returns the summary; the Dependencies screen fetches
+it when opened. No schema change, migration, persistence of derived rows,
+dependency, or capability change was made.
+**Reason:** the plan's first Phase 5 task needs a readable table from existing
+graph evidence without introducing new stored data or inventing targets.
+`contains_sheet` edges are excluded as structural; unresolved/ambiguous targets
+keep separate rows; target sheet names are decoded from stable node IDs so
+sheet names containing `!` or `:` are not misparsed; dangling/unclassifiable
+edges are omitted and counted in coverage rather than guessed.
+**Trade-off:** opening Dependencies reads the stored report a second time
+instead of widening `get_scan_report` or persisting the summary; the 500-row
+and 5-sample caps hide detail beyond their limits (flagged via `truncated`,
+`graph_truncated`, and coverage notes). Cell-level detail has no dedicated UI.
+**Reversal condition:** if reports grow enough that a second read is
+noticeably slow, persist the summary with a migration or return it alongside
+the report DTO; if users need full cell-level inspection, add a detail view
+over stored edges before considering persistence changes.
+
+### Phase 5 slice 1 evidence summary
+
+- Core: `graph.rs` node-ID decode/parse helpers and `dependencies.rs`
+  summarizer with 4 unit tests; 2 fixture integration tests in
+  `tests/dependencies.rs`. The fixture graph's 35 formula edges fold into 19
+  rows (9 resolved, 6 ambiguous, 4 unresolved), 19 containment edges skipped.
+- Desktop: `get_dependency_table` command and 1 new desktop test (5 total).
+- Frontend: `Dependencies` nav/screen with search, filters, sorting, legend,
+  coverage notes, truncation callouts, and explicit empty state; ResolutionBadge
+  and CSS variants.
+- Verification: `cargo fmt --check`, `cargo clippy -D warnings`,
+  `cargo test --workspace` (107 tests), `npm run check`, `npm run build`, and a
+  scripted Chromium smoke against a stubbed Tauri bridge (19 rows, filters,
+  search, sorting, 800×560 no page overflow, no console errors).
+- Not implemented: graph visualization, standalone HTML/CSV export, report
+  preview, CSV formula-injection defense, cell-level dependency view. The
+  verification limits from earlier phases remain (stubbed bridge smoke, no
+  frontend unit runner, no native interactive E2E).
 
 ## Change protocol
 

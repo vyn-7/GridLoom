@@ -1,0 +1,400 @@
+// Findings list, filters, severity labels, and evidence detail panel.
+// AI assistance: see docs/17_AI_USAGE_LOG.md.
+
+import { Button, ComboBox, LineEdit } from "std-widgets.slint";
+import { AppUi, UiActions } from "state.slint";
+import {
+    Theme,
+    Badge, Callout, Card, Chip, DetailHeading, Fact, MiniFact, PageHeader,
+    SectionTitle,
+} from "widgets.slint";
+
+export component FindingsView {
+    VerticalLayout {
+        spacing: 16px;
+
+        PageHeader {
+            eyebrow: AppUi.report-project-name;
+            title: "Findings";
+            lede: "Review candidates detected by static inspection. Select a finding to see its evidence, limitations, and recommended manual follow-up.";
+        }
+
+        Callout {
+            tone: "neutral";
+            heading: "Not a guarantee";
+            body: "Findings are signals from inspecting supported workbook structure. A missing finding does not mean a workbook is safe, and a finding is not proof of malicious behavior.";
+        }
+
+        if AppUi.report-partial : Callout {
+            tone: "warning";
+            body: "This scan is partial. Some files or workbook features were not fully inspected, so this findings list may be incomplete.";
+        }
+
+        Card {
+            SectionTitle {
+                title: "Severity labels";
+                hint: "Severity labels describe why a finding is worth reviewing. They are not a single risk score and do not certify that a workbook is safe.";
+            }
+            VerticalLayout {
+                spacing: 8px;
+                for row in AppUi.report-severity-rows : HorizontalLayout {
+                    spacing: 12px;
+                    alignment: start;
+                    HorizontalLayout {
+                        width: 150px;
+                        spacing: 8px;
+                        Badge {
+                            text: row.label;
+                            tone: row.severity-key;
+                        }
+                        Text {
+                            text: row.count;
+                            color: Theme.text;
+                            font-size: 14px;
+                            font-weight: 700;
+                        }
+                    }
+                    Text {
+                        horizontal-stretch: 1;
+                        text: row.description;
+                        color: Theme.muted;
+                        font-size: 12px;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+        }
+
+        if AppUi.findings-none : Card {
+            SectionTitle {
+                title: "No findings were recorded";
+            }
+            Text {
+                text: "This scan recorded zero findings. That is not proof the workbooks are safe: unsupported features, uninspected structures, and findings that rules do not cover may still exist. Review the coverage and limitations panel on the overview page.";
+                color: Theme.muted;
+                font-size: 13px;
+                wrap: word-wrap;
+            }
+        }
+
+        if !AppUi.findings-none : Card {
+            SectionTitle {
+                title: "Detected findings";
+                hint: AppUi.finding-count-line;
+            }
+
+            FlexboxLayout {
+                spacing: 8px;
+                flex-wrap: wrap;
+                alignment: start;
+
+                VerticalLayout {
+                    width: 210px;
+                    spacing: 3px;
+                    Text {
+                        text: "Search findings";
+                        color: Theme.text;
+                        font-size: 12px;
+                        font-weight: 600;
+                    }
+                    LineEdit {
+                        text <=> AppUi.finding-query;
+                        placeholder-text: "Rule, category, workbook, location…";
+                        edited(value) => { UiActions.finding-query-changed(value); }
+                    }
+                }
+                VerticalLayout {
+                    width: 130px;
+                    spacing: 3px;
+                    Text {
+                        text: "Severity";
+                        color: Theme.text;
+                        font-size: 12px;
+                        font-weight: 600;
+                    }
+                    ComboBox {
+                        model: AppUi.finding-severity-options;
+                        current-index <=> AppUi.finding-severity-index;
+                        selected(value) => { UiActions.finding-severity-changed(value); }
+                    }
+                }
+                VerticalLayout {
+                    width: 150px;
+                    spacing: 3px;
+                    Text {
+                        text: "Category";
+                        color: Theme.text;
+                        font-size: 12px;
+                        font-weight: 600;
+                    }
+                    ComboBox {
+                        model: AppUi.finding-category-options;
+                        current-index <=> AppUi.finding-category-index;
+                        selected(value) => { UiActions.finding-category-changed(value); }
+                    }
+                }
+                VerticalLayout {
+                    width: 180px;
+                    spacing: 3px;
+                    Text {
+                        text: "Workbook";
+                        color: Theme.text;
+                        font-size: 12px;
+                        font-weight: 600;
+                    }
+                    ComboBox {
+                        model: AppUi.finding-workbook-options;
+                        current-index <=> AppUi.finding-workbook-index;
+                        selected(value) => { UiActions.finding-workbook-changed(value); }
+                    }
+                }
+                VerticalLayout {
+                    width: 160px;
+                    spacing: 3px;
+                    Text {
+                        text: "Confidence";
+                        color: Theme.text;
+                        font-size: 12px;
+                        font-weight: 600;
+                    }
+                    ComboBox {
+                        model: AppUi.finding-confidence-options;
+                        current-index <=> AppUi.finding-confidence-index;
+                        selected(value) => { UiActions.finding-confidence-changed(value); }
+                    }
+                }
+                if AppUi.finding-has-filters : VerticalLayout {
+                    spacing: 3px;
+                    Text {
+                        text: " ";
+                        font-size: 12px;
+                    }
+                    Button {
+                        text: "Clear filters";
+                        clicked => { UiActions.finding-clear-filters(); }
+                    }
+                }
+            }
+
+            if AppUi.finding-filtered-empty : VerticalLayout {
+                spacing: 6px;
+                padding-top: 8px;
+                Text {
+                    text: "No matching findings";
+                    color: Theme.text;
+                    font-size: 16px;
+                    font-weight: 700;
+                    wrap: word-wrap;
+                }
+                Text {
+                    text: "No findings match the current filters.";
+                    color: Theme.muted;
+                    font-size: 13px;
+                    wrap: word-wrap;
+                }
+            }
+
+            if !AppUi.finding-filtered-empty : VerticalLayout {
+                spacing: 8px;
+
+                for row in AppUi.finding-rows : Rectangle {
+                    background: row.selected ? Theme.accent-soft : Theme.surface-alt;
+                    border-radius: Theme.radius-small;
+                    border-width: 1px;
+                    border-color: row.selected ? Theme.accent : Theme.border;
+
+                    VerticalLayout {
+                        padding: 10px;
+                        spacing: 6px;
+
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+                            Badge {
+                                text: row.severity-label;
+                                tone: row.severity-key;
+                            }
+                            Text {
+                                horizontal-stretch: 1;
+                                text: row.rule-id;
+                                color: Theme.text;
+                                font-family: "monospace";
+                                font-size: 13px;
+                                font-weight: 700;
+                                wrap: word-wrap;
+                            }
+                            Button {
+                                text: row.details-label;
+                                clicked => { UiActions.finding-row-selected(row.row-key); }
+                            }
+                        }
+
+                        FlexboxLayout {
+                            spacing: 12px;
+                            flex-wrap: wrap;
+                            MiniFact { label: "Category"; value: row.category-label; }
+                            MiniFact { label: "Confidence"; value: row.confidence-label; }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 6px;
+                            alignment: start;
+                            Text {
+                                text: "Workbook:";
+                                color: Theme.muted;
+                                font-size: 12px;
+                                font-weight: 600;
+                            }
+                            Text {
+                                horizontal-stretch: 1;
+                                text: row.workbook;
+                                color: Theme.text;
+                                font-family: "monospace";
+                                font-size: 12px;
+                                wrap: word-wrap;
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            alignment: start;
+                            Text {
+                                text: "Location:";
+                                color: Theme.muted;
+                                font-size: 12px;
+                                font-weight: 600;
+                            }
+                            Text {
+                                horizontal-stretch: 1;
+                                text: row.location;
+                                color: Theme.text;
+                                font-size: 12px;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if AppUi.finding-detail-visible : Card {
+            HorizontalLayout {
+                spacing: 12px;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 3px;
+                    Text {
+                        text: AppUi.fd-category;
+                        color: Theme.accent;
+                        font-size: 12px;
+                        font-weight: 700;
+                    }
+                    Text {
+                        text: AppUi.fd-rule-id;
+                        color: Theme.text;
+                        font-family: "monospace";
+                        font-size: 16px;
+                        font-weight: 700;
+                        wrap: word-wrap;
+                    }
+                }
+                Button {
+                    text: "Close details";
+                    clicked => { UiActions.finding-detail-close(); }
+                }
+            }
+
+            VerticalLayout {
+                spacing: 8px;
+                HorizontalLayout {
+                    spacing: 12px;
+                    Text {
+                        width: 190px;
+                        text: "Severity";
+                        color: Theme.muted;
+                        font-size: 13px;
+                        font-weight: 600;
+                    }
+                    Badge {
+                        text: AppUi.fd-severity-label;
+                        tone: AppUi.fd-severity-key;
+                    }
+                }
+                Fact {
+                    label: "Confidence";
+                    value: AppUi.fd-confidence-label + " — " + AppUi.fd-confidence-description;
+                }
+                Fact { label: "Category"; value: AppUi.fd-category-label; }
+                Fact { label: "Rule version"; value: AppUi.fd-rule-version; }
+            }
+
+            DetailHeading { text: "What was detected?"; }
+            Text {
+                text: AppUi.fd-explanation;
+                color: Theme.text;
+                font-size: 13px;
+                wrap: word-wrap;
+            }
+
+            DetailHeading { text: "Where was it detected?"; }
+            VerticalLayout {
+                spacing: 8px;
+                Fact { label: "Workbook"; value: AppUi.fd-workbook; }
+                Fact { label: "Location"; value: AppUi.fd-location; }
+            }
+
+            DetailHeading { text: "What evidence supports it?"; }
+            Text {
+                text: AppUi.fd-evidence;
+                color: Theme.text;
+                font-size: 13px;
+                wrap: word-wrap;
+            }
+
+            DetailHeading { text: "Why might it matter?"; }
+            Text {
+                text: AppUi.fd-why;
+                color: Theme.text;
+                font-size: 13px;
+                wrap: word-wrap;
+            }
+
+            DetailHeading { text: "What could make this incomplete or false?"; }
+            if AppUi.fd-limitations-empty : Text {
+                text: "No specific limitations were recorded for this finding. That does not guarantee the finding is complete or free of false positives.";
+                color: Theme.muted;
+                font-size: 13px;
+                wrap: word-wrap;
+            }
+            if !AppUi.fd-limitations-empty : VerticalLayout {
+                spacing: 4px;
+                for limitation in AppUi.fd-limitations : Text {
+                    text: "• " + limitation;
+                    color: Theme.text;
+                    font-size: 13px;
+                    wrap: word-wrap;
+                }
+            }
+
+            DetailHeading { text: "Recommended manual follow-up"; }
+            Text {
+                text: AppUi.fd-recommendation;
+                color: Theme.text;
+                font-size: 13px;
+                wrap: word-wrap;
+            }
+
+            if !AppUi.fd-related-empty : VerticalLayout {
+                spacing: 6px;
+                DetailHeading { text: "Related graph nodes"; }
+                FlexboxLayout {
+                    spacing: 6px;
+                    flex-wrap: wrap;
+                    for node in AppUi.fd-related-nodes : Chip {
+                        text: node;
+                        mono: true;
+                    }
+                }
+            }
+        }
+    }
+}

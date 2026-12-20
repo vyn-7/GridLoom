@@ -1,0 +1,356 @@
+// Projects / first launch screen.
+// AI assistance: see docs/17_AI_USAGE_LOG.md.
+
+import { Button, LineEdit } from "std-widgets.slint";
+import { AppUi, UiActions } from "state.slint";
+import {
+    Theme,
+    Badge, Callout, Card, Divider, EmptyState, PageHeader, SectionTitle,
+} from "widgets.slint";
+
+export component ProjectsView {
+    VerticalLayout {
+        spacing: 16px;
+
+        PageHeader {
+            eyebrow: AppUi.has-projects ? "Workspace" : "First launch";
+            title: AppUi.has-projects ? "Projects" : "Inspect workbooks without running them";
+            lede: AppUi.has-projects
+                ? "Open a project to scan its folder, review findings, or inspect the workbook inventory."
+                : "Create a project for a folder of supported Excel workbooks. You decide when scanning starts.";
+
+            if !AppUi.show-create-form && AppUi.has-projects : Button {
+                text: AppUi.refresh-projects-label;
+                enabled: !AppUi.refreshing-projects;
+                clicked => { UiActions.projects-refresh(); }
+            }
+            if !AppUi.show-create-form : Button {
+                text: "Create project";
+                primary: true;
+                clicked => { UiActions.toggle-create-form(); }
+            }
+        }
+
+        if !AppUi.has-projects : Card {
+            SectionTitle {
+                title: "Local-first by design";
+            }
+            FlexboxLayout {
+                spacing: 12px;
+                flex-wrap: wrap;
+                Rectangle {
+                    width: 250px;
+                    background: Theme.surface-alt;
+                    border-radius: Theme.radius-small;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    VerticalLayout {
+                        padding: 12px;
+                        spacing: 6px;
+                        Text {
+                            text: "Files stay on this computer";
+                            color: Theme.text;
+                            font-size: 14px;
+                            font-weight: 700;
+                            wrap: word-wrap;
+                        }
+                        Text {
+                            text: "Scanning runs locally. GridLoom has no accounts, cloud sync, telemetry, or network calls from the analysis engine.";
+                            color: Theme.muted;
+                            font-size: 13px;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+                Rectangle {
+                    width: 250px;
+                    background: Theme.surface-alt;
+                    border-radius: Theme.radius-small;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    VerticalLayout {
+                        padding: 12px;
+                        spacing: 6px;
+                        Text {
+                            text: "Workbooks are never executed";
+                            color: Theme.text;
+                            font-size: 14px;
+                            font-weight: 700;
+                            wrap: word-wrap;
+                        }
+                        Text {
+                            text: "Macros, formulas, scripts, and external connections are not run or evaluated. Only supported workbook structure is read statically.";
+                            color: Theme.muted;
+                            font-size: 13px;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+                Rectangle {
+                    width: 250px;
+                    background: Theme.surface-alt;
+                    border-radius: Theme.radius-small;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    VerticalLayout {
+                        padding: 12px;
+                        spacing: 6px;
+                        Text {
+                            text: "Original files are not changed";
+                            color: Theme.text;
+                            font-size: 14px;
+                            font-weight: 700;
+                            wrap: word-wrap;
+                        }
+                        Text {
+                            text: "Workbooks are opened read-only. Results describe what was detected, with limits; they are not a guarantee that a workbook is safe or correct.";
+                            color: Theme.muted;
+                            font-size: 13px;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+            }
+        }
+
+        if AppUi.show-create-form : Card {
+            SectionTitle {
+                title: "Create project";
+                hint: "A project stores a local label and the selected folder so it can be rescanned later.";
+            }
+
+            VerticalLayout {
+                spacing: 4px;
+                Text {
+                    text: "Project name";
+                    color: Theme.text;
+                    font-size: 13px;
+                    font-weight: 600;
+                }
+                LineEdit {
+                    text <=> AppUi.form-name;
+                    placeholder-text: "Project name";
+                    enabled: !AppUi.form-submitting;
+                    edited(value) => { UiActions.form-name-edited(value); }
+                }
+                Text {
+                    text: "A local label for this review. It is stored only in the local database.";
+                    color: Theme.muted;
+                    font-size: 12px;
+                    wrap: word-wrap;
+                }
+            }
+
+            VerticalLayout {
+                spacing: 4px;
+                Text {
+                    text: "Workbook folder";
+                    color: Theme.text;
+                    font-size: 13px;
+                    font-weight: 600;
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    LineEdit {
+                        horizontal-stretch: 1;
+                        text: AppUi.form-root-path;
+                        placeholder-text: "No folder selected yet";
+                        read-only: true;
+                    }
+                    Button {
+                        text: "Choose folder…";
+                        enabled: !AppUi.form-submitting;
+                        clicked => { UiActions.form-pick-folder(); }
+                    }
+                }
+                Text {
+                    text: "The selected folder path is stored with the project so it can be rescanned later. Symlinks and special files are skipped.";
+                    color: Theme.muted;
+                    font-size: 12px;
+                    wrap: word-wrap;
+                }
+            }
+
+            Rectangle {
+                background: Theme.neutral-bg;
+                border-radius: Theme.radius-small;
+                border-width: 1px;
+                border-color: Theme.neutral-border;
+                VerticalLayout {
+                    padding: 12px;
+                    spacing: 6px;
+                    Text {
+                        text: AppUi.form-limits;
+                        color: Theme.neutral-text;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+                    Text {
+                        text: "Creating a project does not start parsing. You will start the scan explicitly from the project page.";
+                        color: Theme.neutral-text;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+
+            if AppUi.form-error != "" : Callout {
+                tone: "error";
+                body: AppUi.form-error;
+            }
+
+            HorizontalLayout {
+                spacing: 8px;
+                Button {
+                    text: AppUi.form-submitting ? "Creating project…" : "Create project";
+                    primary: true;
+                    enabled: !AppUi.form-submitting;
+                    clicked => { UiActions.form-submit(); }
+                }
+                Button {
+                    text: "Cancel";
+                    enabled: !AppUi.form-submitting;
+                    clicked => { UiActions.form-cancel(); }
+                }
+            }
+        }
+
+        if !AppUi.has-projects : Card {
+            EmptyState {
+                title: "No projects yet";
+                body: "Nothing has been scanned. Create a project and choose a folder to begin.";
+            }
+        }
+        if AppUi.has-projects : Card {
+            SectionTitle {
+                title: "Recent projects";
+                hint: AppUi.project-storage-note;
+            }
+
+            VerticalLayout {
+                spacing: 0;
+
+                HorizontalLayout {
+                    padding-left: 4px;
+                    padding-right: 4px;
+                    padding-bottom: 4px;
+                    spacing: 12px;
+                    Text {
+                        horizontal-stretch: 1;
+                        text: "Project / folder";
+                        color: Theme.muted;
+                        font-size: 12px;
+                        font-weight: 700;
+                    }
+                    Text {
+                        width: 112px;
+                        text: "Last scan";
+                        color: Theme.muted;
+                        font-size: 12px;
+                        font-weight: 700;
+                    }
+                    Text {
+                        width: 104px;
+                        text: "Status";
+                        color: Theme.muted;
+                        font-size: 12px;
+                        font-weight: 700;
+                    }
+                    Text {
+                        width: 86px;
+                        text: "Workbooks";
+                        color: Theme.muted;
+                        font-size: 12px;
+                        font-weight: 700;
+                        horizontal-alignment: right;
+                    }
+                    Text {
+                        width: 74px;
+                        text: "Findings";
+                        color: Theme.muted;
+                        font-size: 12px;
+                        font-weight: 700;
+                        horizontal-alignment: right;
+                    }
+                    Text {
+                        width: 96px;
+                        text: "";
+                    }
+                }
+
+                for row in AppUi.project-rows : VerticalLayout {
+                    spacing: 0;
+                    Divider { }
+                    HorizontalLayout {
+                        padding-top: 10px;
+                        padding-bottom: 10px;
+                        padding-left: 4px;
+                        padding-right: 4px;
+                        spacing: 12px;
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 2px;
+                            Text {
+                                text: row.name;
+                                color: Theme.text;
+                                font-size: 14px;
+                                font-weight: 700;
+                                wrap: word-wrap;
+                            }
+                            Text {
+                                text: row.path;
+                                color: Theme.muted;
+                                font-size: 12px;
+                                font-family: "monospace";
+                                wrap: word-wrap;
+                            }
+                        }
+                        Text {
+                            width: 112px;
+                            text: row.last-scan;
+                            color: Theme.muted;
+                            font-size: 12px;
+                            wrap: word-wrap;
+                            vertical-alignment: center;
+                        }
+                        VerticalLayout {
+                            width: 104px;
+                            alignment: center;
+                            if row.status-key == "not-scanned" : Text {
+                                text: row.status-label;
+                                color: Theme.muted;
+                                font-size: 12px;
+                                vertical-alignment: center;
+                            }
+                            if row.status-key != "not-scanned" : Badge {
+                                text: row.status-label;
+                                tone: row.status-key;
+                            }
+                        }
+                        Text {
+                            width: 86px;
+                            text: row.workbooks;
+                            color: Theme.text;
+                            font-size: 13px;
+                            horizontal-alignment: right;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            width: 74px;
+                            text: row.findings;
+                            color: Theme.text;
+                            font-size: 13px;
+                            horizontal-alignment: right;
+                            vertical-alignment: center;
+                        }
+                        Button {
+                            width: 96px;
+                            text: row.open-label;
+                            clicked => { UiActions.open-project(row.id); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

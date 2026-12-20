@@ -1,0 +1,482 @@
+// Workbook inventory and per-file detail panel.
+// AI assistance: see docs/17_AI_USAGE_LOG.md.
+
+import { Button, ComboBox, LineEdit } from "std-widgets.slint";
+import { AppUi, UiActions } from "state.slint";
+import {
+    Theme,
+    Badge, Callout, Card, Chip, DetailHeading, Fact, MiniFact, NoteItem,
+    PageHeader, SectionTitle,
+} from "widgets.slint";
+
+export component WorkbooksView {
+    VerticalLayout {
+        spacing: 16px;
+
+        PageHeader {
+            eyebrow: AppUi.report-project-name;
+            title: "Workbooks";
+            lede: "Inventory of supported and unsupported spreadsheet files found in the selected folder. Relative paths are shown; source files were not modified.";
+        }
+
+        Card {
+            SectionTitle {
+                title: "Inventory";
+                hint: AppUi.workbook-count-line;
+            }
+
+            FlexboxLayout {
+                spacing: 8px;
+                flex-wrap: wrap;
+                alignment: start;
+
+                VerticalLayout {
+                    width: 250px;
+                    spacing: 3px;
+                    Text {
+                        text: "Search paths";
+                        color: Theme.text;
+                        font-size: 12px;
+                        font-weight: 600;
+                    }
+                    LineEdit {
+                        text <=> AppUi.workbook-query;
+                        placeholder-text: "Filter by relative path";
+                        edited(value) => { UiActions.workbook-query-changed(value); }
+                    }
+                }
+                VerticalLayout {
+                    width: 150px;
+                    spacing: 3px;
+                    Text {
+                        text: "Format";
+                        color: Theme.text;
+                        font-size: 12px;
+                        font-weight: 600;
+                    }
+                    ComboBox {
+                        model: AppUi.workbook-format-options;
+                        current-index <=> AppUi.workbook-format-index;
+                        selected(value) => { UiActions.workbook-format-changed(value); }
+                    }
+                }
+                VerticalLayout {
+                    width: 170px;
+                    spacing: 3px;
+                    Text {
+                        text: "Parse status";
+                        color: Theme.text;
+                        font-size: 12px;
+                        font-weight: 600;
+                    }
+                    ComboBox {
+                        model: AppUi.workbook-status-options;
+                        current-index <=> AppUi.workbook-status-index;
+                        selected(value) => { UiActions.workbook-status-changed(value); }
+                    }
+                }
+                VerticalLayout {
+                    width: 170px;
+                    spacing: 3px;
+                    Text {
+                        text: "Sort by";
+                        color: Theme.text;
+                        font-size: 12px;
+                        font-weight: 600;
+                    }
+                    ComboBox {
+                        model: AppUi.workbook-sort-options;
+                        current-index <=> AppUi.workbook-sort-index;
+                        selected(value) => { UiActions.workbook-sort-changed(value); }
+                    }
+                }
+                VerticalLayout {
+                    spacing: 3px;
+                    Text {
+                        text: "Direction";
+                        color: Theme.text;
+                        font-size: 12px;
+                        font-weight: 600;
+                    }
+                    Button {
+                        text: AppUi.workbook-sort-direction-label;
+                        clicked => { UiActions.workbook-sort-direction-toggle(); }
+                    }
+                }
+                if AppUi.workbook-has-filters : VerticalLayout {
+                    spacing: 3px;
+                    Text {
+                        text: " ";
+                        font-size: 12px;
+                    }
+                    Button {
+                        text: "Clear filters";
+                        clicked => { UiActions.workbook-clear-filters(); }
+                    }
+                }
+            }
+
+            if AppUi.workbook-filtered-empty : VerticalLayout {
+                spacing: 6px;
+                padding-top: 8px;
+                Text {
+                    text: "No matching workbooks";
+                    color: Theme.text;
+                    font-size: 16px;
+                    font-weight: 700;
+                    wrap: word-wrap;
+                }
+                Text {
+                    text: AppUi.workbook-empty-message;
+                    color: Theme.muted;
+                    font-size: 13px;
+                    wrap: word-wrap;
+                }
+            }
+
+            if !AppUi.workbook-filtered-empty : VerticalLayout {
+                spacing: 8px;
+
+                for row in AppUi.workbook-rows : Rectangle {
+                    background: row.selected ? Theme.accent-soft : Theme.surface-alt;
+                    border-radius: Theme.radius-small;
+                    border-width: 1px;
+                    border-color: row.selected ? Theme.accent : Theme.border;
+
+                    VerticalLayout {
+                        padding: 10px;
+                        spacing: 6px;
+
+                        HorizontalLayout {
+                            spacing: 10px;
+                            Text {
+                                horizontal-stretch: 1;
+                                text: row.relative-path;
+                                color: Theme.text;
+                                font-family: "monospace";
+                                font-size: 13px;
+                                font-weight: 700;
+                                wrap: word-wrap;
+                            }
+                            Button {
+                                text: row.details-label;
+                                clicked => { UiActions.workbook-row-selected(row.row-key); }
+                            }
+                        }
+
+                        FlexboxLayout {
+                            spacing: 12px;
+                            flex-wrap: wrap;
+                            alignment: start;
+
+                            MiniFact { label: "Format"; value: row.format; }
+                            MiniFact { label: "Size"; value: row.size; }
+                            MiniFact { label: "Modified"; value: row.modified; }
+                            MiniFact { label: "Sheets"; value: row.sheets; }
+                            MiniFact { label: "Formulas"; value: row.formulas; }
+                            MiniFact { label: "VBA"; value: row.vba; }
+                            HorizontalLayout {
+                                spacing: 4px;
+                                Text {
+                                    text: "Parse status:";
+                                    color: Theme.muted;
+                                    font-size: 12px;
+                                    font-weight: 600;
+                                }
+                                Badge {
+                                    text: row.status-label;
+                                    tone: row.status-key;
+                                }
+                            }
+                            MiniFact { label: "Last scanned"; value: row.last-scanned; }
+                        }
+                    }
+                }
+            }
+        }
+
+        if AppUi.workbook-detail-visible : Card {
+            HorizontalLayout {
+                spacing: 12px;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 3px;
+                    Text {
+                        text: "Workbook details";
+                        color: Theme.accent;
+                        font-size: 12px;
+                        font-weight: 700;
+                    }
+                    Text {
+                        text: AppUi.wb-detail-path;
+                        color: Theme.text;
+                        font-family: "monospace";
+                        font-size: 16px;
+                        font-weight: 700;
+                        wrap: word-wrap;
+                    }
+                }
+                Button {
+                    text: "Close details";
+                    clicked => { UiActions.workbook-detail-close(); }
+                }
+            }
+
+            DetailHeading { text: "Overview"; }
+            VerticalLayout {
+                spacing: 8px;
+                HorizontalLayout {
+                    spacing: 12px;
+                    Text {
+                        width: 190px;
+                        text: "Parse status";
+                        color: Theme.muted;
+                        font-size: 13px;
+                        font-weight: 600;
+                        wrap: word-wrap;
+                    }
+                    Badge {
+                        text: AppUi.wb-detail-status-label;
+                        tone: AppUi.wb-detail-status-key;
+                    }
+                }
+                Fact { label: "Format"; value: AppUi.wb-detail-format; }
+                Fact { label: "Size"; value: AppUi.wb-detail-size; }
+                if AppUi.wb-detail-kind == "supported" : Fact {
+                    label: "Last modified";
+                    value: AppUi.wb-detail-modified;
+                }
+                Fact { label: "Last scanned"; value: AppUi.wb-detail-scanned; }
+                if AppUi.wb-detail-fingerprint != "" : Fact {
+                    label: "File fingerprint";
+                    value: AppUi.wb-detail-fingerprint;
+                }
+            }
+
+            if AppUi.wb-detail-kind == "unsupported" : VerticalLayout {
+                spacing: 10px;
+                DetailHeading { text: "Analysis coverage"; }
+                Text {
+                    text: "This spreadsheet format is outside the supported formats for this build. It was inventoried but not parsed, so no sheets, formulas, VBA metadata, or external references were inspected.";
+                    color: Theme.text;
+                    font-size: 13px;
+                    wrap: word-wrap;
+                }
+                DetailHeading { text: "Parse warnings"; }
+                Text {
+                    text: "No parsing was attempted, so there are no parser warnings for this file. It may still contain behavior GridLoom cannot inspect.";
+                    color: Theme.muted;
+                    font-size: 13px;
+                    wrap: word-wrap;
+                }
+            }
+
+            if AppUi.wb-detail-kind == "supported" : VerticalLayout {
+                spacing: 16px;
+
+                VerticalLayout {
+                    spacing: 8px;
+                    DetailHeading { text: "Sheets"; }
+                    if !AppUi.wb-detail-has-workbook : Text {
+                        text: "No sheet metadata is available because workbook structure was not extracted.";
+                        color: Theme.muted;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+                    if AppUi.wb-detail-has-workbook && AppUi.wb-detail-sheets-empty : Text {
+                        text: "No sheets were reported for this workbook.";
+                        color: Theme.muted;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+                    if AppUi.wb-detail-has-workbook && !AppUi.wb-detail-sheets-empty : VerticalLayout {
+                        spacing: 6px;
+                        for sheet in AppUi.wb-detail-sheets : Rectangle {
+                            background: Theme.surface-alt;
+                            border-radius: Theme.radius-small;
+                            border-width: 1px;
+                            border-color: Theme.border;
+                            VerticalLayout {
+                                padding: 8px;
+                                spacing: 4px;
+                                Text {
+                                    text: sheet.name;
+                                    color: Theme.text;
+                                    font-size: 13px;
+                                    font-weight: 700;
+                                    wrap: word-wrap;
+                                }
+                                FlexboxLayout {
+                                    spacing: 12px;
+                                    flex-wrap: wrap;
+                                    MiniFact { label: "Kind"; value: sheet.kind; }
+                                    MiniFact { label: "Visibility"; value: sheet.visibility; }
+                                    MiniFact { label: "Formulas"; value: sheet.formulas; }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                VerticalLayout {
+                    spacing: 8px;
+                    DetailHeading { text: "Formulas and defined names"; }
+                    if !AppUi.wb-detail-has-workbook : Text {
+                        text: "Formula metadata was not extracted for this file.";
+                        color: Theme.muted;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+                    if AppUi.wb-detail-has-workbook : VerticalLayout {
+                        spacing: 8px;
+                        Fact { label: "Formula cells"; value: AppUi.wb-detail-formula-cells; }
+                        Fact { label: "Supported formulas"; value: AppUi.wb-detail-formula-supported; }
+                        Fact { label: "Partially mapped formulas"; value: AppUi.wb-detail-formula-partial; }
+                        Fact { label: "Unresolved formulas"; value: AppUi.wb-detail-formula-unresolved; }
+                        Fact { label: "Defined names"; value: AppUi.wb-detail-defined-name-count; }
+                        if AppUi.wb-detail-defined-names-empty : Text {
+                            text: "No defined names were reported.";
+                            color: Theme.muted;
+                            font-size: 13px;
+                            wrap: word-wrap;
+                        }
+                        if !AppUi.wb-detail-defined-names-empty : VerticalLayout {
+                            spacing: 6px;
+                            Text {
+                                text: "Defined names only. Definitions are not stored in the report.";
+                                color: Theme.muted;
+                                font-size: 12px;
+                                wrap: word-wrap;
+                            }
+                            FlexboxLayout {
+                                spacing: 6px;
+                                flex-wrap: wrap;
+                                for name in AppUi.wb-detail-defined-names : Chip {
+                                    text: name;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                VerticalLayout {
+                    spacing: 8px;
+                    DetailHeading { text: "External references"; }
+                    if AppUi.wb-detail-external-empty : Text {
+                        text: "No external workbook reference findings were recorded for this file. External-link relationship parts are not inspected.";
+                        color: Theme.muted;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+                    if !AppUi.wb-detail-external-empty : VerticalLayout {
+                        spacing: 6px;
+                        Text {
+                            text: "Targets are never opened or checked because they are outside the selected folder.";
+                            color: Theme.muted;
+                            font-size: 12px;
+                            wrap: word-wrap;
+                        }
+                        for reference in AppUi.wb-detail-external-refs : Rectangle {
+                            background: Theme.surface-alt;
+                            border-radius: Theme.radius-small;
+                            border-width: 1px;
+                            border-color: Theme.border;
+                            VerticalLayout {
+                                padding: 8px;
+                                spacing: 4px;
+                                Text {
+                                    text: reference.location;
+                                    color: Theme.text;
+                                    font-size: 13px;
+                                    font-weight: 700;
+                                    wrap: word-wrap;
+                                }
+                                Text {
+                                    text: reference.evidence;
+                                    color: Theme.text;
+                                    font-size: 13px;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                VerticalLayout {
+                    spacing: 8px;
+                    DetailHeading { text: "VBA metadata"; }
+                    if !AppUi.wb-detail-has-workbook : Text {
+                        text: "VBA metadata was not extracted for this file.";
+                        color: Theme.muted;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+                    if AppUi.wb-detail-has-workbook && !AppUi.wb-detail-vba-present : Text {
+                        text: "No VBA project was reported for this workbook. This does not prove that no macro-related content exists elsewhere.";
+                        color: Theme.muted;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+                    if AppUi.wb-detail-has-workbook && AppUi.wb-detail-vba-present : VerticalLayout {
+                        spacing: 8px;
+                        Fact { label: "VBA project"; value: "Present"; }
+                        Fact { label: "Modules reported"; value: AppUi.wb-detail-vba-module-count; }
+                        if AppUi.wb-detail-vba-modules-empty : Text {
+                            text: "No module names were reported.";
+                            color: Theme.muted;
+                            font-size: 13px;
+                            wrap: word-wrap;
+                        }
+                        if !AppUi.wb-detail-vba-modules-empty : FlexboxLayout {
+                            spacing: 6px;
+                            flex-wrap: wrap;
+                            for name in AppUi.wb-detail-vba-module-names : Chip {
+                                text: name;
+                            }
+                        }
+                        Text {
+                            text: "VBA source code, declared references, and macro behavior are not inspected. Preserve this workbook for manual macro review.";
+                            color: Theme.muted;
+                            font-size: 12px;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+
+                VerticalLayout {
+                    spacing: 8px;
+                    DetailHeading { text: "Analysis coverage"; }
+                    if AppUi.wb-detail-coverage-empty : Text {
+                        text: "No per-file coverage gaps were recorded.";
+                        color: Theme.muted;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+                    if !AppUi.wb-detail-coverage-empty : VerticalLayout {
+                        spacing: 8px;
+                        for note in AppUi.wb-detail-coverage : NoteItem {
+                            code: note.code;
+                            message: note.message;
+                        }
+                    }
+                }
+
+                VerticalLayout {
+                    spacing: 8px;
+                    DetailHeading { text: "Parse warnings"; }
+                    if AppUi.wb-detail-has-parse-warning : Callout {
+                        tone: "error";
+                        heading: AppUi.wb-detail-parse-code;
+                        body: AppUi.wb-detail-parse-message;
+                    }
+                    if !AppUi.wb-detail-has-parse-warning : Text {
+                        text: "No parse warning was recorded. Unsupported features may still be listed in the coverage notes above.";
+                        color: Theme.muted;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+        }
+    }
+}

@@ -58,6 +58,21 @@ Use explicit DTOs such as:
 
 Do not make these exact field names immutable if implementation research suggests a better schema. Keep the contract explicit and versionable.
 
+**Phase 4 implementation note (2026-12-17):** the actual commands are
+`app_info`, `list_projects`, `get_project`, `create_project`,
+`delete_project`, `start_scan`, `cancel_scan`, and `get_scan_report`.
+`start_scan` takes `project_id` only and re-reads/revalidates the stored root
+rather than accepting a frontend-selected root; `get_scan_report` loads the
+stored report asynchronously via `spawn_blocking`. Progress/finished events
+carry `scan_id`, `project_id`, stage, actual file counts, current relative
+path, terminal status, and sanitized summary; there is no running
+`findings_count` field. See `docs/20_PHASE4_EVIDENCE.md`.
+
+**Phase 5 slice 1 note (2026-12-18):** `get_dependency_table(scan_id)` derives a
+bounded workbook/sheet-level dependency summary from the stored report graph in
+`gridloom-core::dependencies` (no new persistence or schema change). The rest
+of Phase 5 — exports, graph visualization, preview — is not yet implemented.
+
 ## 5. Rust core boundaries
 
 Keep the analysis core in a Tauri-independent library crate or clearly separated module. Core responsibilities:
@@ -124,6 +139,13 @@ A crash or cancelled scan must not leave a project marked complete when it is in
 - Cancellation should stop scheduling new files, allow the active parser operation to finish or safely abort where supported, persist a cancelled status, and preserve already completed per-file results.
 - UI must not report a completed percentage if total file discovery is not complete. Use stage labels or indeterminate progress until totals are known.
 - Progress events must not emit raw workbook data or VBA source.
+
+**Phase 4 implementation note (2026-12-17):** scans run sequentially on a
+detached blocking worker outside the state mutex. Cancellation stops
+scheduling and discards the in-memory partial report; the flag is rechecked
+under the state mutex before saving, and cancelled/failed runs persist only
+status plus a sanitized summary (no per-file rows or report). See D-010 in
+`docs/12_DECISIONS_AND_OPEN_QUESTIONS.md` and `docs/20_PHASE4_EVIDENCE.md`.
 
 ## 9. Dependency plan
 

@@ -1,0 +1,383 @@
+// Shared display models and UI-facing state for the GridLoom desktop shell.
+// Rust owns all filtering, sorting, formatting, and state transitions; this
+// file only carries display-ready values and invokes action callbacks.
+// AI assistance: see docs/17_AI_USAGE_LOG.md.
+
+export struct ProjectRow {
+    id: int,
+    name: string,
+    path: string,
+    last-scan: string,
+    status-key: string,
+    status-label: string,
+    workbooks: string,
+    findings: string,
+    is-scanning: bool,
+    open-label: string,
+}
+
+export struct StageRow {
+    label: string,
+    state: string,
+    state-label: string,
+}
+
+export struct MetricRow {
+    label: string,
+    value: string,
+    detail: string,
+    tone: string,
+}
+
+export struct SeverityCountRow {
+    severity-key: string,
+    label: string,
+    count: string,
+    description: string,
+}
+
+export struct NoteRow {
+    code: string,
+    message: string,
+}
+
+export struct FactRow {
+    label: string,
+    value: string,
+}
+
+export struct ResolutionFactRow {
+    resolution-key: string,
+    label: string,
+    description: string,
+}
+
+export struct WorkbookRow {
+    row-key: string,
+    relative-path: string,
+    format: string,
+    size: string,
+    modified: string,
+    sheets: string,
+    formulas: string,
+    vba: string,
+    status-key: string,
+    status-label: string,
+    last-scanned: string,
+    selected: bool,
+    details-label: string,
+}
+
+export struct SheetRow {
+    name: string,
+    kind: string,
+    visibility: string,
+    formulas: string,
+}
+
+export struct ExternalRefRow {
+    location: string,
+    evidence: string,
+}
+
+export struct FindingRow {
+    row-key: string,
+    severity-key: string,
+    severity-label: string,
+    rule-id: string,
+    category-label: string,
+    workbook: string,
+    workbook_muted: bool,
+    location: string,
+    confidence-label: string,
+    selected: bool,
+    details-label: string,
+}
+
+export struct DependencyRow {
+    row-key: string,
+    source-workbook: string,
+    source-sheet: string,
+    source_sheet_empty: bool,
+    target-kind: string,
+    target-label: string,
+    resolution-key: string,
+    resolution-label: string,
+    references: string,
+    sample-cells: string,
+    sample_cells_empty: bool,
+}
+
+export global AppUi {
+    // Shell
+    in-out property <string> shell-state: "loading"; // loading | error | db-error | ready
+    in-out property <string> shell-error-title: "Desktop backend unavailable";
+    in-out property <string> shell-error: "";
+    in-out property <string> database-error: "";
+    in-out property <string> database-path: "";
+    in-out property <string> app-version: "";
+    in-out property <string> notice: "";
+    in-out property <string> events-error: "";
+    in-out property <string> view: "projects";
+    in-out property <bool> show-about: false;
+
+    // Sidebar
+    in-out property <bool> has-selected-project: false;
+    in-out property <string> selected-project-name: "";
+    in-out property <[string]> project-switcher-labels;
+    in-out property <int> project-switcher-index: 0;
+    in-out property <bool> selected-scanning: false;
+    in-out property <string> sidebar-version: "";
+
+    // Projects
+    in-out property <[ProjectRow]> project-rows;
+    in-out property <bool> has-projects: false;
+    in-out property <bool> show-create-form: false;
+    in-out property <string> form-name: "";
+    in-out property <string> form-root-path: "";
+    in-out property <string> form-error: "";
+    in-out property <bool> form-submitting: false;
+    in-out property <bool> picking-folder: false;
+    in-out property <string> form-limits: "";
+    in-out property <string> project-storage-note: "";
+    in-out property <bool> refreshing-projects: false;
+    in-out property <string> refresh-projects-label: "Refresh";
+
+    // Overview
+    in-out property <string> overview-kind: "no-project";
+    in-out property <string> overview-project-name: "";
+    in-out property <string> overview-root-path: "";
+    in-out property <bool> overview-show-refresh: false;
+    in-out property <bool> overview-show-scan-button: false;
+    in-out property <string> overview-scan-label: "Run scan";
+    in-out property <bool> overview-scan-enabled: false;
+    in-out property <string> overview-scan-hint: "";
+    in-out property <string> latest-status-key: "";
+    in-out property <string> latest-status-label: "";
+    in-out property <string> latest-time-line: "";
+    in-out property <string> overview-message-heading: "";
+    in-out property <string> overview-message-body: "";
+    in-out property <string> overview-message-extra: "";
+    in-out property <string> no-run-limits: "";
+    in-out property <string> scan-stage-title: "";
+    in-out property <string> scan-progress-summary: "";
+    in-out property <bool> scan-determinate: false;
+    in-out property <float> scan-progress-ratio: 0;
+    in-out property <string> scan-progress-accessible: "";
+    in-out property <string> scan-progress-accessible-label: "";
+    in-out property <[StageRow]> scan-stage-rows;
+    in-out property <bool> scan-has-current-file: false;
+    in-out property <string> scan-current-file: "";
+    in-out property <bool> scan-cancel-requested: false;
+    in-out property <bool> scan-cancel-enabled: false;
+    in-out property <string> scan-cancel-label: "Cancel scan";
+    in-out property <bool> scan-saving-hint: false;
+
+    // Stored report (shared by overview, workbooks, findings)
+    in-out property <string> report-kind: "empty"; // empty | loading | error | ready | none
+    in-out property <string> report-error: "";
+    in-out property <string> report-none-message: "";
+    in-out property <bool> report-partial: false;
+    in-out property <string> report-caveat-heading: "";
+    in-out property <string> report-partial-summary: "";
+    in-out property <string> report-caveat-body: "";
+    in-out property <string> report-run-line: "";
+    in-out property <[MetricRow]> overview-metrics;
+    in-out property <string> next-heading: "";
+    in-out property <string> next-body: "";
+    in-out property <string> next-action-label: "";
+    in-out property <string> next-action-kind: "findings";
+    in-out property <[SeverityCountRow]> report-severity-rows;
+    in-out property <bool> overview-coverage-empty: false;
+    in-out property <[NoteRow]> overview-coverage-notes;
+    in-out property <string> discovery-summary: "";
+    in-out property <bool> discovery-notes-empty: false;
+    in-out property <[NoteRow]> discovery-notes;
+    in-out property <[FactRow]> overview-scope-facts;
+
+    // Report gates for Workbooks / Findings / Dependencies
+    in-out property <string> report-view-state: "gate"; // gate | loading | error | none | ready
+    in-out property <string> report-project-name: "";
+    in-out property <string> report-section-title: "";
+    in-out property <string> report-gate-title: "";
+    in-out property <string> report-gate-message: "";
+    in-out property <string> report-gate-action-label: "";
+    in-out property <string> report-gate-action-view: "";
+
+    // Workbooks
+    in-out property <string> workbook-query: "";
+    in-out property <[string]> workbook-format-options;
+    in-out property <int> workbook-format-index: 0;
+    in-out property <[string]> workbook-status-options;
+    in-out property <int> workbook-status-index: 0;
+    in-out property <[string]> workbook-sort-options;
+    in-out property <int> workbook-sort-index: 0;
+    in-out property <bool> workbook-sort-descending: false;
+    in-out property <string> workbook-sort-direction-label: "Ascending";
+    in-out property <bool> workbook-has-filters: false;
+    in-out property <string> workbook-count-line: "";
+    in-out property <[WorkbookRow]> workbook-rows;
+    in-out property <bool> workbook-filtered-empty: false;
+    in-out property <string> workbook-empty-message: "";
+    in-out property <bool> workbook-detail-visible: false;
+    in-out property <string> wb-detail-kind: "supported";
+    in-out property <string> wb-detail-path: "";
+    in-out property <string> wb-detail-status-key: "";
+    in-out property <string> wb-detail-status-label: "";
+    in-out property <string> wb-detail-format: "";
+    in-out property <string> wb-detail-size: "";
+    in-out property <string> wb-detail-modified: "";
+    in-out property <string> wb-detail-scanned: "";
+    in-out property <bool> wb-detail-has-fingerprint: false;
+    in-out property <string> wb-detail-fingerprint: "";
+    in-out property <bool> wb-detail-has-workbook: false;
+    in-out property <bool> wb-detail-sheets-empty: false;
+    in-out property <[SheetRow]> wb-detail-sheets;
+    in-out property <string> wb-detail-formula-cells: "";
+    in-out property <string> wb-detail-formula-supported: "";
+    in-out property <string> wb-detail-formula-partial: "";
+    in-out property <string> wb-detail-formula-unresolved: "";
+    in-out property <string> wb-detail-defined-name-count: "";
+    in-out property <bool> wb-detail-defined-names-empty: false;
+    in-out property <[string]> wb-detail-defined-names;
+    in-out property <bool> wb-detail-external-empty: false;
+    in-out property <[ExternalRefRow]> wb-detail-external-refs;
+    in-out property <string> wb-detail-vba-module-count: "";
+    in-out property <bool> wb-detail-vba-present: false;
+    in-out property <bool> wb-detail-vba-modules-empty: false;
+    in-out property <[string]> wb-detail-vba-module-names;
+    in-out property <bool> wb-detail-coverage-empty: false;
+    in-out property <[NoteRow]> wb-detail-coverage;
+    in-out property <bool> wb-detail-has-parse-warning: false;
+    in-out property <string> wb-detail-parse-code: "";
+    in-out property <string> wb-detail-parse-message: "";
+
+    // Findings
+    in-out property <string> finding-query: "";
+    in-out property <[string]> finding-severity-options;
+    in-out property <int> finding-severity-index: 0;
+    in-out property <[string]> finding-category-options;
+    in-out property <int> finding-category-index: 0;
+    in-out property <[string]> finding-workbook-options;
+    in-out property <int> finding-workbook-index: 0;
+    in-out property <[string]> finding-confidence-options;
+    in-out property <int> finding-confidence-index: 0;
+    in-out property <bool> finding-has-filters: false;
+    in-out property <bool> findings-none: false;
+    in-out property <[FindingRow]> finding-rows;
+    in-out property <string> finding-count-line: "";
+    in-out property <bool> finding-filtered-empty: false;
+    in-out property <bool> finding-detail-visible: false;
+    in-out property <string> fd-category: "";
+    in-out property <string> fd-rule-id: "";
+    in-out property <string> fd-severity-key: "";
+    in-out property <string> fd-severity-label: "";
+    in-out property <string> fd-confidence-label: "";
+    in-out property <string> fd-confidence-description: "";
+    in-out property <string> fd-category-label: "";
+    in-out property <string> fd-rule-version: "";
+    in-out property <string> fd-explanation: "";
+    in-out property <string> fd-workbook: "";
+    in-out property <string> fd-location: "";
+    in-out property <string> fd-evidence: "";
+    in-out property <string> fd-why: "";
+    in-out property <[string]> fd-limitations;
+    in-out property <bool> fd-limitations-empty: false;
+    in-out property <string> fd-recommendation: "";
+    in-out property <[string]> fd-related-nodes;
+    in-out property <bool> fd-related-empty: false;
+
+    // Dependencies
+    in-out property <string> dependency-state: "loading"; // loading | error | ready
+    in-out property <string> dependency-error: "";
+    in-out property <bool> dependency-incomplete: false;
+    in-out property <string> dependency-incomplete-message: "";
+    in-out property <string> dependency-summary-line: "";
+    in-out property <[ResolutionFactRow]> dependency-resolution-facts;
+    in-out property <[NoteRow]> dependency-coverage-notes;
+    in-out property <bool> dependency-has-rows: false;
+    in-out property <bool> dependency-filtered-empty: false;
+    in-out property <string> dependency-count-line: "";
+    in-out property <string> dependency-query: "";
+    in-out property <[string]> dependency-workbook-options;
+    in-out property <int> dependency-workbook-index: 0;
+    in-out property <[string]> dependency-kind-options;
+    in-out property <int> dependency-kind-index: 0;
+    in-out property <[string]> dependency-resolution-options;
+    in-out property <int> dependency-resolution-index: 0;
+    in-out property <[string]> dependency-sort-options;
+    in-out property <int> dependency-sort-index: 0;
+    in-out property <bool> dependency-sort-descending: false;
+    in-out property <string> dependency-sort-direction-label: "Ascending";
+    in-out property <bool> dependency-has-filters: false;
+    in-out property <[DependencyRow]> dependency-rows;
+
+    // Settings
+    in-out property <string> settings-db-path: "";
+    in-out property <string> settings-db-size: "";
+    in-out property <string> settings-app-version: "";
+    in-out property <[FactRow]> settings-limits-facts;
+    in-out property <bool> settings-has-project: false;
+    in-out property <string> settings-project-name: "";
+    in-out property <string> settings-project-path: "";
+    in-out property <string> settings-project-latest: "";
+    in-out property <bool> settings-has-active-scan: false;
+    in-out property <bool> settings-delete-enabled: false;
+    in-out property <bool> delete-confirm-visible: false;
+    in-out property <bool> deleting: false;
+    in-out property <string> delete-confirm-project-name: "";
+    in-out property <string> delete-confirm-project-path: "";
+    in-out property <string> delete-error: "";
+    in-out property <string> delete-button-label: "Delete project data";
+}
+
+export global UiActions {
+    callback retry-shell-load();
+    callback dismiss-notice();
+    callback retry-scan-updates();
+    callback open-view(string);
+    callback open-project(int);
+    callback project-switcher-selected();
+    callback projects-refresh();
+    callback toggle-create-form();
+    callback form-cancel();
+    callback form-name-edited(string);
+    callback form-pick-folder();
+    callback form-submit();
+    callback overview-refresh();
+    callback overview-start-scan();
+    callback overview-cancel-scan();
+    callback overview-retry-report();
+    callback overview-next-action();
+    callback about-open();
+    callback about-close();
+    callback workbook-query-changed(string);
+    callback workbook-format-changed(string);
+    callback workbook-status-changed(string);
+    callback workbook-sort-changed(string);
+    callback workbook-sort-direction-toggle();
+    callback workbook-clear-filters();
+    callback workbook-row-selected(string);
+    callback workbook-detail-close();
+    callback finding-query-changed(string);
+    callback finding-severity-changed(string);
+    callback finding-category-changed(string);
+    callback finding-workbook-changed(string);
+    callback finding-confidence-changed(string);
+    callback finding-clear-filters();
+    callback finding-row-selected(string);
+    callback finding-detail-close();
+    callback dependency-query-changed(string);
+    callback dependency-workbook-changed(string);
+    callback dependency-kind-changed(string);
+    callback dependency-resolution-changed(string);
+    callback dependency-sort-changed(string);
+    callback dependency-sort-direction-toggle();
+    callback dependency-clear-filters();
+    callback dependency-retry();
+    callback export-html();
+    callback export-csv();
+    callback delete-request();
+    callback delete-cancel();
+    callback delete-confirm();
+}

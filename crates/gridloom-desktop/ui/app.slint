@@ -1,0 +1,653 @@
+// GridLoom native desktop window: shell states, sidebar navigation, report
+// pages with honest gates, notices, and accessible confirmation dialogs.
+// AI assistance: see docs/17_AI_USAGE_LOG.md and docs/21_* evidence notes.
+
+import { Button, ComboBox, ScrollView, Spinner, AboutSlint } from "std-widgets.slint";
+import { AppUi, UiActions } from "state.slint";
+import { Callout, Card, Divider, Fact, PageHeader, SectionTitle, Theme } from "widgets.slint";
+import { ProjectsView } from "projects.slint";
+import { OverviewView } from "overview.slint";
+import { WorkbooksView } from "workbooks.slint";
+import { FindingsView } from "findings.slint";
+import { DependenciesView } from "dependencies.slint";
+import { SettingsView } from "settings.slint";
+
+// Re-export the shared globals and row structs so the generated Rust
+// code exposes them for the presenter in main.rs.
+export { AppUi, UiActions } from "state.slint";
+export {
+    DependencyRow, ExternalRefRow, FactRow, FindingRow, MetricRow, NoteRow,
+    ProjectRow, ResolutionFactRow, SeverityCountRow, SheetRow, StageRow, WorkbookRow,
+} from "state.slint";
+
+component ReportGatePage {
+    VerticalLayout {
+        spacing: 16px;
+
+        PageHeader {
+            eyebrow: AppUi.report-project-name;
+            title: AppUi.report-section-title;
+        }
+
+        if AppUi.report-view-state == "gate" : Card {
+            VerticalLayout {
+                spacing: 8px;
+                Text {
+                    text: AppUi.report-gate-title;
+                    color: Theme.text;
+                    font-size: 18px;
+                    font-weight: 700;
+                    wrap: word-wrap;
+                }
+                Text {
+                    text: AppUi.report-gate-message;
+                    color: Theme.muted;
+                    font-size: 13px;
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    Button {
+                        text: AppUi.report-gate-action-label;
+                        primary: true;
+                        clicked => { UiActions.open-view(AppUi.report-gate-action-view); }
+                    }
+                }
+            }
+        }
+
+        if AppUi.report-view-state == "loading" : Card {
+            HorizontalLayout {
+                spacing: 12px;
+                Spinner {
+                    width: 30px;
+                    height: 30px;
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    vertical-alignment: center;
+                    text: "Loading the stored scan report from the local database…";
+                    color: Theme.text;
+                    font-size: 13px;
+                    wrap: word-wrap;
+                }
+            }
+        }
+
+        if AppUi.report-view-state == "error" : Card {
+            SectionTitle { title: "Stored report unavailable"; }
+            Text {
+                text: AppUi.report-error;
+                color: Theme.text;
+                font-size: 13px;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                Button {
+                    text: "Try loading again";
+                    clicked => { UiActions.overview-retry-report(); }
+                }
+            }
+        }
+
+        if AppUi.report-view-state == "none" : Card {
+            SectionTitle { title: "No stored report"; }
+            Text {
+                text: "The latest scan did not return a stored report. Try loading it again from the overview page.";
+                color: Theme.text;
+                font-size: 13px;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Button {
+                    text: "Try loading again";
+                    clicked => { UiActions.overview-retry-report(); }
+                }
+                Button {
+                    text: "Go to overview";
+                    clicked => { UiActions.open-view("overview"); }
+                }
+            }
+        }
+    }
+}
+
+component AboutDialog inherits FocusScope {
+    width: 100%;
+    height: 100%;
+    forward-focus: close-button;
+
+    key-pressed(event) => {
+        if event.text == Key.Escape {
+            UiActions.about-close();
+            return accept;
+        }
+        return reject;
+    }
+
+    Rectangle {
+        background: #17202b99;
+    }
+    TouchArea {
+        clicked => { UiActions.about-close(); }
+    }
+
+    VerticalLayout {
+        alignment: center;
+        HorizontalLayout {
+            alignment: center;
+            Rectangle {
+                width: 560px;
+                background: Theme.surface;
+                border-radius: 10px;
+                border-width: 1px;
+                border-color: Theme.border;
+
+                TouchArea { clicked => { } }
+
+                VerticalLayout {
+                    padding: 20px;
+                    spacing: 10px;
+
+                    HorizontalLayout {
+                        spacing: 12px;
+                        Text {
+                            horizontal-stretch: 1;
+                            text: "About GridLoom";
+                            color: Theme.text;
+                            font-size: 20px;
+                            font-weight: 700;
+                            wrap: word-wrap;
+                        }
+                        close-button := Button {
+                            text: "Close";
+                            clicked => { UiActions.about-close(); }
+                        }
+                    }
+
+                    Text {
+                        text: AppUi.sidebar-version + " · local-only static workbook inspection.";
+                        color: Theme.text;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+
+                    Text {
+                        text: "GridLoom inspects supported workbook structure without executing workbook content, modifying source files, or making network requests from the analysis engine. Results describe what was detected, with limits; they are not a safety guarantee.";
+                        color: Theme.muted;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+
+                    Text {
+                        text: "Built with Slint 1.19.1, used under the Slint Royalty-free License 2.0. Attribution is shown below; license text: https://slint.dev";
+                        color: Theme.muted;
+                        font-size: 12px;
+                        wrap: word-wrap;
+                    }
+
+                    Rectangle {
+                        height: 170px;
+                        background: Theme.surface-alt;
+                        border-radius: Theme.radius-small;
+                        border-width: 1px;
+                        border-color: Theme.border;
+                        AboutSlint { }
+                    }
+
+                    HorizontalLayout {
+                        alignment: end;
+                        Button {
+                            text: "Close";
+                            primary: true;
+                            clicked => { UiActions.about-close(); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+component DeleteDialog inherits FocusScope {
+    width: 100%;
+    height: 100%;
+    forward-focus: cancel-button;
+
+    key-pressed(event) => {
+        if event.text == Key.Escape {
+            UiActions.delete-cancel();
+            return accept;
+        }
+        return reject;
+    }
+
+    Rectangle {
+        background: #17202b99;
+    }
+    TouchArea {
+        clicked => { UiActions.delete-cancel(); }
+    }
+
+    VerticalLayout {
+        alignment: center;
+        HorizontalLayout {
+            alignment: center;
+            Rectangle {
+                width: 540px;
+                background: Theme.surface;
+                border-radius: 10px;
+                border-width: 1px;
+                border-color: Theme.border;
+
+                TouchArea { clicked => { } }
+
+                VerticalLayout {
+                    padding: 20px;
+                    spacing: 10px;
+
+                    Text {
+                        text: "Delete project and local scan data?";
+                        color: Theme.text;
+                        font-size: 20px;
+                        font-weight: 700;
+                        wrap: word-wrap;
+                    }
+
+                    Text {
+                        text: "This permanently removes project \"" + AppUi.delete-confirm-project-name + "\" and all stored scan runs, findings, and reports from the local database. This cannot be undone.";
+                        color: Theme.text;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+                    Text {
+                        text: "Source workbooks in " + AppUi.delete-confirm-project-path + " are not deleted or changed.";
+                        color: Theme.muted;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+
+                    if AppUi.delete-error != "" : Callout {
+                        tone: "error";
+                        body: AppUi.delete-error;
+                    }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: end;
+                        cancel-button := Button {
+                            text: "Cancel";
+                            enabled: !AppUi.deleting;
+                            clicked => { UiActions.delete-cancel(); }
+                        }
+                        Button {
+                            text: AppUi.delete-button-label;
+                            enabled: !AppUi.deleting;
+                            clicked => { UiActions.delete-confirm(); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component AppWindow inherits Window {
+    title: "GridLoom";
+    preferred-width: 1280px;
+    preferred-height: 840px;
+    min-width: 860px;
+    min-height: 560px;
+    background: Theme.bg;
+    default-font-size: 14px;
+
+    if AppUi.shell-state == "loading" : Rectangle {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        background: Theme.bg;
+
+        VerticalLayout {
+            alignment: center;
+            HorizontalLayout {
+                alignment: center;
+                Card {
+                    width: 460px;
+                    HorizontalLayout {
+                        spacing: 12px;
+                        Spinner {
+                            width: 30px;
+                            height: 30px;
+                        }
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 4px;
+                            Text {
+                                text: "Loading GridLoom…";
+                                color: Theme.text;
+                                font-size: 18px;
+                                font-weight: 700;
+                            }
+                            Text {
+                                text: "Connecting to the local desktop backend.";
+                                color: Theme.muted;
+                                font-size: 13px;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if AppUi.shell-state == "error" : Rectangle {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        background: Theme.bg;
+
+        VerticalLayout {
+            alignment: center;
+            HorizontalLayout {
+                alignment: center;
+                Card {
+                    width: 520px;
+                    spacing: 10px;
+                    Text {
+                        text: "GridLoom";
+                        color: Theme.accent;
+                        font-size: 12px;
+                        font-weight: 700;
+                    }
+                    Text {
+                        text: AppUi.database-path != "" ? "Local project data unavailable" : "Desktop backend unavailable";
+                        color: Theme.text;
+                        font-size: 20px;
+                        font-weight: 700;
+                        wrap: word-wrap;
+                    }
+                    Text {
+                        text: AppUi.shell-error;
+                        color: Theme.text;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+                    HorizontalLayout {
+                        Button {
+                            text: "Try again";
+                            primary: true;
+                            clicked => { UiActions.retry-shell-load(); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if AppUi.shell-state == "db-error" : Rectangle {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        background: Theme.bg;
+
+        VerticalLayout {
+            alignment: center;
+            HorizontalLayout {
+                alignment: center;
+                Card {
+                    width: 560px;
+                    spacing: 10px;
+                    Text {
+                        text: "GridLoom";
+                        color: Theme.accent;
+                        font-size: 12px;
+                        font-weight: 700;
+                    }
+                    Text {
+                        text: "Local database unavailable";
+                        color: Theme.text;
+                        font-size: 20px;
+                        font-weight: 700;
+                        wrap: word-wrap;
+                    }
+                    Text {
+                        text: AppUi.database-error;
+                        color: Theme.text;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+                    Fact {
+                        label: "Database path";
+                        value: AppUi.database-path != "" ? AppUi.database-path : "Unavailable";
+                    }
+                    HorizontalLayout {
+                        Button {
+                            text: "Try again";
+                            primary: true;
+                            clicked => { UiActions.retry-shell-load(); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if AppUi.shell-state == "ready" : HorizontalLayout {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+
+        // Sidebar
+        Rectangle {
+            width: 248px;
+            background: Theme.surface;
+
+            Rectangle {
+                x: parent.width - 1px;
+                y: 0;
+                width: 1px;
+                height: parent.height;
+                background: Theme.border;
+            }
+
+            VerticalLayout {
+                padding: 14px;
+                spacing: 10px;
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    Rectangle {
+                        width: 36px;
+                        height: 36px;
+                        border-radius: 8px;
+                        background: Theme.accent;
+                        Text {
+                            width: 100%;
+                            height: 100%;
+                            text: "GL";
+                            color: #ffffff;
+                            font-size: 13px;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 0;
+                        Text {
+                            text: "GridLoom";
+                            color: Theme.text;
+                            font-size: 16px;
+                            font-weight: 700;
+                        }
+                        Text {
+                            text: "Local-only analysis";
+                            color: Theme.muted;
+                            font-size: 11px;
+                        }
+                    }
+                }
+
+                Divider { }
+
+                Button {
+                    width: 100%;
+                    text: "Projects";
+                    primary: AppUi.view == "projects";
+                    clicked => { UiActions.open-view("projects"); }
+                }
+
+                if AppUi.has-selected-project : VerticalLayout {
+                    spacing: 6px;
+                    Text {
+                        text: "Current project";
+                        color: Theme.muted;
+                        font-size: 11px;
+                        font-weight: 700;
+                    }
+                    ComboBox {
+                        model: AppUi.project-switcher-labels;
+                        current-index <=> AppUi.project-switcher-index;
+                        selected(value) => { UiActions.project-switcher-selected(); }
+                    }
+                    Button {
+                        width: 100%;
+                        text: AppUi.selected-scanning && AppUi.view == "overview" ? "Overview · Scanning" : "Overview";
+                        primary: AppUi.view == "overview";
+                        clicked => { UiActions.open-view("overview"); }
+                    }
+                    Button {
+                        width: 100%;
+                        text: "Workbooks";
+                        primary: AppUi.view == "workbooks";
+                        clicked => { UiActions.open-view("workbooks"); }
+                    }
+                    Button {
+                        width: 100%;
+                        text: "Findings";
+                        primary: AppUi.view == "findings";
+                        clicked => { UiActions.open-view("findings"); }
+                    }
+                    Button {
+                        width: 100%;
+                        text: "Dependencies";
+                        primary: AppUi.view == "dependencies";
+                        clicked => { UiActions.open-view("dependencies"); }
+                    }
+                }
+
+                Button {
+                    width: 100%;
+                    text: "Settings / Privacy";
+                    primary: AppUi.view == "settings";
+                    clicked => { UiActions.open-view("settings"); }
+                }
+
+                Rectangle { vertical-stretch: 1; background: transparent; }
+
+                Button {
+                    width: 100%;
+                    text: "About GridLoom / Slint";
+                    clicked => { UiActions.about-open(); }
+                }
+
+                Text {
+                    text: "Read-only static inspection. Workbook macros and formulas are never executed, and scanning makes no network requests.";
+                    color: Theme.muted;
+                    font-size: 11px;
+                    wrap: word-wrap;
+                }
+                Text {
+                    text: AppUi.sidebar-version;
+                    color: Theme.muted;
+                    font-size: 11px;
+                    wrap: word-wrap;
+                }
+            }
+        }
+
+        // Workspace
+        Rectangle {
+            horizontal-stretch: 1;
+            background: Theme.bg;
+
+            VerticalLayout {
+                spacing: 0;
+
+                if AppUi.events-error != "" : VerticalLayout {
+                    padding-left: 24px;
+                    padding-right: 24px;
+                    padding-top: 16px;
+                    Callout {
+                        tone: "warning";
+                        body: AppUi.events-error;
+                        HorizontalLayout {
+                            Button {
+                                text: "Retry scan updates";
+                                clicked => { UiActions.retry-scan-updates(); }
+                            }
+                        }
+                    }
+                }
+
+                if AppUi.notice != "" : VerticalLayout {
+                    padding-left: 24px;
+                    padding-right: 24px;
+                    padding-top: 12px;
+                    Callout {
+                        tone: "error";
+                        body: AppUi.notice;
+                        HorizontalLayout {
+                            Button {
+                                text: "Dismiss";
+                                clicked => { UiActions.dismiss-notice(); }
+                            }
+                        }
+                    }
+                }
+
+                ScrollView {
+                    horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
+                    vertical-scrollbar-policy: ScrollBarPolicy.as-needed;
+
+                    VerticalLayout {
+                        padding-left: 24px;
+                        padding-right: 24px;
+                        padding-top: 20px;
+                        padding-bottom: 32px;
+                        spacing: 12px;
+
+                        if AppUi.view == "projects" : ProjectsView { }
+                        if AppUi.view == "overview" : OverviewView { }
+                        if AppUi.view == "settings" : SettingsView { }
+
+                        if (AppUi.view == "workbooks" || AppUi.view == "findings" || AppUi.view == "dependencies") && AppUi.report-view-state != "ready" : ReportGatePage { }
+                        if AppUi.view == "workbooks" && AppUi.report-view-state == "ready" : WorkbooksView { }
+                        if AppUi.view == "findings" && AppUi.report-view-state == "ready" : FindingsView { }
+                        if AppUi.view == "dependencies" && AppUi.report-view-state == "ready" : DependenciesView { }
+                    }
+                }
+            }
+        }
+    }
+
+    if AppUi.show-about : AboutDialog {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+    }
+
+    if AppUi.delete-confirm-visible : DeleteDialog {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+    }
+}

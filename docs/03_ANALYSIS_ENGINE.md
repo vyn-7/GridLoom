@@ -174,3 +174,16 @@ intentionally omits a scan timestamp so identical inputs produce byte-identical
 JSON. Scan date/time is owned by the persistence layer (Phase 3 scan run) and
 report export layer (Phase 5), which can render it without changing analyzer
 determinism. Tests assert the report JSON contains no timestamp key.
+
+**Phase 4 progress and cancellation amendment (2026-12-17):**
+`scan_directory_with_progress` accepts a progress observer and cancellation
+probe and returns `ScanOutcome::Report(Box<ScanReport>)` or
+`ScanOutcome::Cancelled(ScanCancellation)`; `ScanStage` exposes
+`discovering_files`, `inspecting_workbooks`, and `finalizing_report`, and
+`ScanProgress` carries only actual counts and the current relative path.
+Cancellation is checked before discovery, during traversal, between
+workbooks, and before saving; cancelled scans return no report so a partial
+result is never persisted as completed. The existing `scan_directory` wrapper
+returns the same deterministic report as before. The desktop shell adds a
+non-cancellable `saving_results` stage before database persistence. See
+`docs/20_PHASE4_EVIDENCE.md`.

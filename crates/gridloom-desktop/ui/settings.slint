@@ -1,0 +1,178 @@
+// Settings / Privacy: local data, storage facts, network policy, fixed limits,
+// and project-data deletion entry point. Confirmation modal lives at app root.
+// AI assistance: see docs/17_AI_USAGE_LOG.md.
+
+import { Button } from "std-widgets.slint";
+import { AppUi, UiActions } from "state.slint";
+import {
+    Theme, Callout, Card, Fact, PageHeader, SectionTitle } from "widgets.slint";
+
+export component SettingsView {
+    VerticalLayout {
+        spacing: 16px;
+
+        PageHeader {
+            eyebrow: "Settings";
+            title: "Settings / Privacy";
+            lede: "Where GridLoom stores local data, what it does and does not keep, and the fixed limits for this build.";
+        }
+
+        Card {
+            SectionTitle { title: "Local database"; }
+            VerticalLayout {
+                spacing: 8px;
+                Fact { label: "Database path"; value: AppUi.settings-db-path; }
+                Fact { label: "Database size"; value: AppUi.settings-db-size; }
+                Fact { label: "App version"; value: AppUi.settings-app-version; }
+            }
+            Text {
+                text: "The database is a local SQLite file and is not encrypted at rest. On Unix-like systems (including Linux and macOS), GridLoom makes a best-effort attempt to restrict its app data folder to the current user (0700) and the database file to 0600, but this depends on the filesystem and can fail silently. Treat the local database as confidential because it contains workbook names, sheet names, and paths.";
+                color: Theme.muted;
+                font-size: 13px;
+                wrap: word-wrap;
+            }
+        }
+
+        Card {
+            SectionTitle { title: "What is stored and what is excluded"; }
+            FlexboxLayout {
+                spacing: 20px;
+                flex-wrap: wrap;
+                alignment: start;
+
+                VerticalLayout {
+                    width: 360px;
+                    spacing: 5px;
+                    Text {
+                        text: "Stored by default";
+                        color: Theme.text;
+                        font-size: 14px;
+                        font-weight: 700;
+                    }
+                    Text {
+                        text: "• Project name and selected root folder path (for rescanning)";
+                        color: Theme.text;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+                    Text {
+                        text: "• Relative workbook paths, sizes, modification times, and SHA-256 fingerprints";
+                        color: Theme.text;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+                    Text {
+                        text: "• Sheet names/visibility, module names, defined-name names, counts, formula relationships, findings, and coverage notes";
+                        color: Theme.text;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+                    Text {
+                        text: "• Scan status, errors, and analyzer/rule versions";
+                        color: Theme.text;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+                }
+
+                VerticalLayout {
+                    width: 360px;
+                    spacing: 5px;
+                    Text {
+                        text: "Not stored by default";
+                        color: Theme.text;
+                        font-size: 14px;
+                        font-weight: 700;
+                    }
+                    Text {
+                        text: "• Cell values or cell text";
+                        color: Theme.text;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+                    Text {
+                        text: "• Raw formula text or defined-name definitions";
+                        color: Theme.text;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+                    Text {
+                        text: "• VBA source code or macro behavior";
+                        color: Theme.text;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+                    Text {
+                        text: "• Credentials, connection strings, workbook packages, or telemetry";
+                        color: Theme.text;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+        }
+
+        Card {
+            SectionTitle { title: "Network policy"; }
+            Text {
+                text: "The scanning engine makes no network requests. GridLoom has no telemetry, remote error reporting, automatic update checks, cloud sync, remote model calls, or URL fetching. External workbook links and connection targets are never opened or checked.";
+                color: Theme.text;
+                font-size: 13px;
+                wrap: word-wrap;
+            }
+        }
+
+        Card {
+            SectionTitle { title: "Resource limits"; }
+            VerticalLayout {
+                spacing: 8px;
+                for fact in AppUi.settings-limits-facts : Fact {
+                    label: fact.label;
+                    value: fact.value;
+                }
+            }
+            Text {
+                text: "These are fixed safe defaults in this build and are not user-tunable. Symlinks and special files are always skipped and reported in scan coverage.";
+                color: Theme.muted;
+                font-size: 13px;
+                wrap: word-wrap;
+            }
+        }
+
+        Card {
+            SectionTitle { title: "Delete project data"; }
+            if AppUi.settings-has-project : VerticalLayout {
+                spacing: 10px;
+                VerticalLayout {
+                    spacing: 8px;
+                    Fact { label: "Selected project"; value: AppUi.settings-project-name; }
+                    Fact { label: "Selected folder (stored)"; value: AppUi.settings-project-path; }
+                    Fact { label: "Latest scan"; value: AppUi.settings-project-latest; }
+                }
+                Text {
+                    text: "Deleting the project removes its stored scan runs, reports, findings, and the saved root path from the local database. Source workbooks in the selected folder are not deleted or changed.";
+                    color: Theme.text;
+                    font-size: 13px;
+                    wrap: word-wrap;
+                }
+                if AppUi.settings-has-active-scan : Callout {
+                    tone: "warning";
+                    body: "A scan is currently running for this project. Cancel it or wait for it to finish before deleting the project.";
+                }
+                HorizontalLayout {
+                    Button {
+                        text: "Delete project and local scan data…";
+                        enabled: AppUi.settings-delete-enabled;
+                        clicked => { UiActions.delete-request(); }
+                    }
+                }
+            }
+            if !AppUi.settings-has-project : Text {
+                text: "Select a project first to delete its stored scan data. Source workbooks are never deleted by GridLoom.";
+                color: Theme.muted;
+                font-size: 13px;
+                wrap: word-wrap;
+            }
+        }
+    }
+}

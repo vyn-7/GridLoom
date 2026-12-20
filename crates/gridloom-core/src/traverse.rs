@@ -129,6 +129,25 @@ impl std::error::Error for DiscoveryError {}
 
 /// Discover supported workbooks under `root` without escaping the root.
 pub fn discover(root: &Path, limits: &ScanLimits) -> Result<Discovery, DiscoveryError> {
+    match discover_with_cancel(root, limits, &|| false)? {
+        Some(discovery) => Ok(discovery),
+        // The cancellation probe always returns false in this wrapper.
+        None => unreachable!("non-cancellable discovery reported cancellation"),
+    }
+}
+
+/// Discover supported workbooks under `root`, checking `is_cancelled` at
+/// bounded traversal points. Returns `Ok(None)` when cancellation is observed;
+/// per-entry statistics for an incomplete discovery are discarded.
+pub fn discover_with_cancel(
+    root: &Path,
+    limits: &ScanLimits,
+    is_cancelled: &dyn Fn() -> bool,
+) -> Result<Option<Discovery>, DiscoveryError> {
+    if is_cancelled() {
+        return Ok(None);
+    }
+
     let canonical_root = fs::canonicalize(root).map_err(|err| {
         if err.kind() == io::ErrorKind::NotFound {
             DiscoveryError::RootNotFound {
@@ -165,7 +184,17 @@ pub fn discover(root: &Path, limits: &ScanLimits) -> Result<Discovery, Discovery
         limit_hits: Vec::new(),
     };
 
-    visit_dir(&canonical_root, 0, root_entries, limits, &mut discovery);
+    let outcome = visit_dir(
+        &canonical_root,
+        0,
+        root_entries,
+        limits,
+        &mut discovery,
+        is_cancelled,
+    );
+    if outcome == VisitOutcome::Cancelled {
+        return Ok(None);
+    }
 
     discovery
         .candidates
@@ -174,7 +203,14 @@ pub fn discover(root: &Path, limits: &ScanLimits) -> Result<Discovery, Discovery
         .unsupported
         .sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
 
-    Ok(discovery)
+    Ok(Some(discovery))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum VisitOutcome {
+    Continue,
+    LimitReached,
+    Cancelled,
 }
 
 fn visit_dir(
@@ -183,10 +219,14 @@ fn visit_dir(
     entries: fs::ReadDir,
     limits: &ScanLimits,
     discovery: &mut Discovery,
-) -> bool {
+    is_cancelled: &dyn Fn() -> bool,
+) -> VisitOutcome {
     let mut children: Vec<(OsString, PathBuf, fs::FileType)> = Vec::new();
 
     for entry_result in entries {
+        if is_cancelled() {
+            return VisitOutcome::Cancelled;
+        }
         if discovery.stats.entries_seen >= limits.max_entries {
             push_limit(
                 discovery,
@@ -194,7 +234,7 @@ fn visit_dir(
                     limit: limits.max_entries,
                 },
             );
-            return true;
+            return VisitOutcome::LimitReached;
         }
         let entry = match entry_result {
             Ok(entry) => entry,
@@ -217,6 +257,9 @@ fn visit_dir(
     children.sort_by(|a, b| a.0.cmp(&b.0));
 
     for (_, path, file_type) in children {
+        if is_cancelled() {
+            return VisitOutcome::Cancelled;
+        }
         if file_type.is_symlink() {
             discovery.stats.symlinks_skipped += 1;
             continue;
@@ -235,8 +278,17 @@ fn visit_dir(
             }
             match fs::read_dir(&path) {
                 Ok(sub_entries) => {
-                    if visit_dir(root, depth + 1, sub_entries, limits, discovery) {
-                        return true;
+                    match visit_dir(
+                        root,
+                        depth + 1,
+                        sub_entries,
+                        limits,
+                        discovery,
+                        is_cancelled,
+                    ) {
+                        VisitOutcome::Cancelled => return VisitOutcome::Cancelled,
+                        VisitOutcome::LimitReached => return VisitOutcome::LimitReached,
+                        VisitOutcome::Continue => {}
                     }
                 }
                 Err(_) => {
@@ -250,7 +302,7 @@ fn visit_dir(
         }
     }
 
-    false
+    VisitOutcome::Continue
 }
 
 fn handle_file(root: &Path, path: &Path, limits: &ScanLimits, discovery: &mut Discovery) {

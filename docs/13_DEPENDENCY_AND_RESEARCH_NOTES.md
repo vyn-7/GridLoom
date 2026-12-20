@@ -54,11 +54,11 @@ Review the `bundled` feature and target platform behavior. Verify license and bu
 | serde_json | 1.0.157 | MIT OR Apache-2.0 | crates.io metadata, MSRV 1.71 | Pretty deterministic JSON output (`ScanReport::to_json_pretty`) | JSON escaping is not HTML escaping; UI/export must render text safely |
 | sha2 | 0.11.3 | MIT OR Apache-2.0 | crates.io metadata, MSRV 1.88 | Streaming SHA-256 file fingerprints | Pure hash implementation; hashing is byte-capped |
 | zip | 9.9.0 | MIT | crates.io metadata, MSRV 1.89 | Central-directory preflight and capped VBA-entry decompression in `archive.rs`; also pulled in by calamine | Already in dependency graph via calamine; own manifest pins default-features=false, features=["deflate"], matching calamine's feature set. Does not bound central-directory parse allocation itself |
-| Tauri | 2.13.1 (built) | Apache-2.0 OR MIT | <https://crates.io/crates/tauri>, MSRV 1.92 | Debug build, 4 bundles, launch and IPC verified 2026-12-16 | Requires Linux `-dev` packages (now installed on this machine) |
-| tauri-cli | 2.13.1 (used) | Apache-2.0 OR MIT | crates.io | `npm run tauri build -- --debug` succeeded | System prerequisites needed |
-| @tauri-apps/api | 2.13.0 (built) | Apache-2.0 OR MIT | npm registry | `app_info` invoke succeeded in the running window | — |
-| Vite | 8.4.4 (planned) | MIT | npm registry; Node ^20.19.0 or >=22.12.0 | — | Node 24.22.3 satisfies |
-| React | 19.3.1 (planned) | MIT | npm registry | — | — |
+| Tauri | 2.13.1 (built) | Apache-2.0 OR MIT | <https://crates.io/crates/tauri>, MSRV 1.92 | Debug build, 4 bundles, launch and IPC verified 2026-12-16; Phase 4 eight typed commands/events/capability/CSP verified by tests and debug build 2026-12-17 | Requires Linux `-dev` packages (now installed on this machine); desktop crate MSRV is 1.94 because of the dialog plugin |
+| tauri-cli | 2.13.1 (used) | Apache-2.0 OR MIT | crates.io | `npm run tauri build -- --debug` succeeded (2026-12-16 and 2026-12-17) | System prerequisites needed |
+| @tauri-apps/api | 2.13.0 (built) | Apache-2.0 OR MIT | npm registry | `app_info` invoke succeeded in the running window; Phase 4 typed `invoke`/`listen` wrappers type-check, build, and are exercised against a stubbed IPC bridge | Frontend only listens to events; no emit permission |
+| Vite | 8.4.4 (built) | MIT | npm registry; Node ^20.19.0 or >=22.12.0 | `npm run build` passed (2026-12-17) | Verified with Node 26.12.1; system Node 18 is below the requirement |
+| React | 19.3.1 (built) | MIT | npm registry | `npm run build` passed (2026-12-17) | — |
 
 The `gridloom-core` crate enables **no optional calamine features** (default
 features are empty) and no formualizer features. `zip` uses
@@ -82,6 +82,31 @@ archive engine used by calamine, so using it directly for preflight adds no new
 archive parser to the trust boundary and lets us enforce entry/size/ratio/VBA
 caps before calamine reads the package.
 
+### Phase 4 verified dependency additions (2026-12-17)
+
+Checked crate registry metadata/source for `tauri-plugin-dialog-2.9.0`,
+`node_modules/@tauri-apps/plugin-dialog/package.json`, the Tauri docs via
+Context7 (capability/permission and custom-command behavior), and the app's
+generated ACL schemas.
+
+| Dependency | Resolved | License | Evidence | API used/verified | Limitations |
+|---|---|---|---|---|---|
+| `tauri-plugin-dialog` | 2.9.0 | Apache-2.0 OR MIT | crates.io / registry `Cargo.toml`; <https://github.com/tauri-apps/plugins-workspace/tree/v2/plugins/dialog> | `tauri_plugin_dialog::init()` registered; capability `dialog:allow-open`; folder picker invoked from the React UI; workspace tests/clippy and `npm run tauri build -- --debug` pass | Declares `rust-version = "1.94"`, so the desktop crate's `rust-version` is now 1.94 (core remains 1.89); default `gtk3` feature enabled on Linux; depends on `tauri-plugin-fs` for scope types, but the app does not initialize the fs plugin or grant fs permissions; not independently security-audited |
+| `@tauri-apps/plugin-dialog` | 2.9.0 | Apache-2.0 OR MIT (package metadata) | npm package metadata and `package-lock.json` | `open({ directory: true, multiple: false })` in `ProjectsView.tsx` only | Requires `@tauri-apps/api ^2.13.0`; only `dialog:allow-open` is granted, so other dialog APIs would be denied |
+| `@tauri-apps/api` | 2.13.0 | Apache-2.0 OR MIT | npm package metadata | `invoke` for the eight typed commands; `listen` / `UnlistenFn` for `scan-progress` and `scan-finished` | Frontend has no event-emit permission; listening requires `core:event:allow-listen` and `core:event:allow-unlisten` (confirmed in Tauri docs and generated ACL manifest) |
+
+Phase 4 capability rationale: the Phase 0 skeleton used `core:default`; that
+was removed during the Phase 4 security review and replaced with only
+`core:event:allow-listen`, `core:event:allow-unlisten`, and
+`dialog:allow-open`. `src-tauri/gen/schemas/acl-manifests.json` contains only
+core plugins plus `dialog` (no `fs` entry); `capabilities.json` reflects the
+three-permission capability. The dialog plugin's commands module references
+`tauri-plugin-fs` scope helpers internally, but no fs plugin state or
+permission is registered, so no fs commands are reachable from the WebView.
+Custom application commands registered via `invoke_handler` are callable from
+the bundled main window by default; all eight validate their inputs in Rust
+and the webview has no shell/HTTP/filesystem bridge. Re-review this boundary
+if multiple windows, remote origins, or an export/save dialog are added.
 
 ### Frontend
 

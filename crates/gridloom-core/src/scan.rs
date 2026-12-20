@@ -20,7 +20,9 @@ use crate::formula::{FormulaStatus, analyse_formula};
 use crate::graph::{GraphBuilder, GraphWorkbook};
 use crate::limits::{AnalysisLimits, ScanLimits};
 use crate::text::sanitize_reason;
-use crate::traverse::{CandidateFile, Discovery, DiscoveryError, DiscoveryLimit, discover};
+use crate::traverse::{
+    CandidateFile, Discovery, DiscoveryError, DiscoveryLimit, discover_with_cancel,
+};
 use crate::workbook::{ExtractionWarning, SheetVisibility, WorkbookError, inspect_workbook};
 
 /// Fatal scan startup error. Per-file errors are represented in the report.
@@ -39,9 +41,108 @@ impl fmt::Display for ScanError {
 
 impl std::error::Error for ScanError {}
 
+/// Pipeline stage reported through the scan progress observer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScanStage {
+    DiscoveringFiles,
+    InspectingWorkbooks,
+    FinalizingReport,
+}
+
+impl ScanStage {
+    /// Stable snake_case label for IPC/event payloads.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::DiscoveringFiles => "discovering_files",
+            Self::InspectingWorkbooks => "inspecting_workbooks",
+            Self::FinalizingReport => "finalizing_report",
+        }
+    }
+}
+
+/// Progress update for one scan. Only counts, stage names, and the current
+/// relative path are carried; no workbook content, formula text, or VBA source.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScanProgress {
+    pub stage: ScanStage,
+    pub files_seen: usize,
+    pub files_completed: usize,
+    pub current_relative_path: Option<String>,
+}
+
+/// Files already scheduled/completed when a scan is cancelled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScanCancellation {
+    pub files_seen: usize,
+    pub files_completed: usize,
+}
+
+/// Result of a cancellable scan.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ScanOutcome {
+    Report(Box<ScanReport>),
+    Cancelled(ScanCancellation),
+}
+
 /// Scan a folder under explicit traversal and analysis limits.
 pub fn scan_directory(root: &Path, limits: &ScanLimits) -> Result<ScanReport, ScanError> {
-    let discovery = discover(root, limits).map_err(ScanError::Discovery)?;
+    let mut on_progress = |_: &ScanProgress| {};
+    match scan_directory_with_progress(root, limits, &mut on_progress, &|| false)? {
+        ScanOutcome::Report(report) => Ok(*report),
+        // The cancellation probe always returns false in this wrapper.
+        ScanOutcome::Cancelled(_) => unreachable!("non-cancellable scan reported cancellation"),
+    }
+}
+
+/// Scan a folder while reporting actual stages/counts and honouring a
+/// cancellation probe at traversal, per-file, and finalization boundaries.
+///
+/// Cancellation stops scheduling new work and discards the partial report;
+/// callers record a cancelled scan run rather than a completed report.
+pub fn scan_directory_with_progress(
+    root: &Path,
+    limits: &ScanLimits,
+    on_progress: &mut dyn FnMut(&ScanProgress),
+    is_cancelled: &dyn Fn() -> bool,
+) -> Result<ScanOutcome, ScanError> {
+    on_progress(&ScanProgress {
+        stage: ScanStage::DiscoveringFiles,
+        files_seen: 0,
+        files_completed: 0,
+        current_relative_path: None,
+    });
+    if is_cancelled() {
+        return Ok(ScanOutcome::Cancelled(ScanCancellation {
+            files_seen: 0,
+            files_completed: 0,
+        }));
+    }
+
+    let discovery =
+        match discover_with_cancel(root, limits, is_cancelled).map_err(ScanError::Discovery)? {
+            Some(discovery) => discovery,
+            None => {
+                return Ok(ScanOutcome::Cancelled(ScanCancellation {
+                    files_seen: 0,
+                    files_completed: 0,
+                }));
+            }
+        };
+
+    let files_seen = discovery.candidates.len();
+    let mut files_completed = 0usize;
+    on_progress(&ScanProgress {
+        stage: ScanStage::InspectingWorkbooks,
+        files_seen,
+        files_completed,
+        current_relative_path: None,
+    });
+    if is_cancelled() {
+        return Ok(ScanOutcome::Cancelled(ScanCancellation {
+            files_seen,
+            files_completed,
+        }));
+    }
 
     let mut findings: Vec<Finding> = discovery
         .unsupported
@@ -52,6 +153,18 @@ pub fn scan_directory(root: &Path, limits: &ScanLimits) -> Result<ScanReport, Sc
     let mut graph_builder = GraphBuilder::new(limits.max_graph_edges);
     let mut files = Vec::with_capacity(discovery.candidates.len());
     for candidate in &discovery.candidates {
+        if is_cancelled() {
+            return Ok(ScanOutcome::Cancelled(ScanCancellation {
+                files_seen,
+                files_completed,
+            }));
+        }
+        on_progress(&ScanProgress {
+            stage: ScanStage::InspectingWorkbooks,
+            files_seen,
+            files_completed,
+            current_relative_path: Some(candidate.relative_path.clone()),
+        });
         let record = scan_candidate(
             candidate,
             &limits.analysis,
@@ -59,7 +172,26 @@ pub fn scan_directory(root: &Path, limits: &ScanLimits) -> Result<ScanReport, Sc
             &mut findings,
         );
         files.push(record);
+        files_completed += 1;
+        on_progress(&ScanProgress {
+            stage: ScanStage::InspectingWorkbooks,
+            files_seen,
+            files_completed,
+            current_relative_path: Some(candidate.relative_path.clone()),
+        });
     }
+    if is_cancelled() {
+        return Ok(ScanOutcome::Cancelled(ScanCancellation {
+            files_seen,
+            files_completed,
+        }));
+    }
+    on_progress(&ScanProgress {
+        stage: ScanStage::FinalizingReport,
+        files_seen,
+        files_completed,
+        current_relative_path: None,
+    });
     let (graph, graph_truncated) = graph_builder.finish();
 
     let mut coverage = base_coverage_notes();
@@ -140,7 +272,7 @@ pub fn scan_directory(root: &Path, limits: &ScanLimits) -> Result<ScanReport, Sc
         })
         .collect();
 
-    Ok(ScanReport {
+    Ok(ScanOutcome::Report(Box::new(ScanReport {
         schema_version: REPORT_SCHEMA_VERSION,
         analyzer_version: ANALYZER_VERSION.to_string(),
         rule_catalog_version: RULE_CATALOG_VERSION.to_string(),
@@ -161,7 +293,7 @@ pub fn scan_directory(root: &Path, limits: &ScanLimits) -> Result<ScanReport, Sc
         findings,
         graph,
         coverage,
-    })
+    })))
 }
 
 fn base_coverage_notes() -> Vec<CoverageNote> {

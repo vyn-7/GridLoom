@@ -162,3 +162,82 @@ Bad: “Scan completed successfully” when some files failed.
 ## 8. Design quality gate
 
 Before calling the interface complete, test at a compact window size, with a large findings table, long filenames, Unicode names, zero findings, hundreds of findings, partial scan results, and keyboard-only navigation. Compare all screens against the same spacing/type/color tokens.
+
+## 9. Phase 4 implementation notes (2026-12-17)
+
+Phase 4 implements Projects/first launch, current-project Overview, Workbooks,
+Findings, and Settings / Privacy in the desktop shell, with these deviations
+from the specifications above. Verification details are in
+`docs/20_PHASE4_EVIDENCE.md`.
+
+- **Navigation:** Reports is omitted rather than shown as a broken or
+  placeholder tab; report export is still unimplemented Phase 5 work.
+  Dependencies was added later (Phase 5 slice 1, see below) with a table view.
+  No graph visualization exists yet.
+- **Scan progress stages:** the UI reports the four actual stages produced by
+  core and the desktop shell: `discovering_files`, `inspecting_workbooks`,
+  `finalizing_report`, and `saving_results` (emitted immediately before
+  database persistence and not cancellable). Core does not expose separate
+  reading-workbook-metadata, parsing-formulas, building-dependencies, and
+  evaluating-rules boundaries, so those six conceptual stages are not
+  fabricated. The progress bar is determinate only during
+  inspection/finalization/saving when `files_seen > 0`; otherwise it is
+  indeterminate. Only actual stage/count/relative-path data is shown.
+- **No pre-scan estimate:** after selecting a folder, Projects shows the
+  selected root and disclosed fixed limits, but does not run a pre-scan walk
+  to estimate candidate file count; counts appear after discovery starts.
+- **Overview:** the overview shows scan status/timestamp, totals, severity
+  summary, coverage/limitations, discovery counts, scope/privacy defaults, and
+  a next action. A changed-files comparison with the previous scan is not
+  implemented and is omitted. No safety/risk score is shown; partial reports
+  carry a partial-scan callout.
+- **Workbooks:** the inventory includes candidate and unsupported files with
+  relative path, format, size, modified time, sheet count, formula count, VBA
+  presence, parse status, and scan timestamp; path/format/status filters and
+  sortable columns are provided. The detail panel groups overview, sheets,
+  formulas/defined names, external references (from stored findings; external
+  link parts are not inspected), VBA metadata, analysis coverage, and parse
+  warnings. Full paths are not revealed beyond the disclosed project root.
+- **Findings:** the table shows severity, rule, category, workbook, location,
+  and confidence; the acknowledgement/status column and acknowledged-state
+  filter are omitted because acknowledgement is not implemented (the UI says
+  so). Search matches stored finding text/metadata only; raw formula or VBA
+  source is not stored or searched. The detail panel answers the six required
+  questions and shows related graph-node chips where present.
+- **Settings / Privacy:** shows database path/size, no at-rest-encryption and
+  best-effort permission disclosure, stored versus excluded data, network
+  policy, and fixed limits. Limits are not tunable in this build. Delete
+  project uses a modal confirmation; it removes stored analysis data and the
+  saved root path but never source workbooks.
+- **Theme and layout:** a neutral light theme and dark palette are provided
+  through CSS tokens via `prefers-color-scheme` (no manual theme switch).
+  No icon library is added; labels accompany severity/status colors. The
+  layout stacks the list/detail panels at narrower widths, and the 800×560
+  minimum window was checked without page-level horizontal overflow.
+  Reduced-motion CSS is included.
+- **Accessibility:** semantic headings/labels/tables, `aria-current`
+  navigation, `aria-pressed` row selectors, live status text, visible focus,
+  modal initial focus/focus trap/Escape/focus restore, and keyboard-operable
+  filters are implemented. Automated frontend unit tests and native
+  interactive end-to-end click-through are not yet set up; the Phase 4
+  browser smoke test used a stubbed Tauri bridge.
+
+## 10. Phase 5 implementation notes (2026-12-18)
+
+Phase 5 slice 1 adds the Dependencies screen. Verification details are in
+`docs/21_PHASE5_EVIDENCE.md`.
+
+- **Dependencies table:** the screen defaults to workbook/sheet-level rows
+  derived from the stored graph, with source workbook, source sheet, target
+  kind/label, resolution badge, reference count, and up to five sample source
+  cells. Search, source-workbook/target-kind/resolution filters, and sortable
+  columns are provided.
+- **Resolution semantics:** resolved, ambiguous, and unresolved rows are kept
+  separate and labelled in text with plain-language descriptions. Unresolved
+  references have a distinct badge style and explanation; coverage notes and
+  truncation callouts disclose edge limit/graph truncation and unclassified
+  edges.
+- **Not implemented yet:** the graph visualization and cell-level dependency
+  view (only sample cells per aggregated row exist), Reports navigation,
+  report preview, and HTML/CSV export with injection defenses and privacy
+  options.

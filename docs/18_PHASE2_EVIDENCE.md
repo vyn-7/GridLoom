@@ -4,8 +4,9 @@
 - **Task:** Phase 2 from `docs/09_IMPLEMENTATION_PLAN.md` (core domain types,
   bounded scan pipeline, fingerprinting, per-file outcomes, dependency graph,
   initial finding rules, deterministic CLI/test harness).
-- **Status:** complete on Linux against synthetic fixtures. No SQLite
-  persistence, Tauri IPC, product UI, or report export exists yet (Phases 3–5).
+- **Status:** complete on Linux against synthetic fixtures. No Tauri IPC,
+  product UI, or report export exists yet (Phases 4–5); Phase 3 SQLite
+  persistence has since landed (see `docs/19_PHASE3_EVIDENCE.md`).
 - **Environment:** same user-local Rust 1.100.1 toolchain recorded in
   `docs/15_PHASE0_PREFLIGHT.md`.
 

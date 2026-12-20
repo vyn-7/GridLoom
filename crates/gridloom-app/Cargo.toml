@@ -1,0 +1,14 @@
+[package]
+name = "gridloom-app"
+description = "Toolkit-agnostic GridLoom application actions, state, and scan workers"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+gridloom-core = { path = "../gridloom-core" }
+serde.workspace = true
+
+[dev-dependencies]
+# Tests use only the public API plus std.

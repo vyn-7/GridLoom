@@ -98,12 +98,33 @@ golden_master_cases 1──N golden_master_runs (later)
 ## 4. Schema and migrations
 
 - Keep SQL migrations in versioned files.
+- The initial schema (version 1) is implemented in
+  `crates/gridloom-core/migrations/0001_initial.sql`; opening a database whose
+  `user_version` is newer than the supported version is rejected with
+  `UnsupportedSchema`.
 - Each migration must be tested from an empty database and from the immediately previous schema.
 - Enable foreign keys explicitly and verify that they are active.
 - Use parameterized statements.
 - Use transactions around each coherent result batch; avoid one enormous transaction for a long scan if it blocks cancellation or grows the journal excessively.
 - On scan cancellation/failure, update `scan_runs.status` accurately and keep already committed per-file outcomes.
 - Keep the schema normalized enough to avoid repeated workbook facts per finding, but do not prematurely normalize every parser detail into dozens of tables.
+
+**Phase 5 slice 1 note (2026-12-18):** the workbook/sheet-level dependency
+table is derived on demand from the stored graph (`gridloom-core::dependencies`
+through `get_dependency_table`); it is not stored as a separate table. Stored
+`graph_nodes`/`graph_edges` remain the source of record. See
+`docs/21_PHASE5_EVIDENCE.md`.
+
+**Phase 3/4 implementation note (2026-12-17):** completed and partial reports
+are written in one transaction at the end of a scan. Cancelled and failed runs
+update only `scan_runs.status` and `error_summary` and store no file rows or
+report; per-file outcomes completed in memory before cancellation are
+discarded rather than committed incrementally. This differs from the
+"keep already committed per-file outcomes" expectation above because no
+incremental per-file commits exist in this implementation. See D-010 in
+`docs/12_DECISIONS_AND_OPEN_QUESTIONS.md`. The desktop app opens
+`gridloom.sqlite3` under Tauri's `app_data_dir()` with best-effort Unix
+`0700` directory / `0600` file permissions; it is not encrypted at rest.
 
 ## 5. IDs and determinism
 
@@ -114,6 +135,11 @@ Use stable domain identifiers for files, sheets, and graph nodes within a scan. 
 Deleting a project should delete associated scan runs, findings, dependencies, annotations, and golden-master data in a transaction or a documented multi-step process. It should not automatically delete original workbooks. Exported reports are independent files and remain the user's responsibility unless an explicit export-management feature is added.
 
 Show a confirmation dialog summarizing that deleting the project removes the app's stored analysis data but does not delete source workbooks or separately exported reports.
+
+Phase 4 implements this confirmation as an accessible modal in Settings /
+Privacy; deletion is rejected while a scan for that project is active and
+cascades to all stored rows including the saved root path. Source workbooks
+are never touched.
 
 ## 7. Report manifest
 

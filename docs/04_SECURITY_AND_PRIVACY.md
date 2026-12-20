@@ -42,6 +42,14 @@ skip or limit as a coverage note with partial scan status. Report paths are
 relative with forward slashes; non-UTF-8 paths are lossily rendered and counted
 as a coverage gap. Absolute paths never enter report DTOs.
 
+Phase 4 desktop boundary (`src-tauri/src/lib.rs`): creating a project accepts
+a path from the native folder dialog (or from the frontend payload), rejects
+empty, relative, or NUL-containing paths, canonicalizes it, requires an
+existing directory, and stores only a UTF-8 canonical path. Every scan
+re-reads the saved project root and runs the same validation again. Rust never
+accepts an output path or arbitrary filesystem read/write request from the
+frontend, and the frontend has no filesystem plugin permission.
+
 ## 4. Archive and parser safety
 
 Modern Excel formats are container packages. Treat their archives and XML as attacker-controlled.
@@ -129,11 +137,48 @@ absolute paths do not appear in serialized report JSON.
 
 Because paths, formula references, names, and findings can still reveal business structure, treat SQLite and reports as confidential user data. Do not claim at-rest encryption. Use OS file permissions and document where the database lives. Provide a clear “delete project and its stored scan data” action. Explain that exported reports are separate files and must be deleted by the user if needed.
 
+Phase 3 persistence (`crates/gridloom-core/src/persistence.rs`,
+`crates/gridloom-core/migrations/0001_initial.sql`): the schema version 1
+migration creates `projects`, `scan_runs` (with per-run aggregate counts,
+scope flags, version stamps, and a sanitized `error_summary`), and child
+tables for files, workbooks, sheets, defined-name names, VBA module names,
+graph nodes/edges, findings, limitations, related nodes, and coverage notes.
+All statements are parameterized; foreign keys are enforced and
+`trusted_schema` is off; write batches run in transactions; a database with
+a `user_version` newer than the supported version is rejected. Opening a
+database recovers `running` runs as `failed` with a sanitized summary. The
+schema contains no raw formula, defined-name definition, VBA source, or cell
+value columns (asserted by tests), and the selected project root is stored
+only on the `projects` table and disclosed for rescanning.
+
+Phase 4 privacy boundary (`src-tauri/src/lib.rs`, `src/App.tsx`,
+`src/components/SettingsView.tsx`): the local database is opened at Tauri's
+`app_data_dir()/gridloom.sqlite3`. On Unix the app data directory is
+best-effort `0700` and the database file best-effort `0600`; permission calls
+are ignored if they fail. SQLite may create transient journal/WAL files beside
+the database; the `0700` directory is the main best-effort protection for those
+sibling files. The same app data directory also holds WebView cache/state
+files created by the system WebView. The database is not encrypted at rest.
+Scan events contain only IDs, stage labels, counts, the current
+relative path, terminal status, and the sanitized error summary. The selected
+project root path and database path are displayed in the UI and disclosed in
+Settings; reports continue to exclude absolute paths. Raw cell values, formula
+text, defined-name definitions, and VBA source remain absent from persisted
+data and events. The UI provides a confirmed project-deletion action that
+removes stored rows (and the saved root path) through the Phase 3 cascade
+without touching source workbooks.
+
 ## 7. Network policy
 
 The scanner core makes no network calls. The MVP must not include analytics, usage telemetry, remote error reporting, remote model calls, URL fetching, external link checking over the network, cloud sync, or automatic updates. Package managers may access the network during developer installation/build, but runtime scanning must work offline.
 
 If a later feature proposes network access, it requires a written decision in `docs/12_DECISIONS_AND_OPEN_QUESTIONS.md`, a threat-model update, a clear consent UI, and proof that the core analyzer still works without it.
+
+Phase 4: the Tauri capability grants no network, filesystem, shell, or HTTP
+plugin permissions. The production CSP allows `connect-src` only for Tauri IPC
+(`ipc:` and `http://ipc.localhost`); the dev CSP adds only the local Vite dev
+server endpoints. The frontend makes no external requests, and no runtime
+update or telemetry code exists.
 
 ## 8. Tauri hardening
 
@@ -147,6 +192,48 @@ If a later feature proposes network access, it requires a written decision in `d
 - Validate all Rust commands independently of frontend validation.
 - Keep third-party plugins to a minimum and audit their permissions.
 
+Phase 4 implementation and security review (2026-12-17; details in
+`docs/20_PHASE4_EVIDENCE.md`):
+
+- The main-window capability `src-tauri/capabilities/default.json` grants only
+  `core:event:allow-listen`, `core:event:allow-unlisten`, and
+  `dialog:allow-open`. The Phase 0 `core:default` set was removed during this
+  review. No filesystem, shell, HTTP, updater, path, window, webview, app,
+  resource, menu, tray, image, frontend event-emit, or save-dialog permission
+  is granted. Regenerated `src-tauri/gen/schemas/` files were reviewed and
+  reflect this capability plus the dialog plugin.
+- The folder picker uses `tauri-plugin-dialog` 2.9.0 with its default
+  features; only `tauri_plugin_dialog::init()` is registered. The dialog crate
+  pulls `tauri-plugin-fs` as a compile dependency for scope types, but this
+  app does not initialize the fs plugin, grant any fs permission, or configure
+  an asset protocol, so the WebView has no filesystem read/write command. The
+  path returned by the picker is revalidated and canonicalized by Rust before
+  storage or scanning.
+- Production CSP:
+  `default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src ipc: http://ipc.localhost`.
+  `devCsp` additionally allows only the local Vite WebSocket/HTTP endpoints on
+  `localhost:5173`. No `unsafe-eval`, inline script, `blob:`, `data:` script,
+  or remote origin is allowed. `style-src 'unsafe-inline'` is a scoped
+  exception for the single React inline width style used in
+  `src/components/ScanProgressPanel.tsx`; remove it if that style is replaced.
+- Eight typed commands are registered in `src-tauri/src/lib.rs`; each takes
+  no arguments, a positive numeric ID, or validated strings/paths on the Rust
+  side and returns finite typed DTOs. Errors use a `{ code, message }` shape
+  with short, fixed, or sanitized messages. The WebView is not trusted for
+  authorization. Tauri's custom
+  `invoke_handler` commands are callable from the bundled local main window by
+  default; if multiple windows, remote origins, or untrusted pages are ever
+  introduced, restrict command access explicitly and re-review this boundary.
+- Background scan workers run outside the state mutex; database access and
+  active-scan registration share the mutex. Deleting a project or starting a
+  duplicate scan is rejected while a scan for that project is active.
+  Cancellation stops scheduling new work and is rechecked under the state
+  mutex before saving; cancelled and failed runs store no report. Interrupted
+  `running` runs are recovered as `failed` on database open (Phase 3).
+- The frontend listens only to `scan-progress` and `scan-finished` and cannot
+  emit events. UI state is guarded by scan ID and report loading state so stale
+  reports or out-of-order events are not shown as current results.
+
 ## 9. Frontend and report injection
 
 - Workbook content is untrusted text.
@@ -156,6 +243,15 @@ If a later feature proposes network access, it requires a written decision in `d
 - Use a restrictive CSP for generated reports where practical; ensure the report remains usable offline.
 - CSV exports must neutralize spreadsheet formula injection for fields beginning with values such as `=`, `+`, `-`, or `@` when opened in spreadsheet software. Document any reversible escaping applied.
 - Avoid leaking full absolute paths in exported reports by default; allow relative paths with optional explicit path inclusion.
+
+Phase 4 UI status (2026-12-17): all project names, paths, sheet/module/name
+data, findings, and error summaries are rendered as React text nodes. The UI
+contains no `dangerouslySetInnerHTML`, `innerHTML`, `eval`, `new Function`,
+`document.write`, or remote URL. The scripted browser smoke test rendered the
+fixture's `<script>alert(1)</script>` sheet name literally with no script
+element under `main` and no alert. HTML and CSV report exports are not
+implemented yet (Phase 5); the HTML escaping and CSV formula-injection
+requirements in this section remain mandatory and untested until then.
 
 ## 10. Database safety
 
@@ -173,15 +269,31 @@ If a later feature proposes network access, it requires a written decision in `d
 - Error messages should include a safe relative path and short cause, not raw memory dumps or complete source strings.
 - Internal diagnostic logs, if implemented, must be opt-in/local and redact sensitive values by default.
 
+Phase 4 scan cancellation and recovery (`crates/gridloom-core/src/scan.rs`,
+`crates/gridloom-core/src/traverse.rs`, `src-tauri/src/lib.rs`,
+`crates/gridloom-core/tests/scan_progress.rs`): cancellation is checked before
+discovery, during traversal, between workbooks, and before saving.
+Cancellation during discovery discards partial discovery; cancellation between
+files stops scheduling and reports seen/completed counts; cancellation
+requested before saving wins under the state mutex over persistence. Cancelled
+and failed runs record terminal status and a sanitized summary and never store
+or display a report as complete. A missing or inaccessible saved root becomes
+a failed run with a short summary. Interrupted `running` runs are marked
+`failed` on the next database open (Phase 3). Completed and partial reports are
+written in one transaction at the end of the scan; per-file results are not
+persisted incrementally for cancelled or failed runs (documented in
+`docs/07_DATA_MODEL.md` and D-010 in `docs/12_DECISIONS_AND_OPEN_QUESTIONS.md`).
+
 ## 12. Security acceptance checklist
 
 - [x] Scan source hashes before/after and verify originals unchanged (Phase 2 tests).
 - [x] Test traversal and symlink escape (Phase 2 tests).
 - [x] Test archive bombs, huge entry counts, oversized formula/module text, malformed XML, invalid paths, and truncated files (Phase 2 `scan_pipeline.rs` / `workbook_extraction.rs`; hostile XML depth remains parser-limited).
-- [ ] Test workbook names and cells containing HTML/script payloads in the UI and HTML export.
-- [ ] Test CSV formula injection cases.
-- [ ] Test cancellation and interrupted scans.
-- [x] Confirm no network requests are made during scanning (no network client dependency in `gridloom-core`; runtime network observation remains a release check).
-- [ ] Review Tauri capabilities, CSP, and IPC command list (shell reviewed in Phase 0; re-review when scan IPC is added).
-- [x] Confirm raw formulas/VBA are not persisted or exported without explicit opt-in (Phase 2 report DTO tests; persistence/export tests pending Phases 3/5).
-- [ ] Confirm a user can delete local project data.
+- [x] Test workbook-derived names containing HTML/script payloads in the UI (core test `workbook_controlled_strings_remain_plain_data`; Phase 4 fixture report/browser smoke rendered the `<script>alert(1)</script>` sheet name as literal text with no script element or alert). Cell values are not stored or displayed by default.
+- [x] Test workbook names and cells containing HTML/script payloads in the HTML export (Phase 5 `export.rs`: `html_escapes_all_workbook_controlled_strings` escapes `<script>`/`<img>` and the project label; the export contains no scripts, external resources, or URLs).
+- [x] Test CSV formula injection cases (Phase 5 `export.rs`: `csv_defuses_formula_injection_prefixes` verifies `=`, `+`, `-`, `@` prefixes are defused with a leading quote; `csv_quotes_fields_containing_commas_quotes_and_newlines` verifies RFC 4180 quoting).
+- [x] Test cancellation and interrupted scans (Phase 4 `scan_progress.rs` four tests; desktop scan-lifecycle/cancel tests; Phase 3 `interrupted_running_scan_is_recorded_as_failed_on_reopen`).
+- [x] Confirm no network requests are made during scanning (no network client dependency in `gridloom-core`; no network capability granted; production CSP restricts `connect-src` to Tauri IPC; runtime network observation remains a release check).
+- [x] Review Tauri capabilities, CSP, and IPC command list (reviewed 2026-12-17; capability narrowed to `core:event:allow-listen`, `core:event:allow-unlisten`, `dialog:allow-open`; eight validated commands; see section 8 and `docs/20_PHASE4_EVIDENCE.md`).
+- [x] Confirm raw formulas/VBA are not persisted or exported without explicit opt-in (Phase 2 report DTO tests and Phase 3 persistence tests: `schema_contains_no_raw_workbook_content_columns` and `finish_scan_run_persists_report_across_restart_and_excludes_raw_content`; no export path exists yet).
+- [x] Confirm a user can delete local project data (Phase 3 cascade test, Phase 4 desktop delete/active-scan guard tests, and browser smoke confirmation modal; source workbooks untouched).

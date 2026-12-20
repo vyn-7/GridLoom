@@ -1,0 +1,340 @@
+// Workbook/sheet-level dependency table with honest resolution semantics.
+// AI assistance: see docs/17_AI_USAGE_LOG.md.
+
+import { Button, ComboBox, LineEdit, Spinner } from "std-widgets.slint";
+import { AppUi, UiActions } from "state.slint";
+import {
+    Theme,
+    Badge, Callout, Card, DetailHeading, MiniFact, NoteItem, PageHeader,
+    SectionTitle,
+} from "widgets.slint";
+
+export component DependenciesView {
+    VerticalLayout {
+        spacing: 16px;
+
+        PageHeader {
+            eyebrow: AppUi.report-project-name;
+            title: "Dependencies";
+            lede: "Workbook and sheet-level dependency table derived from the stored scan graph. Select a resolution label to see what the scan could and could not confirm.";
+        }
+
+        Callout {
+            tone: "neutral";
+            heading: "Not a guarantee";
+            body: "This table summarizes references the parser could read from supported workbook structures. A missing dependency does not prove a workbook is independent, and unresolved or ambiguous rows need manual review.";
+        }
+
+        if AppUi.report-partial : Callout {
+            tone: "warning";
+            body: "This scan is partial. Some files or workbook features were not fully inspected, so this dependency table may be incomplete.";
+        }
+
+        if AppUi.dependency-state == "loading" : Card {
+            HorizontalLayout {
+                spacing: 12px;
+                Spinner {
+                    width: 30px;
+                    height: 30px;
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    vertical-alignment: center;
+                    text: "Loading the stored dependency table from the local database…";
+                    color: Theme.text;
+                    font-size: 13px;
+                    wrap: word-wrap;
+                }
+            }
+        }
+
+        if AppUi.dependency-state == "error" : Card {
+            SectionTitle {
+                title: "Dependency table unavailable";
+            }
+            Text {
+                text: AppUi.dependency-error;
+                color: Theme.text;
+                font-size: 13px;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                Button {
+                    text: "Try loading again";
+                    clicked => { UiActions.dependency-retry(); }
+                }
+            }
+        }
+
+        if AppUi.dependency-state == "ready" : VerticalLayout {
+            spacing: 16px;
+
+            if AppUi.dependency-incomplete : Callout {
+                tone: "warning";
+                heading: "Incomplete table";
+                body: AppUi.dependency-incomplete-message;
+            }
+
+            Card {
+                SectionTitle {
+                    title: "Scan summary";
+                    hint: AppUi.dependency-summary-line;
+                }
+                VerticalLayout {
+                    spacing: 8px;
+                    for item in AppUi.dependency-resolution-facts : HorizontalLayout {
+                        spacing: 12px;
+                        alignment: start;
+                        HorizontalLayout {
+                            width: 150px;
+                            Badge {
+                                text: item.label;
+                                tone: item.resolution-key;
+                            }
+                        }
+                        Text {
+                            horizontal-stretch: 1;
+                            text: item.description;
+                            color: Theme.text;
+                            font-size: 13px;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+                DetailHeading { text: "Coverage notes"; }
+                if AppUi.dependency-coverage-notes.length == 0 : Text {
+                    text: "No dependency coverage notes were recorded.";
+                    color: Theme.muted;
+                    font-size: 13px;
+                    wrap: word-wrap;
+                }
+                if AppUi.dependency-coverage-notes.length > 0 : VerticalLayout {
+                    spacing: 8px;
+                    for note in AppUi.dependency-coverage-notes : NoteItem {
+                        code: note.code;
+                        message: note.message;
+                    }
+                }
+            }
+
+            if !AppUi.dependency-has-rows : Card {
+                SectionTitle {
+                    title: "No formula dependencies were recorded";
+                }
+                Text {
+                    text: "The stored graph contains no formula reference edges. That is not proof the workbooks are independent: unsupported files, uninspected features, and dynamic references may still exist. Review the coverage and limitations panel on the overview page.";
+                    color: Theme.muted;
+                    font-size: 13px;
+                    wrap: word-wrap;
+                }
+            }
+
+            if AppUi.dependency-has-rows : Card {
+                SectionTitle {
+                    title: "Workbook and sheet dependencies";
+                    hint: AppUi.dependency-count-line;
+                }
+
+                FlexboxLayout {
+                    spacing: 8px;
+                    flex-wrap: wrap;
+                    alignment: start;
+
+                    VerticalLayout {
+                        width: 230px;
+                        spacing: 3px;
+                        Text {
+                            text: "Search dependencies";
+                            color: Theme.text;
+                            font-size: 12px;
+                            font-weight: 600;
+                        }
+                        LineEdit {
+                            text <=> AppUi.dependency-query;
+                            placeholder-text: "Workbook, sheet, target, resolution, cell…";
+                            edited(value) => { UiActions.dependency-query-changed(value); }
+                        }
+                    }
+                    VerticalLayout {
+                        width: 170px;
+                        spacing: 3px;
+                        Text {
+                            text: "Source workbook";
+                            color: Theme.text;
+                            font-size: 12px;
+                            font-weight: 600;
+                        }
+                        ComboBox {
+                            model: AppUi.dependency-workbook-options;
+                            current-index <=> AppUi.dependency-workbook-index;
+                            selected(value) => { UiActions.dependency-workbook-changed(value); }
+                        }
+                    }
+                    VerticalLayout {
+                        width: 160px;
+                        spacing: 3px;
+                        Text {
+                            text: "Target kind";
+                            color: Theme.text;
+                            font-size: 12px;
+                            font-weight: 600;
+                        }
+                        ComboBox {
+                            model: AppUi.dependency-kind-options;
+                            current-index <=> AppUi.dependency-kind-index;
+                            selected(value) => { UiActions.dependency-kind-changed(value); }
+                        }
+                    }
+                    VerticalLayout {
+                        width: 140px;
+                        spacing: 3px;
+                        Text {
+                            text: "Resolution";
+                            color: Theme.text;
+                            font-size: 12px;
+                            font-weight: 600;
+                        }
+                        ComboBox {
+                            model: AppUi.dependency-resolution-options;
+                            current-index <=> AppUi.dependency-resolution-index;
+                            selected(value) => { UiActions.dependency-resolution-changed(value); }
+                        }
+                    }
+                    VerticalLayout {
+                        width: 170px;
+                        spacing: 3px;
+                        Text {
+                            text: "Sort by";
+                            color: Theme.text;
+                            font-size: 12px;
+                            font-weight: 600;
+                        }
+                        ComboBox {
+                            model: AppUi.dependency-sort-options;
+                            current-index <=> AppUi.dependency-sort-index;
+                            selected(value) => { UiActions.dependency-sort-changed(value); }
+                        }
+                    }
+                    VerticalLayout {
+                        spacing: 3px;
+                        Text {
+                            text: "Direction";
+                            color: Theme.text;
+                            font-size: 12px;
+                            font-weight: 600;
+                        }
+                        Button {
+                            text: AppUi.dependency-sort-direction-label;
+                            clicked => { UiActions.dependency-sort-direction-toggle(); }
+                        }
+                    }
+                    if AppUi.dependency-has-filters : VerticalLayout {
+                        spacing: 3px;
+                        Text {
+                            text: " ";
+                            font-size: 12px;
+                        }
+                        Button {
+                            text: "Clear filters";
+                            clicked => { UiActions.dependency-clear-filters(); }
+                        }
+                    }
+                }
+
+                if AppUi.dependency-filtered-empty : VerticalLayout {
+                    spacing: 6px;
+                    padding-top: 8px;
+                    Text {
+                        text: "No matching dependencies";
+                        color: Theme.text;
+                        font-size: 16px;
+                        font-weight: 700;
+                        wrap: word-wrap;
+                    }
+                    Text {
+                        text: "No dependency rows match the current filters.";
+                        color: Theme.muted;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+                }
+
+                if !AppUi.dependency-filtered-empty : VerticalLayout {
+                    spacing: 8px;
+                    for row in AppUi.dependency-rows : Rectangle {
+                        background: Theme.surface-alt;
+                        border-radius: Theme.radius-small;
+                        border-width: 1px;
+                        border-color: Theme.border;
+
+                        VerticalLayout {
+                            padding: 10px;
+                            spacing: 6px;
+
+                            HorizontalLayout {
+                                spacing: 10px;
+                                alignment: start;
+                                Text {
+                                    horizontal-stretch: 1;
+                                    text: row.source-workbook;
+                                    color: Theme.text;
+                                    font-family: "monospace";
+                                    font-size: 13px;
+                                    font-weight: 700;
+                                    wrap: word-wrap;
+                                }
+                                Badge {
+                                    text: row.resolution-label;
+                                    tone: row.resolution-key;
+                                }
+                            }
+
+                            FlexboxLayout {
+                                spacing: 12px;
+                                flex-wrap: wrap;
+                                MiniFact { label: "Source sheet"; value: row.source-sheet; }
+                                MiniFact { label: "Target kind"; value: row.target-kind; }
+                                MiniFact { label: "References"; value: row.references; }
+                            }
+
+                            HorizontalLayout {
+                                spacing: 6px;
+                                alignment: start;
+                                Text {
+                                    text: "Target:";
+                                    color: Theme.muted;
+                                    font-size: 12px;
+                                    font-weight: 600;
+                                }
+                                Text {
+                                    horizontal-stretch: 1;
+                                    text: row.target-label;
+                                    color: Theme.text;
+                                    font-size: 12px;
+                                    wrap: word-wrap;
+                                }
+                            }
+                            HorizontalLayout {
+                                spacing: 6px;
+                                alignment: start;
+                                Text {
+                                    text: "Sample source cells:";
+                                    color: Theme.muted;
+                                    font-size: 12px;
+                                    font-weight: 600;
+                                }
+                                Text {
+                                    horizontal-stretch: 1;
+                                    text: row.sample-cells;
+                                    color: Theme.text;
+                                    font-size: 12px;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

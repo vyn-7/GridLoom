@@ -1,0 +1,393 @@
+// Theme tokens and reusable presentation widgets for the native shell.
+// The palette follows docs/06_UI_UX_SPEC.md and the former CSS tokens so the
+// Slint desktop UI keeps the same restrained, information-dense character.
+// AI assistance: see docs/17_AI_USAGE_LOG.md.
+
+import { Button, LineEdit, ComboBox, ProgressIndicator, Spinner, AboutSlint } from "std-widgets.slint";
+
+export global Theme {
+    out property <color> bg: #f3f5f8;
+    out property <color> surface: #ffffff;
+    out property <color> surface-alt: #f8fafc;
+    out property <color> border: #d4dbe4;
+    out property <color> border-strong: #b6c1ce;
+    out property <color> text: #17202b;
+    out property <color> muted: #4d5a68;
+    out property <color> accent: #245a8d;
+    out property <color> accent-hover: #1b466f;
+    out property <color> accent-soft: #e6eef6;
+    out property <color> danger: #9c2b2b;
+    out property <color> danger-soft: #fbecec;
+    out property <color> warning-bg: #fdf6df;
+    out property <color> warning-border: #d9c374;
+    out property <color> warning-text: #513f00;
+    out property <color> error-bg: #fbecec;
+    out property <color> error-border: #d9a6a6;
+    out property <color> error-text: #6f1717;
+    out property <color> neutral-bg: #eef3f8;
+    out property <color> neutral-border: #c3d2e0;
+    out property <color> neutral-text: #233d56;
+    out property <color> ok-bg: #e8f2ea;
+    out property <color> ok-border: #b6d3bd;
+    out property <color> ok-text: #1f4b2a;
+    out property <color> shadow: #141e2d2e;
+
+    out property <length> radius: 8px;
+    out property <length> radius-small: 6px;
+
+    public pure function badge-bg(tone: string) -> color {
+        if (tone == "critical") { return #fbe8e8; }
+        if (tone == "high") { return #fdf0e6; }
+        if (tone == "medium") { return #fbf5d9; }
+        if (tone == "low") { return #eaf1f8; }
+        if (tone == "info") { return #eef1f4; }
+        if (tone == "running") { return #e6eef6; }
+        if (tone == "completed" || tone == "parsed" || tone == "resolved") { return #e8f2ea; }
+        if (tone == "partial" || tone == "ambiguous") { return #fdf6df; }
+        if (tone == "cancelled") { return #eef1f4; }
+        if (tone == "failed" || tone == "unresolved") { return #fbecec; }
+        if (tone == "unsupported" || tone == "skipped") { return #eef1f4; }
+        return #eef3f8;
+    }
+
+    public pure function badge-text(tone: string) -> color {
+        if (tone == "critical") { return #7a1717; }
+        if (tone == "high") { return #7c3d08; }
+        if (tone == "medium") { return #5f4d00; }
+        if (tone == "low") { return #214b73; }
+        if (tone == "info") { return #3f4b59; }
+        if (tone == "running") { return #1d4a78; }
+        if (tone == "completed" || tone == "parsed" || tone == "resolved") { return #1f4b2a; }
+        if (tone == "partial" || tone == "ambiguous") { return #513f00; }
+        if (tone == "cancelled") { return #3f4b59; }
+        if (tone == "failed" || tone == "unresolved") { return #6f1717; }
+        if (tone == "unsupported" || tone == "skipped") { return #3f4b59; }
+        return #233d56;
+    }
+
+    public pure function badge-border(tone: string) -> color {
+        if (tone == "critical") { return #dfa9a9; }
+        if (tone == "high") { return #e6c09a; }
+        if (tone == "medium") { return #dccb78; }
+        if (tone == "low") { return #b9cee2; }
+        if (tone == "info") { return #cbd3dc; }
+        if (tone == "running") { return #b9cee2; }
+        if (tone == "completed" || tone == "parsed" || tone == "resolved") { return #b6d3bd; }
+        if (tone == "partial" || tone == "ambiguous") { return #d9c374; }
+        if (tone == "cancelled") { return #cbd3dc; }
+        if (tone == "failed" || tone == "unresolved") { return #d9a6a6; }
+        if (tone == "unsupported" || tone == "skipped") { return #cbd3dc; }
+        return #c3d2e0;
+    }
+}
+
+// A bordered surface used for every section of the workspace.
+export component Card {
+    in property <length> pad: 16px;
+    in property <length> spacing: 10px;
+    in property <brush> fill: Theme.surface;
+    in property <brush> stroke: Theme.border;
+
+    Rectangle {
+        background: root.fill;
+        border-radius: Theme.radius;
+        border-width: 1px;
+        border-color: root.stroke;
+
+        VerticalLayout {
+            padding: root.pad;
+            spacing: root.spacing;
+            @children
+        }
+    }
+}
+
+export component SectionTitle {
+    in property <string> title;
+    in property <string> hint: "";
+
+    VerticalLayout {
+        spacing: 3px;
+        Text {
+            text: root.title;
+            color: Theme.text;
+            font-size: 18px;
+            font-weight: 600;
+            wrap: word-wrap;
+        }
+        if root.hint != "" : Text {
+            text: root.hint;
+            color: Theme.muted;
+            font-size: 13px;
+            wrap: word-wrap;
+        }
+    }
+}
+
+export component PageHeader {
+    in property <string> eyebrow;
+    in property <string> title;
+    in property <string> lede: "";
+
+    HorizontalLayout {
+        spacing: 16px;
+        VerticalLayout {
+            spacing: 4px;
+            horizontal-stretch: 1;
+            Text {
+                text: root.eyebrow;
+                color: Theme.accent;
+                font-size: 12px;
+                font-weight: 700;
+                wrap: word-wrap;
+            }
+            Text {
+                text: root.title;
+                color: Theme.text;
+                font-size: 26px;
+                font-weight: 700;
+                wrap: word-wrap;
+            }
+            if root.lede != "" : Text {
+                text: root.lede;
+                color: Theme.muted;
+                font-size: 14px;
+                wrap: word-wrap;
+            }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: end;
+            @children
+        }
+    }
+}
+
+export component Badge {
+    in property <string> text;
+    in property <string> tone: "neutral";
+
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.text;
+
+    Rectangle {
+        background: Theme.badge-bg(root.tone);
+        border-color: Theme.badge-border(root.tone);
+        border-width: 1px;
+        border-radius: 999px;
+
+        HorizontalLayout {
+            padding-left: 8px;
+            padding-right: 8px;
+            padding-top: 2px;
+            padding-bottom: 2px;
+            Text {
+                text: root.text;
+                color: Theme.badge-text(root.tone);
+                font-size: 12px;
+                font-weight: 700;
+                wrap: no-wrap;
+                accessible-role: none;
+            }
+        }
+    }
+}
+
+export component Callout {
+    in property <string> heading: "";
+    in property <string> body: "";
+    in property <string> tone: "neutral"; // neutral | warning | error | ok
+
+    property <color> bg:
+        root.tone == "warning" ? Theme.warning-bg :
+        root.tone == "error" ? Theme.error-bg :
+        root.tone == "ok" ? Theme.ok-bg : Theme.neutral-bg;
+    property <color> stroke:
+        root.tone == "warning" ? Theme.warning-border :
+        root.tone == "error" ? Theme.error-border :
+        root.tone == "ok" ? Theme.ok-border : Theme.neutral-border;
+    property <color> ink:
+        root.tone == "warning" ? Theme.warning-text :
+        root.tone == "error" ? Theme.error-text :
+        root.tone == "ok" ? Theme.ok-text : Theme.neutral-text;
+
+    Rectangle {
+        background: root.bg;
+        border-color: root.stroke;
+        border-width: 1px;
+        border-radius: Theme.radius-small;
+
+        Rectangle {
+            x: 0;
+            y: 0;
+            width: 4px;
+            height: parent.height;
+            background: root.stroke;
+            border-top-left-radius: Theme.radius-small;
+            border-bottom-left-radius: Theme.radius-small;
+        }
+
+        VerticalLayout {
+            padding-left: 16px;
+            padding-right: 14px;
+            padding-top: 12px;
+            padding-bottom: 12px;
+            spacing: 6px;
+            if root.heading != "" : Text {
+                text: root.heading;
+                color: root.ink;
+                font-size: 15px;
+                font-weight: 700;
+                wrap: word-wrap;
+            }
+            if root.body != "" : Text {
+                text: root.body;
+                color: root.ink;
+                font-size: 13px;
+                wrap: word-wrap;
+            }
+            @children
+        }
+    }
+}
+
+export component Fact {
+    in property <string> label;
+    in property <string> value;
+
+    HorizontalLayout {
+        spacing: 12px;
+        Text {
+            width: 190px;
+            text: root.label;
+            color: Theme.muted;
+            font-size: 13px;
+            font-weight: 600;
+            wrap: word-wrap;
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: root.value;
+            color: Theme.text;
+            font-size: 13px;
+            wrap: word-wrap;
+        }
+    }
+}
+
+export component NoteItem {
+    in property <string> code;
+    in property <string> message;
+
+    HorizontalLayout {
+        spacing: 10px;
+        alignment: start;
+        Text {
+            text: root.code;
+            color: Theme.accent;
+            font-family: "monospace";
+            font-size: 12px;
+            wrap: no-wrap;
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: root.message;
+            color: Theme.text;
+            font-size: 13px;
+            wrap: word-wrap;
+        }
+    }
+}
+
+export component Chip {
+    in property <string> text;
+    in property <bool> mono: false;
+
+    Rectangle {
+        background: Theme.surface-alt;
+        border-color: Theme.border;
+        border-width: 1px;
+        border-radius: 999px;
+        HorizontalLayout {
+            padding-left: 8px;
+            padding-right: 8px;
+            padding-top: 2px;
+            padding-bottom: 2px;
+            Text {
+                text: root.text;
+                color: Theme.text;
+                font-family: root.mono ? "monospace" : "";
+                font-size: 12px;
+                wrap: word-wrap;
+            }
+        }
+    }
+}
+
+export component EmptyState {
+    in property <string> title;
+    in property <string> body;
+
+    VerticalLayout {
+        spacing: 8px;
+        padding: 16px;
+        Text {
+            text: root.title;
+            color: Theme.text;
+            font-size: 18px;
+            font-weight: 600;
+            wrap: word-wrap;
+        }
+        Text {
+            text: root.body;
+            color: Theme.muted;
+            font-size: 13px;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            @children
+        }
+    }
+}
+
+export component Divider {
+    height: 1px;
+    Rectangle {
+        background: Theme.border;
+    }
+}
+
+export component DetailHeading {
+    in property <string> text;
+
+    Text {
+        text: root.text;
+        color: Theme.text;
+        font-size: 15px;
+        font-weight: 700;
+        wrap: word-wrap;
+    }
+}
+
+export component MiniFact {
+    in property <string> label;
+    in property <string> value;
+
+    HorizontalLayout {
+        spacing: 4px;
+        Text {
+            text: root.label + ":";
+            color: Theme.muted;
+            font-size: 12px;
+            font-weight: 600;
+            wrap: no-wrap;
+        }
+        Text {
+            text: root.value;
+            color: Theme.text;
+            font-size: 12px;
+            wrap: no-wrap;
+        }
+    }
+}

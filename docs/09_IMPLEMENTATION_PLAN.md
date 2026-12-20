@@ -73,6 +73,10 @@ unverified.
 
 ## Phase 3 — persistence
 
+**Status:** complete 2026-12-16 on Linux against synthetic fixtures. Evidence:
+`docs/19_PHASE3_EVIDENCE.md` and `crates/gridloom-core/tests/persistence.rs`
+(8 tests).
+
 ### Tasks
 
 1. Define SQLite schema and migrations.
@@ -88,6 +92,16 @@ unverified.
 - Migrations pass from an empty database and previous version.
 
 ## Phase 4 — desktop shell and first usable UI
+
+**Status:** implementation complete 2026-12-17 on Linux against synthetic
+fixtures, with verification limits documented in `docs/20_PHASE4_EVIDENCE.md`:
+`crates/gridloom-core/tests/scan_progress.rs` (4 tests), desktop tests in
+`src-tauri/src/lib.rs` (4 tests), a debug Tauri build/launch smoke, and a
+scripted browser smoke against a stubbed Tauri bridge. Report export,
+dependency views, and finding acknowledgement remain unimplemented (Phase 5+);
+the UI shows four actual scan stages instead of six conceptual ones, and
+native interactive WebView click-through/frontend unit automation is not yet
+set up.
 
 ### Tasks
 
@@ -105,6 +119,12 @@ unverified.
 - Error states are comprehensible.
 
 ## Phase 5 — graph and report export
+
+**Status:** in progress. Slice 1 (workbook/sheet-level dependency table) complete
+2026-12-18 and slice 2 (escaped standalone HTML + CSV exports with
+formula-injection defense and version/scope/limitations manifest) complete
+2026-12-20; evidence in `docs/21_PHASE5_EVIDENCE.md`. Graph visualization,
+report preview, and dependency views beyond the table remain to be built.
 
 ### Tasks
 

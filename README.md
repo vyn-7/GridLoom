@@ -1,12 +1,18 @@
 # GridLoom
 
-**Project status:** Phase 0 environment/build shell, Phase 1 parser spike, and
-Phase 2 core domain + bounded scan pipeline are complete and verified on Linux
-against synthetic fixtures. SQLite persistence, Tauri scan commands, product
-screens, and report export are **not** built yet. See
-[`docs/18_PHASE2_EVIDENCE.md`](docs/18_PHASE2_EVIDENCE.md) for Phase 2 results
-and [`docs/15_PHASE0_PREFLIGHT.md`](docs/15_PHASE0_PREFLIGHT.md) for
-environment details and earlier limitations.
+**Project status:** Phase 0 environment/build shell, Phase 1 parser spike,
+Phase 2 core domain + bounded scan pipeline, Phase 3 SQLite persistence,
+Phase 4 desktop shell + first usable UI, and Phase 5 slice 1 (workbook/sheet
+dependency table) are implemented and verified on Linux against synthetic
+fixtures (verification limits are recorded in `docs/20_PHASE4_EVIDENCE.md` and
+`docs/21_PHASE5_EVIDENCE.md`). Report export, graph visualization, and finding
+acknowledgement are **not** built yet (Phase 5+). See
+[`docs/20_PHASE4_EVIDENCE.md`](docs/20_PHASE4_EVIDENCE.md) for Phase 4
+results, [`docs/21_PHASE5_EVIDENCE.md`](docs/21_PHASE5_EVIDENCE.md) for Phase 5
+slice 1 results, [`docs/19_PHASE3_EVIDENCE.md`](docs/19_PHASE3_EVIDENCE.md) for
+Phase 3 results, [`docs/18_PHASE2_EVIDENCE.md`](docs/18_PHASE2_EVIDENCE.md) for
+Phase 2 results, and [`docs/15_PHASE0_PREFLIGHT.md`](docs/15_PHASE0_PREFLIGHT.md)
+for environment details and earlier limitations.
 **Product type:** local-first desktop application.
 **Primary users:** people responsible for important, poorly documented Excel workbooks.
 **Working principle:** inspect the workbook, expose evidence, preserve the original, and clearly state what could not be inspected.
@@ -29,8 +35,8 @@ The app is not an Excel replacement, a calculation engine, a macro sandbox, a re
 
 ## Intended stack
 
-- Desktop shell and native command layer: Tauri 2 + Rust.
-- UI: React + TypeScript + Vite; CSS variables and a restrained component system.
+- Desktop shell and native command layer: Slint 1.19.1 + Rust (native desktop)
+- UI: Slint (.slint files in crates/gridloom-desktop/ui/), CSS variables and a restrained component system.
 - Workbook reading: `calamine`, subject to a format/API spike.
 - Formula syntax analysis: evaluate `formualizer-parse` behind an adapter; do not use its evaluation or mutation features.
 - Dependency graph: `petgraph` only if it provides clear value; otherwise use a small, tested internal graph model.
@@ -63,6 +69,9 @@ Implementation evidence:
 - [`docs/15_PHASE0_PREFLIGHT.md`](docs/15_PHASE0_PREFLIGHT.md) — environment, versions, native build results, commands run.
 - [`docs/16_FORMULA_COVERAGE_MATRIX.md`](docs/16_FORMULA_COVERAGE_MATRIX.md) — tested formula coverage and limits.
 - [`docs/18_PHASE2_EVIDENCE.md`](docs/18_PHASE2_EVIDENCE.md) — scan pipeline, limits, graph/finding policy, fixture results, and commands.
+- [`docs/19_PHASE3_EVIDENCE.md`](docs/19_PHASE3_EVIDENCE.md) — Phase 3 SQLite persistence: schema, migrations, repository API, state transitions, report round-trip, and commands.
+- [`docs/20_PHASE4_EVIDENCE.md`](docs/20_PHASE4_EVIDENCE.md) — Phase 4 desktop shell/UI: typed IPC, narrow capability/CSP, progress/cancellation, screens, verification, and deviations.
+- [`docs/21_PHASE5_EVIDENCE.md`](docs/21_PHASE5_EVIDENCE.md) — Phase 5 slice 1 workbook/sheet dependency table: core summarizer, IPC command, Dependencies screen, verification, and remaining work.
 - [`docs/17_AI_USAGE_LOG.md`](docs/17_AI_USAGE_LOG.md) — AI assistance disclosure.
 
 ## MVP boundary
@@ -71,10 +80,15 @@ The MVP should scan `.xlsx` and `.xlsm` files from a user-selected folder, produ
 
 The initial scope does **not** include automatic workbook repair, macro execution, actual Excel recalculation, arbitrary database/Power Query introspection, cloud sync, accounts, payments, remote telemetry, or AI-generated assessments.
 
-## Current repository state (2026-12-16)
+## Current repository state (2026-12-18)
 
-Phase 2's Rust core scan pipeline and CLI harness exist. There is no SQLite
-schema, Tauri scan IPC, report export, or product UI yet.
+The Phase 2 scan pipeline and CLI harness, Phase 3 SQLite persistence layer,
+Phase 4 desktop shell/first UI, and Phase 5 slice 1 dependency table exist.
+Through the desktop UI a user can create a project with a native folder picker,
+start/cancel scans with actual stage/count progress, inspect workbook inventory,
+findings, and workbook/sheet-level dependencies derived from the stored graph,
+and delete stored project data. Report export, graph visualization, and finding
+acknowledgement are not built yet.
 
 ```text
 Cargo.toml                  Rust workspace (committed Cargo.lock)
@@ -82,19 +96,25 @@ crates/gridloom-core/           Tauri-independent analysis core
   src/limits.rs             explicit scan and per-workbook limits
   src/archive.rs            ZIP preflight and capped VBA entry check
   src/fingerprint.rs        streaming SHA-256 with byte cap
-  src/traverse.rs           bounded sorted discovery, symlink/root guards
+  src/traverse.rs           bounded sorted discovery, symlink/root guards,
+                            cancellation probe
   src/workbook.rs           read-only calamine 0.40 adapter
   src/formula.rs            formualizer-parse 4.4.1 adapter (parse only)
-  src/graph.rs              deterministic dependency graph model
+  src/graph.rs              deterministic dependency graph model + node-ID parsing
+  src/dependencies.rs       bounded workbook/sheet dependency summary
   src/findings.rs           versioned initial finding rules
   src/domain.rs             serializable report DTOs (privacy-scoped)
-  src/scan.rs               folder scan pipeline, coverage, totals
+  src/scan.rs               folder scan pipeline, progress/cancellation, totals
+  src/persistence.rs        SQLite migrations and repository (projects, runs, reports)
   src/bin/gridloom-scan.rs      CLI harness emitting deterministic JSON
-  tests/                    26 formula, 16 extraction, 26 scan-pipeline tests
+  tests/                    20 unit, 2 dependency, 8 persistence, 26 formula,
+                            16 extraction, 26 scan-pipeline, 4 scan-progress tests
 fixtures/                   synthetic .xlsx/.xlsm test data + NOTICE
 tools/generate_fixtures.py  reproducible fixture generator
-src-tauri/                  minimal Tauri 2 shell (builds; one IPC command)
-src/                        minimal React/Vite skeleton (builds)
+src-tauri/                  Tauri 2 shell: 9 typed IPC commands, background
+                            scans, narrow capability/CSP, dialog plugin + 5 tests
+src/                        React/TypeScript UI: projects, overview, workbooks,
+                            findings, dependencies, progress, settings/privacy
 ```
 
 The Phase 2 pipeline scans a folder read-only, skips symlinks, enforces
@@ -111,20 +131,34 @@ Development commands:
 ```sh
 export PATH="$HOME/.cargo/bin:$PATH"   # user-local rustup this machine
 cargo fmt --all
-cargo clippy --all-targets -- -D warnings
-cargo test                             # default member: gridloom-core (82 tests)
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace                 # 107 tests: 102 core + 5 desktop
+cargo test                             # default member: gridloom-core (102 tests)
 cargo run -q -p gridloom-core --bin gridloom-scan -- fixtures
 cargo check -p gridloom-desktop            # native shell
 python3 tools/generate_fixtures.py     # regenerate synthetic fixtures (byte-identical)
 npm install
+npm run check                          # TypeScript type-check
 npm run build                          # TypeScript + Vite frontend build
-npm run tauri build -- --debug         # desktop binary + Linux bundles
+# npm run tauri build -- --debug  (removed; desktop built with `cargo run -p gridloom-desktop`)
 ```
 
-Desktop shell verified: `cargo check -p gridloom-desktop` and `npm run tauri build
--- --debug` pass after installing the documented Tauri prerequisites. The debug
-binary launches, renders the status page, and reaches the `app_info` IPC
-command. Bundles are written under `target/debug/bundle/` (ignored by git).
+On this development machine, use Node 26.12.1 from the user-local toolchain
+(`export PATH="$HOME/.hermes/tools/node-26.12.1-linux-x64/bin:$PATH"`); Vite 8
+requires Node ≥ 20.12 and the system Node 18 is too old.
+
+Desktop shell verified: `cargo check --workspace --all-targets` and `npm run
+tauri build -- --debug` pass after installing the documented Tauri
+prerequisites. The debug binary builds four Linux bundles under
+`target/debug/bundle/` (ignored by git) and launches with an empty
+`~/.local/share/com.gridloom.desktop/` database. The Phase 4 UI flow was
+exercised in a scripted browser smoke test against a stubbed Tauri bridge,
+not native interactive click-through; see `docs/20_PHASE4_EVIDENCE.md` and
+`docs/21_PHASE5_EVIDENCE.md`. The desktop capability grants only event
+listen/unlisten and the native folder-open dialog; no filesystem, shell, HTTP,
+or event-emit permissions are enabled. The Phase 5 slice 1 dependency table is
+derived on demand from the stored graph; no schema migration or new capability
+was added.
 
 ## Development status and toolchain
 
@@ -133,10 +167,7 @@ Before creating or updating project scaffolding, inspect the actual environment.
 ## Official source starting points
 
 - CS50x Final Project: <https://cs50.harvard.edu/x/project/>
-- Tauri architecture: <https://v2.tauri.app/concept/architecture/>
-- Tauri security: <https://v2.tauri.app/security/>
-- Tauri capabilities: <https://v2.tauri.app/security/capabilities/>
-- Tauri desktop prerequisites: <https://v2.tauri.app/start/prerequisites/>
+- Slint docs: <https://docs.slint.dev/>
 - Calamine: <https://docs.rs/calamine/latest/calamine/>
 - Formualizer repository: <https://github.com/McBorisson/Excel-formualizer>
 - Petgraph: <https://docs.rs/petgraph/latest/petgraph/>

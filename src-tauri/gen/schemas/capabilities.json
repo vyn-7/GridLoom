@@ -1,1 +1,0 @@
-{"default":{"identifier":"default","description":"Baseline window capability. No filesystem, shell, or dialog permissions are granted in the Phase 0 skeleton.","local":true,"windows":["main"],"permissions":["core:default"]}}
