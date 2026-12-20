@@ -10,7 +10,7 @@ import {
 
 export component ProjectsView {
     VerticalLayout {
-        spacing: 16px;
+        spacing: Theme.space-4;
 
         // First launch: the onboarding hero below is the header; showing both
         // duplicated the headline and the create button.
@@ -36,7 +36,7 @@ export component ProjectsView {
                 title: "Local-first by design";
             }
             FlexboxLayout {
-                spacing: 12px;
+                spacing: Theme.space-3;
                 flex-wrap: wrap;
                 Rectangle {
                     width: 250px;
@@ -45,16 +45,16 @@ export component ProjectsView {
                     border-width: 1px;
                     border-color: Theme.border;
                     VerticalLayout {
-                        padding: 12px;
-                        spacing: 6px;
+                        padding: Theme.space-3;
+                        spacing: Theme.space-2;
                         HorizontalLayout {
-                            spacing: 8px;
+                            spacing: Theme.space-2;
                             alignment: start;
                             Icon { glyph: "lock"; color: Theme.accent; }
                             Text {
                                 text: "Files stay local";
                                 color: Theme.text;
-                                font-size: 14px;
+                                font-size: Theme.text-secondary;
                                 font-weight: 700;
                                 wrap: word-wrap;
                             }
@@ -62,7 +62,7 @@ export component ProjectsView {
                         Text {
                             text: "No accounts, cloud sync, or network calls.";
                             color: Theme.muted;
-                            font-size: 13px;
+                            font-size: Theme.text-secondary;
                             wrap: word-wrap;
                         }
                     }
@@ -74,16 +74,16 @@ export component ProjectsView {
                     border-width: 1px;
                     border-color: Theme.border;
                     VerticalLayout {
-                        padding: 12px;
-                        spacing: 6px;
+                        padding: Theme.space-3;
+                        spacing: Theme.space-2;
                         HorizontalLayout {
-                            spacing: 8px;
+                            spacing: Theme.space-2;
                             alignment: start;
                             Icon { glyph: "close"; color: Theme.accent; }
                             Text {
                                 text: "Nothing executes";
                                 color: Theme.text;
-                                font-size: 14px;
+                                font-size: Theme.text-secondary;
                                 font-weight: 700;
                                 wrap: word-wrap;
                             }
@@ -91,7 +91,7 @@ export component ProjectsView {
                         Text {
                             text: "Only workbook structure is read.";
                             color: Theme.muted;
-                            font-size: 13px;
+                            font-size: Theme.text-secondary;
                             wrap: word-wrap;
                         }
                     }
@@ -103,19 +103,19 @@ export component ProjectsView {
                     border-width: 1px;
                     border-color: Theme.border;
                     VerticalLayout {
-                        padding: 12px;
-                        spacing: 6px;
+                        padding: Theme.space-3;
+                        spacing: Theme.space-2;
                         Text {
                             text: "Original files are not changed";
                             color: Theme.text;
-                            font-size: 14px;
+                            font-size: Theme.text-secondary;
                             font-weight: 700;
                             wrap: word-wrap;
                         }
                         Text {
                             text: "Workbooks are opened read-only";
                             color: Theme.muted;
-                            font-size: 13px;
+                            font-size: Theme.text-secondary;
                             wrap: word-wrap;
                         }
                     }
@@ -130,11 +130,11 @@ export component ProjectsView {
             }
 
             VerticalLayout {
-                spacing: 4px;
+                spacing: Theme.space-1;
                 Text {
                     text: "Project name";
                     color: Theme.text;
-                    font-size: 13px;
+                    font-size: Theme.text-secondary;
                     font-weight: 600;
                 }
                 LineEdit {
@@ -146,21 +146,21 @@ export component ProjectsView {
                 Text {
                     text: "A local label for this review. It is stored only in the local database.";
                     color: Theme.muted;
-                    font-size: 12px;
+                    font-size: Theme.text-label;
                     wrap: word-wrap;
                 }
             }
 
             VerticalLayout {
-                spacing: 4px;
+                spacing: Theme.space-1;
                 Text {
                     text: "Workbook folder";
                     color: Theme.text;
-                    font-size: 13px;
+                    font-size: Theme.text-secondary;
                     font-weight: 600;
                 }
                 HorizontalLayout {
-                    spacing: 8px;
+                    spacing: Theme.space-2;
                     LineEdit {
                         horizontal-stretch: 1;
                         text: AppUi.form-root-path;
@@ -176,7 +176,7 @@ export component ProjectsView {
                 Text {
                     text: "The selected folder path is stored with the project so it can be rescanned later";
                     color: Theme.muted;
-                    font-size: 12px;
+                    font-size: Theme.text-label;
                     wrap: word-wrap;
                 }
             }
@@ -187,18 +187,18 @@ export component ProjectsView {
                 border-width: 1px;
                 border-color: Theme.neutral-border;
                 VerticalLayout {
-                    padding: 12px;
-                    spacing: 6px;
+                    padding: Theme.space-3;
+                    spacing: Theme.space-2;
                     Text {
                         text: AppUi.form-limits;
                         color: Theme.neutral-text;
-                        font-size: 13px;
+                        font-size: Theme.text-secondary;
                         wrap: word-wrap;
                     }
                     Text {
                         text: "Creating a project does not start parsing";
                         color: Theme.neutral-text;
-                        font-size: 13px;
+                        font-size: Theme.text-secondary;
                         wrap: word-wrap;
                     }
                 }
@@ -210,7 +210,7 @@ export component ProjectsView {
             }
 
             HorizontalLayout {
-                spacing: 8px;
+                spacing: Theme.space-2;
                 Button {
                     text: AppUi.form-submitting ? "Creating project…" : "Create project";
                     primary: true;
@@ -227,12 +227,12 @@ export component ProjectsView {
 
         if !AppUi.has-projects : Card {
             VerticalLayout {
-                spacing: 24px;
+                spacing: Theme.space-5;
                 HorizontalLayout {
-                    spacing: 20px;
+                    spacing: Theme.space-5;
                     Logo { size: 72px; }
                     VerticalLayout {
-                        spacing: 6px;
+                        spacing: Theme.space-2;
                         alignment: center;
                         Text {
                             text: "Inspect workbooks without running them";
@@ -254,7 +254,7 @@ export component ProjectsView {
                 // Three-step visual guide: each step is a small woven-grid
                 // thumbnail plus a label; numbers sit in the logo motif.
                 HorizontalLayout {
-                    spacing: 16px;
+                    spacing: Theme.space-4;
                     for step in [
                         { n: "1", label: "Create a project", hint: "Name it and pick a folder" },
                         { n: "2", label: "Run the scan", hint: "Read-only, cancel anytime" },
@@ -271,8 +271,8 @@ export component ProjectsView {
                             // steps; motion is 120ms and purposeful.
                             property <bool> dummy;
                             HorizontalLayout {
-                            padding: 14px;
-                            spacing: 12px;
+                            padding: Theme.space-4;
+                            spacing: Theme.space-3;
                             Rectangle {
                                 width: 34px;
                                 height: 34px;
@@ -283,7 +283,7 @@ export component ProjectsView {
                                     height: 100%;
                                     text: step.n;
                                     color: Theme.accent;
-                                    font-size: 15px;
+                                    font-size: Theme.text-body;
                                     font-weight: 700;
                                     horizontal-alignment: center;
                                     vertical-alignment: center;
@@ -320,36 +320,36 @@ export component ProjectsView {
                 spacing: 0;
 
                 HorizontalLayout {
-                    padding-left: 4px;
-                    padding-right: 4px;
-                    padding-bottom: 4px;
-                    spacing: 12px;
+                    padding-left: Theme.space-1;
+                    padding-right: Theme.space-1;
+                    padding-bottom: Theme.space-1;
+                    spacing: Theme.space-3;
                     Text {
                         horizontal-stretch: 1;
                         text: "Project / folder";
                         color: Theme.muted;
-                        font-size: 12px;
+                        font-size: Theme.text-label;
                         font-weight: 700;
                     }
                     Text {
                         width: 112px;
                         text: "Last scan";
                         color: Theme.muted;
-                        font-size: 12px;
+                        font-size: Theme.text-label;
                         font-weight: 700;
                     }
                     Text {
                         width: 104px;
                         text: "Status";
                         color: Theme.muted;
-                        font-size: 12px;
+                        font-size: Theme.text-label;
                         font-weight: 700;
                     }
                     Text {
                         width: 86px;
                         text: "Workbooks";
                         color: Theme.muted;
-                        font-size: 12px;
+                        font-size: Theme.text-label;
                         font-weight: 700;
                         horizontal-alignment: right;
                     }
@@ -357,7 +357,7 @@ export component ProjectsView {
                         width: 74px;
                         text: "Findings";
                         color: Theme.muted;
-                        font-size: 12px;
+                        font-size: Theme.text-label;
                         font-weight: 700;
                         horizontal-alignment: right;
                     }
@@ -371,25 +371,25 @@ export component ProjectsView {
                     spacing: 0;
                     Divider { }
                     HorizontalLayout {
-                        padding-top: 10px;
-                        padding-bottom: 10px;
-                        padding-left: 4px;
-                        padding-right: 4px;
-                        spacing: 12px;
+                        padding-top: Theme.space-3;
+                        padding-bottom: Theme.space-3;
+                        padding-left: Theme.space-1;
+                        padding-right: Theme.space-1;
+                        spacing: Theme.space-3;
                         VerticalLayout {
                             horizontal-stretch: 1;
                             spacing: 2px;
                             Text {
                                 text: row.name;
                                 color: Theme.text;
-                                font-size: 14px;
+                                font-size: Theme.text-secondary;
                                 font-weight: 700;
                                 wrap: word-wrap;
                             }
                             Text {
                                 text: row.path;
                                 color: Theme.muted;
-                                font-size: 12px;
+                                font-size: Theme.text-label;
                                 font-family: "monospace";
                                 wrap: word-wrap;
                             }
@@ -398,7 +398,7 @@ export component ProjectsView {
                             width: 112px;
                             text: row.last-scan;
                             color: Theme.muted;
-                            font-size: 12px;
+                            font-size: Theme.text-label;
                             wrap: word-wrap;
                             vertical-alignment: center;
                         }
@@ -408,7 +408,7 @@ export component ProjectsView {
                             if row.status-key == "not-scanned" : Text {
                                 text: row.status-label;
                                 color: Theme.muted;
-                                font-size: 12px;
+                                font-size: Theme.text-label;
                                 vertical-alignment: center;
                             }
                             if row.status-key != "not-scanned" : Badge {
@@ -420,7 +420,7 @@ export component ProjectsView {
                             width: 86px;
                             text: row.workbooks;
                             color: Theme.text;
-                            font-size: 13px;
+                            font-size: Theme.text-secondary;
                             horizontal-alignment: right;
                             vertical-alignment: center;
                         }
@@ -428,7 +428,7 @@ export component ProjectsView {
                             width: 74px;
                             text: row.findings;
                             color: Theme.text;
-                            font-size: 13px;
+                            font-size: Theme.text-secondary;
                             horizontal-alignment: right;
                             vertical-alignment: center;
                         }

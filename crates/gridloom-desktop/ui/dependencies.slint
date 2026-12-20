@@ -11,7 +11,7 @@ import {
 
 export component DependenciesView {
     VerticalLayout {
-        spacing: 16px;
+        spacing: Theme.space-4;
 
         PageHeader {
             eyebrow: AppUi.report-project-name;
@@ -43,7 +43,7 @@ export component DependenciesView {
             if AppUi.graph-note != "" : Text {
                 text: AppUi.graph-note;
                 color: Theme.warning-text;
-                font-size: 12px;
+                font-size: Theme.text-label;
                 wrap: word-wrap;
             }
             Rectangle {
@@ -91,7 +91,7 @@ export component DependenciesView {
 
         if AppUi.dependency-state == "loading" : Card {
             HorizontalLayout {
-                spacing: 12px;
+                spacing: Theme.space-3;
                 Spinner {
                     width: 30px;
                     height: 30px;
@@ -101,7 +101,7 @@ export component DependenciesView {
                     vertical-alignment: center;
                     text: "Loading the stored dependency table from the local database…";
                     color: Theme.text;
-                    font-size: 13px;
+                    font-size: Theme.text-secondary;
                     wrap: word-wrap;
                 }
             }
@@ -114,7 +114,7 @@ export component DependenciesView {
             Text {
                 text: AppUi.dependency-error;
                 color: Theme.text;
-                font-size: 13px;
+                font-size: Theme.text-secondary;
                 wrap: word-wrap;
             }
             HorizontalLayout {
@@ -126,7 +126,7 @@ export component DependenciesView {
         }
 
         if AppUi.dependency-state == "ready" : VerticalLayout {
-            spacing: 16px;
+            spacing: Theme.space-4;
 
             if AppUi.dependency-incomplete : Callout {
                 tone: "warning";
@@ -140,9 +140,9 @@ export component DependenciesView {
                     hint: AppUi.dependency-summary-line;
                 }
                 VerticalLayout {
-                    spacing: 8px;
+                    spacing: Theme.space-2;
                     for item in AppUi.dependency-resolution-facts : HorizontalLayout {
-                        spacing: 12px;
+                        spacing: Theme.space-3;
                         alignment: start;
                         HorizontalLayout {
                             width: 150px;
@@ -155,7 +155,7 @@ export component DependenciesView {
                             horizontal-stretch: 1;
                             text: item.description;
                             color: Theme.text;
-                            font-size: 13px;
+                            font-size: Theme.text-secondary;
                             wrap: word-wrap;
                         }
                     }
@@ -164,11 +164,11 @@ export component DependenciesView {
                 if AppUi.dependency-coverage-notes.length == 0 : Text {
                     text: "No dependency coverage notes were recorded.";
                     color: Theme.muted;
-                    font-size: 13px;
+                    font-size: Theme.text-secondary;
                     wrap: word-wrap;
                 }
                 if AppUi.dependency-coverage-notes.length > 0 : VerticalLayout {
-                    spacing: 8px;
+                    spacing: Theme.space-2;
                     for note in AppUi.dependency-coverage-notes : NoteItem {
                         code: note.code;
                         message: note.message;
@@ -183,7 +183,7 @@ export component DependenciesView {
                 Text {
                     text: "The stored graph contains no formula reference edges";
                     color: Theme.muted;
-                    font-size: 13px;
+                    font-size: Theme.text-secondary;
                     wrap: word-wrap;
                 }
             }
@@ -195,17 +195,17 @@ export component DependenciesView {
                 }
 
                 FlexboxLayout {
-                    spacing: 8px;
+                    spacing: Theme.space-2;
                     flex-wrap: wrap;
                     alignment: start;
 
                     VerticalLayout {
                         width: 230px;
-                        spacing: 3px;
+                        spacing: Theme.space-1;
                         Text {
                             text: "Search dependencies";
                             color: Theme.text;
-                            font-size: 12px;
+                            font-size: Theme.text-label;
                             font-weight: 600;
                         }
                         LineEdit {
@@ -216,11 +216,11 @@ export component DependenciesView {
                     }
                     VerticalLayout {
                         width: 170px;
-                        spacing: 3px;
+                        spacing: Theme.space-1;
                         Text {
                             text: "Source workbook";
                             color: Theme.text;
-                            font-size: 12px;
+                            font-size: Theme.text-label;
                             font-weight: 600;
                         }
                         ComboBox {
@@ -231,11 +231,11 @@ export component DependenciesView {
                     }
                     VerticalLayout {
                         width: 160px;
-                        spacing: 3px;
+                        spacing: Theme.space-1;
                         Text {
                             text: "Target kind";
                             color: Theme.text;
-                            font-size: 12px;
+                            font-size: Theme.text-label;
                             font-weight: 600;
                         }
                         ComboBox {
@@ -246,11 +246,11 @@ export component DependenciesView {
                     }
                     VerticalLayout {
                         width: 140px;
-                        spacing: 3px;
+                        spacing: Theme.space-1;
                         Text {
                             text: "Resolution";
                             color: Theme.text;
-                            font-size: 12px;
+                            font-size: Theme.text-label;
                             font-weight: 600;
                         }
                         ComboBox {
@@ -261,11 +261,11 @@ export component DependenciesView {
                     }
                     VerticalLayout {
                         width: 170px;
-                        spacing: 3px;
+                        spacing: Theme.space-1;
                         Text {
                             text: "Sort by";
                             color: Theme.text;
-                            font-size: 12px;
+                            font-size: Theme.text-label;
                             font-weight: 600;
                         }
                         ComboBox {
@@ -275,11 +275,11 @@ export component DependenciesView {
                         }
                     }
                     VerticalLayout {
-                        spacing: 3px;
+                        spacing: Theme.space-1;
                         Text {
                             text: "Direction";
                             color: Theme.text;
-                            font-size: 12px;
+                            font-size: Theme.text-label;
                             font-weight: 600;
                         }
                         Button {
@@ -288,10 +288,10 @@ export component DependenciesView {
                         }
                     }
                     if AppUi.dependency-has-filters : VerticalLayout {
-                        spacing: 3px;
+                        spacing: Theme.space-1;
                         Text {
                             text: " ";
-                            font-size: 12px;
+                            font-size: Theme.text-label;
                         }
                         Button {
                             text: "Clear filters";
@@ -301,25 +301,25 @@ export component DependenciesView {
                 }
 
                 if AppUi.dependency-filtered-empty : VerticalLayout {
-                    spacing: 6px;
-                    padding-top: 8px;
+                    spacing: Theme.space-2;
+                    padding-top: Theme.space-2;
                     Text {
                         text: "No matching dependencies";
                         color: Theme.text;
-                        font-size: 16px;
+                        font-size: Theme.text-body;
                         font-weight: 700;
                         wrap: word-wrap;
                     }
                     Text {
                         text: "No dependency rows match the current filters.";
                         color: Theme.muted;
-                        font-size: 13px;
+                        font-size: Theme.text-secondary;
                         wrap: word-wrap;
                     }
                 }
 
                 if !AppUi.dependency-filtered-empty : VerticalLayout {
-                    spacing: 8px;
+                    spacing: Theme.space-2;
                     for row in AppUi.dependency-rows : Rectangle {
                         background: Theme.surface-alt;
                         border-radius: Theme.radius-small;
@@ -327,18 +327,18 @@ export component DependenciesView {
                         border-color: Theme.border;
 
                         VerticalLayout {
-                            padding: 10px;
-                            spacing: 6px;
+                            padding: Theme.space-3;
+                            spacing: Theme.space-2;
 
                             HorizontalLayout {
-                                spacing: 10px;
+                                spacing: Theme.space-3;
                                 alignment: start;
                                 Text {
                                     horizontal-stretch: 1;
                                     text: row.source-workbook;
                                     color: Theme.text;
                                     font-family: "monospace";
-                                    font-size: 13px;
+                                    font-size: Theme.text-secondary;
                                     font-weight: 700;
                                     wrap: word-wrap;
                                 }
@@ -349,7 +349,7 @@ export component DependenciesView {
                             }
 
                             FlexboxLayout {
-                                spacing: 12px;
+                                spacing: Theme.space-3;
                                 flex-wrap: wrap;
                                 MiniFact { label: "Source sheet"; value: row.source-sheet; }
                                 MiniFact { label: "Target kind"; value: row.target-kind; }
@@ -357,36 +357,36 @@ export component DependenciesView {
                             }
 
                             HorizontalLayout {
-                                spacing: 6px;
+                                spacing: Theme.space-2;
                                 alignment: start;
                                 Text {
                                     text: "Target:";
                                     color: Theme.muted;
-                                    font-size: 12px;
+                                    font-size: Theme.text-label;
                                     font-weight: 600;
                                 }
                                 Text {
                                     horizontal-stretch: 1;
                                     text: row.target-label;
                                     color: Theme.text;
-                                    font-size: 12px;
+                                    font-size: Theme.text-label;
                                     wrap: word-wrap;
                                 }
                             }
                             HorizontalLayout {
-                                spacing: 6px;
+                                spacing: Theme.space-2;
                                 alignment: start;
                                 Text {
                                     text: "Sample source cells:";
                                     color: Theme.muted;
-                                    font-size: 12px;
+                                    font-size: Theme.text-label;
                                     font-weight: 600;
                                 }
                                 Text {
                                     horizontal-stretch: 1;
                                     text: row.sample-cells;
                                     color: Theme.text;
-                                    font-size: 12px;
+                                    font-size: Theme.text-label;
                                     wrap: word-wrap;
                                 }
                             }

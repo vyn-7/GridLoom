@@ -9,7 +9,7 @@ import {
 
 export component SettingsView {
     VerticalLayout {
-        spacing: 16px;
+        spacing: Theme.space-4;
 
         PageHeader {
             eyebrow: "Settings";
@@ -20,7 +20,7 @@ export component SettingsView {
         Card {
             SectionTitle { title: "Local database"; }
             VerticalLayout {
-                spacing: 8px;
+                spacing: Theme.space-2;
                 Fact { label: "Database path"; value: AppUi.settings-db-path; }
                 Fact { label: "Database size"; value: AppUi.settings-db-size; }
                 Fact { label: "App version"; value: AppUi.settings-app-version; }
@@ -28,7 +28,7 @@ export component SettingsView {
             Text {
                 text: "The database is a local SQLite file encrypted at rest with SQLCipher";
                 color: Theme.muted;
-                font-size: 13px;
+                font-size: Theme.text-secondary;
                 wrap: word-wrap;
             }
         }
@@ -36,7 +36,7 @@ export component SettingsView {
         Card {
             SectionTitle { title: "What is stored and what is excluded"; }
             FlexboxLayout {
-                spacing: 20px;
+                spacing: Theme.space-5;
                 flex-wrap: wrap;
                 alignment: start;
 
@@ -46,31 +46,31 @@ export component SettingsView {
                     Text {
                         text: "Stored by default";
                         color: Theme.text;
-                        font-size: 14px;
+                        font-size: Theme.text-secondary;
                         font-weight: 700;
                     }
                     Text {
                         text: "• Project name and selected root folder path (for rescanning)";
                         color: Theme.text;
-                        font-size: 13px;
+                        font-size: Theme.text-secondary;
                         wrap: word-wrap;
                     }
                     Text {
                         text: "• Relative workbook paths, sizes, modification times, and SHA-256 fingerprints";
                         color: Theme.text;
-                        font-size: 13px;
+                        font-size: Theme.text-secondary;
                         wrap: word-wrap;
                     }
                     Text {
                         text: "• Sheet names/visibility, module names, defined-name names, counts, formula relationships, findings, and coverage notes";
                         color: Theme.text;
-                        font-size: 13px;
+                        font-size: Theme.text-secondary;
                         wrap: word-wrap;
                     }
                     Text {
                         text: "• Scan status, errors, and analyzer/rule versions";
                         color: Theme.text;
-                        font-size: 13px;
+                        font-size: Theme.text-secondary;
                         wrap: word-wrap;
                     }
                 }
@@ -81,31 +81,31 @@ export component SettingsView {
                     Text {
                         text: "Not stored by default";
                         color: Theme.text;
-                        font-size: 14px;
+                        font-size: Theme.text-secondary;
                         font-weight: 700;
                     }
                     Text {
                         text: "• Cell values or cell text";
                         color: Theme.text;
-                        font-size: 13px;
+                        font-size: Theme.text-secondary;
                         wrap: word-wrap;
                     }
                     Text {
                         text: "• Raw formula text or defined-name definitions";
                         color: Theme.text;
-                        font-size: 13px;
+                        font-size: Theme.text-secondary;
                         wrap: word-wrap;
                     }
                     Text {
                         text: "• VBA source code or macro behavior";
                         color: Theme.text;
-                        font-size: 13px;
+                        font-size: Theme.text-secondary;
                         wrap: word-wrap;
                     }
                     Text {
                         text: "• Credentials, connection strings, workbook packages, or telemetry";
                         color: Theme.text;
-                        font-size: 13px;
+                        font-size: Theme.text-secondary;
                         wrap: word-wrap;
                     }
                 }
@@ -117,7 +117,7 @@ export component SettingsView {
             Text {
                 text: "The scanning engine makes no network requests";
                 color: Theme.text;
-                font-size: 13px;
+                font-size: Theme.text-secondary;
                 wrap: word-wrap;
             }
         }
@@ -125,7 +125,7 @@ export component SettingsView {
         Card {
             SectionTitle { title: "Resource limits"; }
             VerticalLayout {
-                spacing: 8px;
+                spacing: Theme.space-2;
                 for fact in AppUi.settings-limits-facts : Fact {
                     label: fact.label;
                     value: fact.value;
@@ -134,7 +134,7 @@ export component SettingsView {
             Text {
                 text: "These are fixed safe defaults in this build and are not user-tunable";
                 color: Theme.muted;
-                font-size: 13px;
+                font-size: Theme.text-secondary;
                 wrap: word-wrap;
             }
         }
@@ -142,9 +142,9 @@ export component SettingsView {
         Card {
             SectionTitle { title: "Delete project data"; }
             if AppUi.settings-has-project : VerticalLayout {
-                spacing: 10px;
+                spacing: Theme.space-3;
                 VerticalLayout {
-                    spacing: 8px;
+                    spacing: Theme.space-2;
                     Fact { label: "Selected project"; value: AppUi.settings-project-name; }
                     Fact { label: "Selected folder (stored)"; value: AppUi.settings-project-path; }
                     Fact { label: "Latest scan"; value: AppUi.settings-project-latest; }
@@ -152,7 +152,7 @@ export component SettingsView {
                 Text {
                     text: "Deleting the project removes its stored scan runs, reports, findings, and the saved root path from the local database";
                     color: Theme.text;
-                    font-size: 13px;
+                    font-size: Theme.text-secondary;
                     wrap: word-wrap;
                 }
                 if AppUi.settings-has-active-scan : Callout {
@@ -170,7 +170,7 @@ export component SettingsView {
             if !AppUi.settings-has-project : Text {
                 text: "Select a project first to delete its stored scan data";
                 color: Theme.muted;
-                font-size: 13px;
+                font-size: Theme.text-secondary;
                 wrap: word-wrap;
             }
         }

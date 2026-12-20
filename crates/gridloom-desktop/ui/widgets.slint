@@ -226,6 +226,12 @@ export component IconButton {
         border-radius: 8px;
         background: ta.has-hover ? Theme.accent-soft : transparent;
         animate background { duration: 100ms; }
+        states [
+            pressed when ta.pressed : { focus-ring-background: Theme.accent-soft; focus-ring-opacity: 0.6; }
+        ]
+        property <color> focus-ring-background: transparent;
+        property <float> focus-ring-opacity: 1;
+        opacity: focus-ring-opacity;
         Icon {
             glyph: root.glyph;
             color: !root.enabled ? Theme.border : root.primary ? Theme.accent : Theme.text;
@@ -243,7 +249,7 @@ export component IconButton {
             height: 100%;
             text: root.tip;
             color: white;
-            font-size: 11px;
+            font-size: Theme.text-caption;
             horizontal-alignment: center;
             vertical-alignment: center;
         }
@@ -263,11 +269,11 @@ export component Toast {
         drop-shadow-offset-y: 3px;
         drop-shadow-color: #141e2d55;
         HorizontalLayout {
-            padding-left: 14px;
-            padding-right: 14px;
-            padding-top: 10px;
-            padding-bottom: 10px;
-            spacing: 8px;
+            padding-left: Theme.space-4;
+            padding-right: Theme.space-4;
+            padding-top: Theme.space-3;
+            padding-bottom: Theme.space-3;
+            spacing: Theme.space-2;
             alignment: center;
             Icon {
                 glyph: root.tone == "error" ? "close" : "check";
@@ -276,7 +282,7 @@ export component Toast {
             Text {
                 text: root.message;
                 color: white;
-                font-size: 13px;
+                font-size: Theme.text-secondary;
                 vertical-alignment: center;
             }
         }
@@ -312,7 +318,7 @@ export component SectionTitle {
     in property <string> hint: "";
 
     VerticalLayout {
-        spacing: 3px;
+        spacing: Theme.space-1;
         Text {
             text: root.title;
             color: Theme.text;
@@ -335,14 +341,14 @@ export component PageHeader {
     in property <string> lede: "";
 
     HorizontalLayout {
-        spacing: 16px;
+        spacing: Theme.space-4;
         VerticalLayout {
-            spacing: 4px;
+            spacing: Theme.space-1;
             horizontal-stretch: 1;
             Text {
                 text: root.eyebrow;
                 color: Theme.accent;
-                font-size: 12px;
+                font-size: Theme.text-label;
                 font-weight: 700;
                 wrap: word-wrap;
             }
@@ -361,7 +367,7 @@ export component PageHeader {
             }
         }
         HorizontalLayout {
-            spacing: 8px;
+            spacing: Theme.space-2;
             alignment: end;
             @children
         }
@@ -382,14 +388,14 @@ export component Badge {
         border-radius: 999px;
 
         HorizontalLayout {
-            padding-left: 8px;
-            padding-right: 8px;
+            padding-left: Theme.space-2;
+            padding-right: Theme.space-2;
             padding-top: 2px;
             padding-bottom: 2px;
             Text {
                 text: root.text;
                 color: Theme.badge-text(root.tone);
-                font-size: 12px;
+                font-size: Theme.text-label;
                 font-weight: 700;
                 wrap: no-wrap;
                 accessible-role: none;
@@ -433,22 +439,22 @@ export component Callout {
         }
 
         VerticalLayout {
-            padding-left: 16px;
-            padding-right: 14px;
-            padding-top: 12px;
-            padding-bottom: 12px;
-            spacing: 6px;
+            padding-left: Theme.space-4;
+            padding-right: Theme.space-4;
+            padding-top: Theme.space-3;
+            padding-bottom: Theme.space-3;
+            spacing: Theme.space-2;
             if root.heading != "" : Text {
                 text: root.heading;
                 color: root.ink;
-                font-size: 15px;
+                font-size: Theme.text-body;
                 font-weight: 700;
                 wrap: word-wrap;
             }
             if root.body != "" : Text {
                 text: root.body;
                 color: root.ink;
-                font-size: 13px;
+                font-size: Theme.text-secondary;
                 wrap: word-wrap;
             }
             @children
@@ -461,12 +467,12 @@ export component Fact {
     in property <string> value;
 
     HorizontalLayout {
-        spacing: 12px;
+        spacing: Theme.space-3;
         Text {
             width: 190px;
             text: root.label;
             color: Theme.muted;
-            font-size: 13px;
+            font-size: Theme.text-secondary;
             font-weight: 600;
             wrap: word-wrap;
         }
@@ -474,7 +480,7 @@ export component Fact {
             horizontal-stretch: 1;
             text: root.value;
             color: Theme.text;
-            font-size: 13px;
+            font-size: Theme.text-secondary;
             wrap: word-wrap;
         }
     }
@@ -485,20 +491,20 @@ export component NoteItem {
     in property <string> message;
 
     HorizontalLayout {
-        spacing: 10px;
+        spacing: Theme.space-3;
         alignment: start;
         Text {
             text: root.code;
             color: Theme.accent;
             font-family: "monospace";
-            font-size: 12px;
+            font-size: Theme.text-label;
             wrap: no-wrap;
         }
         Text {
             horizontal-stretch: 1;
             text: root.message;
             color: Theme.text;
-            font-size: 13px;
+            font-size: Theme.text-secondary;
             wrap: word-wrap;
         }
     }
@@ -514,15 +520,15 @@ export component Chip {
         border-width: 1px;
         border-radius: 999px;
         HorizontalLayout {
-            padding-left: 8px;
-            padding-right: 8px;
+            padding-left: Theme.space-2;
+            padding-right: Theme.space-2;
             padding-top: 2px;
             padding-bottom: 2px;
             Text {
                 text: root.text;
                 color: Theme.text;
                 font-family: root.mono ? "monospace" : "";
-                font-size: 12px;
+                font-size: Theme.text-label;
                 wrap: word-wrap;
             }
         }
@@ -534,23 +540,23 @@ export component EmptyState {
     in property <string> body;
 
     VerticalLayout {
-        spacing: 8px;
-        padding: 16px;
+        spacing: Theme.space-2;
+        padding: Theme.space-4;
         Text {
             text: root.title;
             color: Theme.text;
-            font-size: 18px;
+            font-size: Theme.text-section;
             font-weight: 600;
             wrap: word-wrap;
         }
         Text {
             text: root.body;
             color: Theme.muted;
-            font-size: 13px;
+            font-size: Theme.text-secondary;
             wrap: word-wrap;
         }
         HorizontalLayout {
-            spacing: 8px;
+            spacing: Theme.space-2;
             @children
         }
     }
@@ -569,7 +575,7 @@ export component DetailHeading {
     Text {
         text: root.text;
         color: Theme.text;
-        font-size: 15px;
+        font-size: Theme.text-body;
         font-weight: 700;
         wrap: word-wrap;
     }
@@ -580,18 +586,18 @@ export component MiniFact {
     in property <string> value;
 
     HorizontalLayout {
-        spacing: 4px;
+        spacing: Theme.space-1;
         Text {
             text: root.label + ":";
             color: Theme.muted;
-            font-size: 12px;
+            font-size: Theme.text-label;
             font-weight: 600;
             wrap: no-wrap;
         }
         Text {
             text: root.value;
             color: Theme.text;
-            font-size: 12px;
+            font-size: Theme.text-label;
             wrap: no-wrap;
         }
     }

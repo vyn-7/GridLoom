@@ -23,7 +23,7 @@ export {
 
 component ReportGatePage {
     VerticalLayout {
-        spacing: 16px;
+        spacing: Theme.space-4;
 
         PageHeader {
             eyebrow: AppUi.report-project-name;
@@ -32,18 +32,18 @@ component ReportGatePage {
 
         if AppUi.report-view-state == "gate" : Card {
             VerticalLayout {
-                spacing: 8px;
+                spacing: Theme.space-2;
                 Text {
                     text: AppUi.report-gate-title;
                     color: Theme.text;
-                    font-size: 18px;
+                    font-size: Theme.text-section;
                     font-weight: 700;
                     wrap: word-wrap;
                 }
                 Text {
                     text: AppUi.report-gate-message;
                     color: Theme.muted;
-                    font-size: 13px;
+                    font-size: Theme.text-secondary;
                     wrap: word-wrap;
                 }
                 HorizontalLayout {
@@ -58,7 +58,7 @@ component ReportGatePage {
 
         if AppUi.report-view-state == "loading" : Card {
             HorizontalLayout {
-                spacing: 12px;
+                spacing: Theme.space-3;
                 Spinner {
                     width: 30px;
                     height: 30px;
@@ -68,7 +68,7 @@ component ReportGatePage {
                     vertical-alignment: center;
                     text: "Loading the stored scan report from the local database…";
                     color: Theme.text;
-                    font-size: 13px;
+                    font-size: Theme.text-secondary;
                     wrap: word-wrap;
                 }
             }
@@ -79,7 +79,7 @@ component ReportGatePage {
             Text {
                 text: AppUi.report-error;
                 color: Theme.text;
-                font-size: 13px;
+                font-size: Theme.text-secondary;
                 wrap: word-wrap;
             }
             HorizontalLayout {
@@ -95,11 +95,11 @@ component ReportGatePage {
             Text {
                 text: "The latest scan did not return a stored report";
                 color: Theme.text;
-                font-size: 13px;
+                font-size: Theme.text-secondary;
                 wrap: word-wrap;
             }
             HorizontalLayout {
-                spacing: 8px;
+                spacing: Theme.space-2;
                 Button {
                     text: "Try loading again";
                     clicked => { UiActions.overview-retry-report(); }
@@ -166,16 +166,16 @@ component AboutDialog inherits FocusScope {
                 TouchArea { clicked => { } }
 
                 VerticalLayout {
-                    padding: 20px;
-                    spacing: 10px;
+                    padding: Theme.space-5;
+                    spacing: Theme.space-3;
 
                     HorizontalLayout {
-                        spacing: 12px;
+                        spacing: Theme.space-3;
                         Text {
                             horizontal-stretch: 1;
                             text: "About GridLoom";
                             color: Theme.text;
-                            font-size: 20px;
+                            font-size: Theme.text-page;
                             font-weight: 700;
                             wrap: word-wrap;
                         }
@@ -188,21 +188,21 @@ component AboutDialog inherits FocusScope {
                     Text {
                         text: AppUi.sidebar-version + " · local-only static workbook inspection.";
                         color: Theme.text;
-                        font-size: 13px;
+                        font-size: Theme.text-secondary;
                         wrap: word-wrap;
                     }
 
                     Text {
                         text: "GridLoom inspects supported workbook structure without executing workbook content, modifying source files, or making network requests from the analysis engine";
                         color: Theme.muted;
-                        font-size: 13px;
+                        font-size: Theme.text-secondary;
                         wrap: word-wrap;
                     }
 
                     Text {
                         text: "Built with Slint 1.19.1, used under the Slint Royalty-free License 2.0. License text: https://slint.dev";
                         color: Theme.muted;
-                        font-size: 12px;
+                        font-size: Theme.text-label;
                         wrap: word-wrap;
                     }
 
@@ -273,13 +273,13 @@ component DeleteDialog inherits FocusScope {
                 TouchArea { clicked => { } }
 
                 VerticalLayout {
-                    padding: 20px;
-                    spacing: 10px;
+                    padding: Theme.space-5;
+                    spacing: Theme.space-3;
 
                     Text {
                         text: "Delete project and local scan data?";
                         color: Theme.text;
-                        font-size: 20px;
+                        font-size: Theme.text-page;
                         font-weight: 700;
                         wrap: word-wrap;
                     }
@@ -287,13 +287,13 @@ component DeleteDialog inherits FocusScope {
                     Text {
                         text: "This permanently removes project \"" + AppUi.delete-confirm-project-name + "\" and all stored scan runs, findings, and reports from the local database. This cannot be undone.";
                         color: Theme.text;
-                        font-size: 13px;
+                        font-size: Theme.text-secondary;
                         wrap: word-wrap;
                     }
                     Text {
                         text: "Source workbooks in " + AppUi.delete-confirm-project-path + " are not deleted or changed.";
                         color: Theme.muted;
-                        font-size: 13px;
+                        font-size: Theme.text-secondary;
                         wrap: word-wrap;
                     }
 
@@ -303,7 +303,7 @@ component DeleteDialog inherits FocusScope {
                     }
 
                     HorizontalLayout {
-                        spacing: 8px;
+                        spacing: Theme.space-2;
                         alignment: end;
                         cancel-button := Button {
                             text: "Cancel";
@@ -376,16 +376,16 @@ component PreviewDialog inherits FocusScope {
                 TouchArea { clicked => { } }
 
                 VerticalLayout {
-                    padding: 20px;
-                    spacing: 10px;
+                    padding: Theme.space-5;
+                    spacing: Theme.space-3;
 
                     HorizontalLayout {
-                        spacing: 12px;
+                        spacing: Theme.space-3;
                         Text {
                             horizontal-stretch: 1;
                             text: AppUi.preview-title;
                             color: Theme.text;
-                            font-size: 18px;
+                            font-size: Theme.text-section;
                             font-weight: 700;
                             wrap: word-wrap;
                         }
@@ -398,7 +398,7 @@ component PreviewDialog inherits FocusScope {
                     Text {
                         text: "This is the exact content that will be written";
                         color: Theme.muted;
-                        font-size: 12px;
+                        font-size: Theme.text-label;
                         wrap: word-wrap;
                     }
 
@@ -410,13 +410,13 @@ component PreviewDialog inherits FocusScope {
                         border-color: Theme.border;
                         ScrollView {
                             VerticalLayout {
-                                padding: 10px;
+                                padding: Theme.space-3;
                                 Text {
                                     width: 100%;
                                     text: AppUi.preview-text;
                                     color: Theme.text;
                                     font-family: "monospace";
-                                    font-size: 11px;
+                                    font-size: Theme.text-caption;
                                     wrap: no-wrap;
                                 }
                             }
@@ -424,7 +424,7 @@ component PreviewDialog inherits FocusScope {
                     }
 
                     HorizontalLayout {
-                        spacing: 8px;
+                        spacing: Theme.space-2;
                         alignment: end;
                         Button {
                             text: "Save findings CSV";
@@ -461,9 +461,9 @@ component NavItem inherits Rectangle {
     animate background { duration: 150ms; easing: ease-out; }
 
     HorizontalLayout {
-        padding-left: 12px;
-        padding-right: 12px;
-        spacing: 10px;
+        padding-left: Theme.space-3;
+        padding-right: Theme.space-3;
+        spacing: Theme.space-3;
 
         Icon {
             glyph: root.glyph;
@@ -474,7 +474,7 @@ component NavItem inherits Rectangle {
             vertical-alignment: center;
             text: root.label;
             color: root.active ? Theme.accent : Theme.text;
-            font-size: 13px;
+            font-size: Theme.text-secondary;
             font-weight: root.active ? 700 : 400;
             wrap: no-wrap;
             overflow: elide;
@@ -490,7 +490,7 @@ export component AppWindow inherits Window {
     min-width: 860px;
     min-height: 560px;
     background: Theme.bg;
-    default-font-size: 14px;
+    default-font-size: Theme.text-secondary;
 
     if AppUi.shell-state == "loading" : Rectangle {
         x: 0;
@@ -506,24 +506,24 @@ export component AppWindow inherits Window {
                 Card {
                     width: 460px;
                     HorizontalLayout {
-                        spacing: 12px;
+                        spacing: Theme.space-3;
                         Spinner {
                             width: 30px;
                             height: 30px;
                         }
                         VerticalLayout {
                             horizontal-stretch: 1;
-                            spacing: 4px;
+                            spacing: Theme.space-1;
                             Text {
                                 text: "Loading GridLoom…";
                                 color: Theme.text;
-                                font-size: 18px;
+                                font-size: Theme.text-section;
                                 font-weight: 700;
                             }
                             Text {
                                 text: "Connecting to the local desktop backend.";
                                 color: Theme.muted;
-                                font-size: 13px;
+                                font-size: Theme.text-secondary;
                                 wrap: word-wrap;
                             }
                         }
@@ -546,24 +546,24 @@ export component AppWindow inherits Window {
                 alignment: center;
                 Card {
                     width: 520px;
-                    spacing: 10px;
+                    spacing: Theme.space-3;
                     Text {
                         text: "GridLoom";
                         color: Theme.accent;
-                        font-size: 12px;
+                        font-size: Theme.text-label;
                         font-weight: 700;
                     }
                     Text {
                         text: AppUi.database-path != "" ? "Local project data unavailable" : "Desktop backend unavailable";
                         color: Theme.text;
-                        font-size: 20px;
+                        font-size: Theme.text-page;
                         font-weight: 700;
                         wrap: word-wrap;
                     }
                     Text {
                         text: AppUi.shell-error;
                         color: Theme.text;
-                        font-size: 13px;
+                        font-size: Theme.text-secondary;
                         wrap: word-wrap;
                     }
                     HorizontalLayout {
@@ -591,24 +591,24 @@ export component AppWindow inherits Window {
                 alignment: center;
                 Card {
                     width: 560px;
-                    spacing: 10px;
+                    spacing: Theme.space-3;
                     Text {
                         text: "GridLoom";
                         color: Theme.accent;
-                        font-size: 12px;
+                        font-size: Theme.text-label;
                         font-weight: 700;
                     }
                     Text {
                         text: "Local database unavailable";
                         color: Theme.text;
-                        font-size: 20px;
+                        font-size: Theme.text-page;
                         font-weight: 700;
                         wrap: word-wrap;
                     }
                     Text {
                         text: AppUi.database-error;
                         color: Theme.text;
-                        font-size: 13px;
+                        font-size: Theme.text-secondary;
                         wrap: word-wrap;
                     }
                     Fact {
@@ -648,11 +648,11 @@ export component AppWindow inherits Window {
             }
 
             VerticalLayout {
-                padding: 14px;
-                spacing: 10px;
+                padding: Theme.space-4;
+                spacing: Theme.space-3;
 
                 HorizontalLayout {
-                    spacing: 8px;
+                    spacing: Theme.space-2;
                     Logo {
                         size: 28px;
                     }
@@ -662,13 +662,13 @@ export component AppWindow inherits Window {
                         Text {
                             text: "GridLoom";
                             color: Theme.text;
-                            font-size: 16px;
+                            font-size: Theme.text-body;
                             font-weight: 700;
                         }
                         Text {
                             text: "Local-only analysis";
                             color: Theme.muted;
-                            font-size: 11px;
+                            font-size: Theme.text-caption;
                         }
                     }
                 }
@@ -683,11 +683,11 @@ export component AppWindow inherits Window {
                 }
 
                 if AppUi.has-selected-project : VerticalLayout {
-                    spacing: 6px;
+                    spacing: Theme.space-2;
                     Text {
                         text: "Current project";
                         color: Theme.muted;
-                        font-size: 11px;
+                        font-size: Theme.text-caption;
                         font-weight: 700;
                     }
                     ComboBox {
@@ -739,13 +739,13 @@ export component AppWindow inherits Window {
                 Text {
                     text: "Read-only static inspection";
                     color: Theme.muted;
-                    font-size: 11px;
+                    font-size: Theme.text-caption;
                     wrap: word-wrap;
                 }
                 Text {
                     text: AppUi.sidebar-version;
                     color: Theme.muted;
-                    font-size: 11px;
+                    font-size: Theme.text-caption;
                     wrap: word-wrap;
                 }
             }
@@ -760,9 +760,9 @@ export component AppWindow inherits Window {
                 spacing: 0;
 
                 if AppUi.events-error != "" : VerticalLayout {
-                    padding-left: 24px;
-                    padding-right: 24px;
-                    padding-top: 16px;
+                    padding-left: Theme.space-5;
+                    padding-right: Theme.space-5;
+                    padding-top: Theme.space-4;
                     Callout {
                         tone: "warning";
                         body: AppUi.events-error;
@@ -780,20 +780,33 @@ export component AppWindow inherits Window {
                     vertical-scrollbar-policy: ScrollBarPolicy.as-needed;
 
                     VerticalLayout {
-                        padding-left: 24px;
-                        padding-right: 24px;
-                        padding-top: 20px;
+                        padding-left: Theme.space-5;
+                        padding-right: Theme.space-5;
+                        padding-top: Theme.space-5;
                         padding-bottom: 32px;
-                        spacing: 12px;
+                        spacing: Theme.space-3;
 
-                        if AppUi.view == "projects" : ProjectsView { }
-                        if AppUi.view == "overview" : OverviewView { }
-                        if AppUi.view == "settings" : SettingsView { }
+                        // Page morph: entering content fades in 180ms ease-out
+                        // (Emil rule: enter fast, exit fast, only opacity+transform).
+                        page-wrap := Rectangle {
+                            property <float> page-opacity: 0;
+                            opacity: page-wrap.page-opacity;
+                            animate page-opacity { duration: 180ms; easing: ease-out; }
+                            states [
+                                s-projects when AppUi.view == "projects" : { page-wrap.page-opacity: 1; }
+                                s-overview when AppUi.view == "overview" : { page-wrap.page-opacity: 1; }
+                                s-settings when AppUi.view == "settings" : { page-wrap.page-opacity: 1; }
+                                s-records when AppUi.view == "workbooks" || AppUi.view == "findings" || AppUi.view == "dependencies" : { page-wrap.page-opacity: 1; }
+                            ]
+                            if AppUi.view == "projects" : ProjectsView { }
+                            if AppUi.view == "overview" : OverviewView { }
+                            if AppUi.view == "settings" : SettingsView { }
 
-                        if (AppUi.view == "workbooks" || AppUi.view == "findings" || AppUi.view == "dependencies") && AppUi.report-view-state != "ready" : ReportGatePage { }
-                        if AppUi.view == "workbooks" && AppUi.report-view-state == "ready" : WorkbooksView { }
-                        if AppUi.view == "findings" && AppUi.report-view-state == "ready" : FindingsView { }
-                        if AppUi.view == "dependencies" && AppUi.report-view-state == "ready" : DependenciesView { }
+                            if (AppUi.view == "workbooks" || AppUi.view == "findings" || AppUi.view == "dependencies") && AppUi.report-view-state != "ready" : ReportGatePage { }
+                            if AppUi.view == "workbooks" && AppUi.report-view-state == "ready" : WorkbooksView { }
+                            if AppUi.view == "findings" && AppUi.report-view-state == "ready" : FindingsView { }
+                            if AppUi.view == "dependencies" && AppUi.report-view-state == "ready" : DependenciesView { }
+                        }
                     }
                 }
             }
