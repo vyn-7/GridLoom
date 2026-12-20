@@ -15,7 +15,7 @@
 - [ ] CSP is restrictive for the bundled app.
 - [ ] No runtime network requests occur during scanning.
 - [ ] Default exports exclude raw formulas/VBA and absolute paths unless explicitly chosen.
-- [ ] CSV and HTML injection tests pass.
+- [ ] CSV injection tests pass (HTML export removed 2026-12-20; see D-008).
 - [ ] Deletion of app-stored project data works as documented.
 
 ### Quality

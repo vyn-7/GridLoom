@@ -48,7 +48,7 @@ Help a user answer four questions about a selected folder of legacy workbooks:
 6. **Reference extraction:** extract supported formula references using a parser and build explicit graph edges. Unresolved references remain visible as unresolved nodes or findings.
 7. **External dependency inventory:** report detected external workbook/file references. Only mark a target missing if the reference can be resolved safely and the target was actually checked.
 8. **Findings interface:** filter/search findings; view rule ID, severity, location, evidence summary, explanation, confidence, limitations, and suggested manual follow-up.
-9. **Reports:** export an HTML report and CSV findings file to a user-selected destination.
+9. **Reports:** export a CSV findings file (with an in-app preview) to a user-selected destination.
 10. **Scan summary:** display scan counts and a clear “not analyzed / unsupported” section.
 11. **Failure handling:** malformed, encrypted, unsupported, oversized, or unreadable files produce per-file errors and do not crash the entire scan.
 12. **Project history:** preserve scan metadata and results locally; detect when file bytes have changed since the previous scan.
@@ -124,7 +124,7 @@ Help a user answer four questions about a selected folder of legacy workbooks:
 
 ## 8. Acceptance criteria for MVP
 
-The MVP is acceptable when a user can select a fixture folder, scan all supported files without modifying them, review workbook inventory and findings, understand parsing failures, export an HTML and CSV report, reopen the app and find the local project, and run the full test suite successfully. No feature may be marked complete solely because the UI renders sample data.
+The MVP is acceptable when a user can select a fixture folder, scan all supported files without modifying them, review workbook inventory and findings, understand parsing failures, export a CSV report, reopen the app and find the local project, and run the full test suite successfully. No feature may be marked complete solely because the UI renders sample data.
 
 ## 9. Product success signals
 

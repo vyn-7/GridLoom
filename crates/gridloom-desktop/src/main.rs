@@ -967,41 +967,6 @@ fn wire_actions(ui: &AppWindow, vm: Arc<Mutex<Vm>>, sink: Arc<dyn EventSink>) {
     // Export ---------------------------------------------------------------
     let weak = ui.as_weak();
     let vm_export = vm.clone();
-    actions.on_export_html(move || {
-        let Some(ui) = weak.upgrade() else { return };
-        let vm = vm_export.lock().expect("view model mutex");
-        let Some(report) = vm.report.clone() else {
-            return;
-        };
-        let label = vm
-            .selected
-            .as_ref()
-            .map(|project| project.name.clone())
-            .unwrap_or_else(|| "project".to_string());
-        drop(vm);
-        let default_name = format!("{}-gridloom-report.html", sanitize_file_stem(&label));
-        let Some(path) = rfd::FileDialog::new()
-            .set_title("Save HTML report")
-            .set_file_name(&default_name)
-            .save_file()
-        else {
-            return;
-        };
-        let html = gridloom_core::export::html_report_export(&report, &label);
-        match std::fs::write(&path, html) {
-            Ok(()) => {
-                ui.global::<AppUi>()
-                    .set_notice(format!("HTML report saved to {}", path.display()).into());
-            }
-            Err(_) => {
-                ui.global::<AppUi>()
-                    .set_notice("The report could not be saved to the chosen location.".into());
-            }
-        }
-    });
-
-    let weak = ui.as_weak();
-    let vm_export = vm.clone();
     actions.on_export_csv(move || {
         let Some(ui) = weak.upgrade() else { return };
         let vm = vm_export.lock().expect("view model mutex");
@@ -1037,7 +1002,7 @@ fn wire_actions(ui: &AppWindow, vm: Arc<Mutex<Vm>>, sink: Arc<dyn EventSink>) {
 
     let weak = ui.as_weak();
     let vm_preview = vm.clone();
-    actions.on_preview_open(move |kind| {
+    actions.on_preview_open(move |_kind| {
         let Some(ui) = weak.upgrade() else { return };
         let mut vm = vm_preview.lock().expect("view model mutex");
         let Some(report) = vm.report.clone() else {
@@ -1048,21 +1013,11 @@ fn wire_actions(ui: &AppWindow, vm: Arc<Mutex<Vm>>, sink: Arc<dyn EventSink>) {
             .as_ref()
             .map(|project| project.name.clone())
             .unwrap_or_else(|| "project".to_string());
-        let kind = kind.to_string();
-        let (title, content) = match kind.as_str() {
-            "csv" => (
-                "Findings CSV preview".to_string(),
-                gridloom_core::export::csv_findings_export(&report, &label),
-            ),
-            _ => (
-                "HTML report preview".to_string(),
-                gridloom_core::export::html_report_export(&report, &label),
-            ),
-        };
-        vm.pending_export = Some((kind.clone(), content.clone()));
+        let content = gridloom_core::export::csv_findings_export(&report, &label);
+        vm.pending_export = Some(("csv".to_string(), content.clone()));
         let app_ui = ui.global::<AppUi>();
-        app_ui.set_preview_kind(kind.into());
-        app_ui.set_preview_title(title.into());
+        app_ui.set_preview_kind("csv".into());
+        app_ui.set_preview_title("Findings CSV preview".into());
         app_ui.set_preview_text(content.into());
         app_ui.set_preview_visible(true);
     });
@@ -1079,15 +1034,12 @@ fn wire_actions(ui: &AppWindow, vm: Arc<Mutex<Vm>>, sink: Arc<dyn EventSink>) {
     actions.on_preview_save(move || {
         let Some(ui) = weak.upgrade() else { return };
         let vm = vm_preview.lock().expect("view model mutex");
-        let Some((kind, content)) = vm.pending_export.clone() else {
+        let Some((_kind, content)) = vm.pending_export.clone() else {
             return;
         };
         drop(vm);
-        let (title, default_name) = if kind == "csv" {
-            ("Save findings CSV", "gridloom-findings.csv".to_string())
-        } else {
-            ("Save HTML report", "gridloom-report.html".to_string())
-        };
+        let title = "Save findings CSV";
+        let default_name = "gridloom-findings.csv".to_string();
         let Some(path) = rfd::FileDialog::new()
             .set_title(title)
             .set_file_name(&default_name)

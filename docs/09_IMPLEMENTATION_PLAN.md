@@ -121,16 +121,17 @@ set up.
 ## Phase 5 — graph and report export
 
 **Status:** in progress. Slice 1 (workbook/sheet-level dependency table) complete
-2026-12-18 and slice 2 (escaped standalone HTML + CSV exports with
-formula-injection defense and version/scope/limitations manifest) complete
-2026-12-20; evidence in `docs/21_PHASE5_EVIDENCE.md`. Graph visualization,
-report preview, and dependency views beyond the table remain to be built.
+2026-12-18 and slice 2 (escaped standalone CSV export with formula-injection
+defense and version/scope/limitations manifest) complete 2026-12-20; the HTML
+report was removed the same day per D-008 (no-HTML-artifacts direction).
+Evidence in `docs/21_PHASE5_EVIDENCE.md`. Graph visualization and dependency
+views beyond the table remain to be built.
 
 ### Tasks
 
 1. Add a workbook/sheet-level dependency table.
 2. Add graph visualization with table alternative.
-3. Implement escaped standalone HTML and CSV exports.
+3. Implement an escaped standalone CSV export (HTML output removed 2026-12-20; see D-008).
 4. Add report preview and privacy/redaction defaults.
 5. Add CSV formula-injection defense.
 6. Ensure reports contain version, scope, and limitations.

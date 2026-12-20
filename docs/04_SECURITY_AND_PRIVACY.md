@@ -238,20 +238,22 @@ Phase 4 implementation and security review (2026-12-17; details in
 
 - Workbook content is untrusted text.
 - Never use `dangerouslySetInnerHTML` for workbook-derived content.
-- HTML report templates must escape all workbook names, formulas, sheet names, source excerpts, paths, and notes.
 - Do not embed scripts sourced from workbook data.
-- Use a restrictive CSP for generated reports where practical; ensure the report remains usable offline.
+- The product exports CSV only (D-008, amended 2026-12-20: no HTML artifacts).
+  If HTML output is ever reintroduced, report templates must escape all
+  workbook names, formulas, sheet names, source excerpts, paths, and notes,
+  ship no scripts or external resources, and pass a security review first.
 - CSV exports must neutralize spreadsheet formula injection for fields beginning with values such as `=`, `+`, `-`, or `@` when opened in spreadsheet software. Document any reversible escaping applied.
 - Avoid leaking full absolute paths in exported reports by default; allow relative paths with optional explicit path inclusion.
 
-Phase 4 UI status (2026-12-17): all project names, paths, sheet/module/name
-data, findings, and error summaries are rendered as React text nodes. The UI
-contains no `dangerouslySetInnerHTML`, `innerHTML`, `eval`, `new Function`,
-`document.write`, or remote URL. The scripted browser smoke test rendered the
-fixture's `<script>alert(1)</script>` sheet name literally with no script
-element under `main` and no alert. HTML and CSV report exports are not
-implemented yet (Phase 5); the HTML escaping and CSV formula-injection
-requirements in this section remain mandatory and untested until then.
+Phase 4 UI status (2026-12-17, updated for the native Slint shell): all project
+names, paths, sheet/module/name data, findings, and error summaries are
+rendered as plain Slint `Text` elements; the UI contains no HTML rendering,
+no `eval`, and no remote URL. The Phase 4 fixture smoke test rendered the
+fixture's `<script>alert(1)</script>` sheet name literally as text with no
+executed content. Phase 5 CSV export (2026-12-20) implements the
+formula-injection defense with tests (`crates/gridloom-core/tests/export.rs`);
+HTML output was removed per D-008 before any HTML export shipped to users.
 
 ## 10. Database safety
 
@@ -290,7 +292,7 @@ persisted incrementally for cancelled or failed runs (documented in
 - [x] Test traversal and symlink escape (Phase 2 tests).
 - [x] Test archive bombs, huge entry counts, oversized formula/module text, malformed XML, invalid paths, and truncated files (Phase 2 `scan_pipeline.rs` / `workbook_extraction.rs`; hostile XML depth remains parser-limited).
 - [x] Test workbook-derived names containing HTML/script payloads in the UI (core test `workbook_controlled_strings_remain_plain_data`; Phase 4 fixture report/browser smoke rendered the `<script>alert(1)</script>` sheet name as literal text with no script element or alert). Cell values are not stored or displayed by default.
-- [x] Test workbook names and cells containing HTML/script payloads in the HTML export (Phase 5 `export.rs`: `html_escapes_all_workbook_controlled_strings` escapes `<script>`/`<img>` and the project label; the export contains no scripts, external resources, or URLs).
+- [x] No HTML export exists (removed 2026-12-20 per D-008 before release; the CSV export is the only artifact, tested for injection defense).
 - [x] Test CSV formula injection cases (Phase 5 `export.rs`: `csv_defuses_formula_injection_prefixes` verifies `=`, `+`, `-`, `@` prefixes are defused with a leading quote; `csv_quotes_fields_containing_commas_quotes_and_newlines` verifies RFC 4180 quoting).
 - [x] Test cancellation and interrupted scans (Phase 4 `scan_progress.rs` four tests; desktop scan-lifecycle/cancel tests; Phase 3 `interrupted_running_scan_is_recorded_as_failed_on_reopen`).
 - [x] Confirm no network requests are made during scanning (no network client dependency in `gridloom-core`; no network capability granted; production CSP restricts `connect-src` to Tauri IPC; runtime network observation remains a release check).

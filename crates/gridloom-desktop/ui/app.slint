@@ -347,7 +347,7 @@ component PreviewDialog inherits FocusScope {
                     }
 
                     Text {
-                        text: "This is the exact content that will be written. Workbook-derived text is escaped (HTML) or defused (CSV). Choose Save to pick a destination; existing files are confirmed before overwrite.";
+                        text: "This is the exact content that will be written. Workbook-derived text is CSV-quoted and defused against spreadsheet formula injection. Choose Save to pick a destination; existing files are confirmed before overwrite.";
                         color: Theme.muted;
                         font-size: 12px;
                         wrap: word-wrap;
@@ -378,7 +378,7 @@ component PreviewDialog inherits FocusScope {
                         spacing: 8px;
                         alignment: end;
                         Button {
-                            text: AppUi.preview-kind == "html" ? "Save HTML report" : "Save findings CSV";
+                            text: "Save findings CSV";
                             primary: true;
                             clicked => { UiActions.preview-save(); }
                         }

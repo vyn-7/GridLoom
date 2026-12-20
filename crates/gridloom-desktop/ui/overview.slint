@@ -249,16 +249,12 @@ export component OverviewView {
                     HorizontalLayout {
                         spacing: 8px;
                         Button {
-                            text: "Export HTML report";
-                            clicked => { UiActions.export-html(); }
-                        }
-                        Button {
                             text: "Export findings CSV";
                             clicked => { UiActions.export-csv(); }
                         }
                     }
                     Text {
-                        text: "Exports are saved to a folder you choose. The HTML report is a standalone file with no scripts; the CSV defuses spreadsheet formula injection. Existing files are confirmed before overwrite.";
+                        text: "The CSV is saved to a location you choose and defuses spreadsheet formula injection. Existing files are confirmed before overwrite.";
                         color: Theme.muted;
                         font-size: 12px;
                         wrap: word-wrap;

@@ -239,5 +239,5 @@ Phase 5 slice 1 adds the Dependencies screen. Verification details are in
   edges.
 - **Not implemented yet:** the graph visualization and cell-level dependency
   view (only sample cells per aggregated row exist), Reports navigation,
-  report preview, and HTML/CSV export with injection defenses and privacy
+  report preview, and CSV export with injection defenses and privacy
   options.

@@ -249,3 +249,15 @@ is held in the view model (`pending_export`).
   `export.rs`.
 - The HTML export ships inline CSS only; a future theming pass must keep the
   no-external-resources contract.
+
+
+## Supersession (2026-12-20, same day): HTML export removed
+
+The slice 2 HTML report export documented above was removed on the owner's
+direction: the product is a native desktop and mobile application with no
+HTML artifacts (D-008 amended). Deleted: `html_report_export`, `html_escape`,
+the two HTML export tests, the `export-html` callback, and the HTML preview
+mode. The CSV export, its injection defense, its tests, the preview modal,
+and the manifest remain unchanged. If HTML output is ever reintroduced it
+requires escaping, no scripts/external resources, and a security review
+(`docs/04` section 9).

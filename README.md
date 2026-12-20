@@ -41,7 +41,7 @@ The app is not an Excel replacement, a calculation engine, a macro sandbox, a re
 - Formula syntax analysis: evaluate `formualizer-parse` behind an adapter; do not use its evaluation or mutation features.
 - Dependency graph: `petgraph` only if it provides clear value; otherwise use a small, tested internal graph model.
 - Local database: SQLite through `rusqlite` with a bundled SQLite build if confirmed suitable.
-- Report export: generated HTML and CSV, with explicit privacy controls.
+- Report export: generated CSV with an in-app preview, with explicit privacy controls.
 
 Exact crate/npm versions are intentionally not frozen in prose. The implementation agent must verify current releases, licenses, minimum toolchain requirements, and platform support at implementation time, then commit lockfiles.
 
@@ -76,7 +76,7 @@ Implementation evidence:
 
 ## MVP boundary
 
-The MVP should scan `.xlsx` and `.xlsm` files from a user-selected folder, produce a workbook inventory, extract supported workbook/sheet/formula/VBA metadata, build a graph from references that can be parsed with known semantics, show findings with limitations, and export HTML/CSV reports. Unsupported or ambiguous cases must be counted and disclosed.
+The MVP should scan `.xlsx` and `.xlsm` files from a user-selected folder, produce a workbook inventory, extract supported workbook/sheet/formula/VBA metadata, build a graph from references that can be parsed with known semantics, show findings with limitations, and export CSV reports. Unsupported or ambiguous cases must be counted and disclosed.
 
 The initial scope does **not** include automatic workbook repair, macro execution, actual Excel recalculation, arbitrary database/Power Query introspection, cloud sync, accounts, payments, remote telemetry, or AI-generated assessments.
 

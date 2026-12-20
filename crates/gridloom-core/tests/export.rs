@@ -1,14 +1,14 @@
-//! Integration tests for standalone HTML and CSV exports of a stored scan
-//! report. These tests verify the security posture required by
-//! `docs/04_SECURITY_AND_PRIVACY.md` section 9: workbook-controlled strings
-//! must be escaped in HTML and defused in CSV, and the export manifest must
+//! Integration tests for the CSV export of a stored scan report. These tests
+//! verify the security posture required by `docs/04_SECURITY_AND_PRIVACY.md`
+//! section 9: workbook-controlled strings must be CSV-quoted and defused
+//! against spreadsheet formula injection, and the export manifest must
 //! disclose versions, scope, and limitations.
 
 use gridloom_core::domain::{
     Confidence, FileRecord, Finding, FindingCategory, FindingLocation, ScanReport, ScanScope,
     ScanStatus, Severity, SeverityCounts, WorkbookSummary,
 };
-use gridloom_core::export::{csv_findings_export, html_report_export};
+use gridloom_core::export::csv_findings_export;
 use gridloom_core::traverse::DiscoveryStats;
 use gridloom_core::workbook::SourceFormat;
 
@@ -179,51 +179,6 @@ fn csv_manifest_discloses_versions_scope_and_counts() {
     });
     let csv2 = csv_findings_export(&report, "Budget rescue");
     assert!(csv2.contains("LIMITATION_FORMULA_EXECUTION"));
-}
-
-#[test]
-fn html_escapes_all_workbook_controlled_strings() {
-    let report = report_with(vec![finding(
-        "LINK.EXTERNAL_REFERENCE",
-        Severity::Low,
-        Some("<script>alert(1)</script>.xlsx"),
-        "<img src=x onerror=alert(2)>",
-    )]);
-    let html = html_report_export(&report, "Proj <1>");
-    assert!(
-        !html.contains("<script>alert(1)</script>"),
-        "raw script tag leaked into HTML"
-    );
-    assert!(
-        html.contains("&lt;script&gt;"),
-        "expected escaped script tag"
-    );
-    assert!(!html.contains("<img src=x"), "raw img tag leaked into HTML");
-    assert!(
-        html.contains("Proj &lt;1&gt;"),
-        "project label must be escaped"
-    );
-    // Standalone: no scripts, no external resources.
-    assert!(!html.to_lowercase().contains("<script"));
-    assert!(!html.contains("http://") && !html.contains("https://"));
-}
-
-#[test]
-fn html_manifest_discloses_status_scope_and_honest_disclaimer() {
-    let report = report_with(Vec::new());
-    let html = html_report_export(&report, "P");
-    assert!(html.contains("Partial scan"), "status label expected");
-    assert!(html.contains("analyzer-1"));
-    assert!(html.contains("rules-3"));
-    assert!(
-        html.to_lowercase().contains("not included"),
-        "scope disclosure expected"
-    );
-    assert!(
-        html.to_lowercase().contains("missing finding"),
-        "the honest no-safety disclaimer is required"
-    );
-    assert!(html.starts_with("<!DOCTYPE html>"));
 }
 
 // --- helpers ---------------------------------------------------------------
