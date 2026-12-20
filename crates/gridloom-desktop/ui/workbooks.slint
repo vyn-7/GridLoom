@@ -16,7 +16,7 @@ export component WorkbooksView {
         PageHeader {
             eyebrow: AppUi.report-project-name;
             title: "Workbooks";
-            lede: "Inventory of supported and unsupported spreadsheet files found in the selected folder. Relative paths are shown; source files were not modified.";
+            lede: "Inventory of scanned files";
         }
 
         Card {
@@ -257,14 +257,14 @@ export component WorkbooksView {
                 spacing: 10px;
                 DetailHeading { text: "Analysis coverage"; }
                 Text {
-                    text: "This spreadsheet format is outside the supported formats for this build. It was inventoried but not parsed, so no sheets, formulas, VBA metadata, or external references were inspected.";
+                    text: "This spreadsheet format is outside the supported formats for this build";
                     color: Theme.text;
                     font-size: 13px;
                     wrap: word-wrap;
                 }
                 DetailHeading { text: "Parse warnings"; }
                 Text {
-                    text: "No parsing was attempted, so there are no parser warnings for this file. It may still contain behavior GridLoom cannot inspect.";
+                    text: "No parsing was attempted, so there are no parser warnings for this file";
                     color: Theme.muted;
                     font-size: 13px;
                     wrap: word-wrap;
@@ -363,7 +363,7 @@ export component WorkbooksView {
                     spacing: 8px;
                     DetailHeading { text: "External references"; }
                     if AppUi.wb-detail-external-empty : Text {
-                        text: "No external workbook reference findings were recorded for this file. External-link relationship parts are not inspected.";
+                        text: "No external workbook reference findings were recorded for this file";
                         color: Theme.muted;
                         font-size: 13px;
                         wrap: word-wrap;
@@ -412,7 +412,7 @@ export component WorkbooksView {
                         wrap: word-wrap;
                     }
                     if AppUi.wb-detail-has-workbook && !AppUi.wb-detail-vba-present : Text {
-                        text: "No VBA project was reported for this workbook. This does not prove that no macro-related content exists elsewhere.";
+                        text: "No VBA project was reported for this workbook";
                         color: Theme.muted;
                         font-size: 13px;
                         wrap: word-wrap;
@@ -435,7 +435,7 @@ export component WorkbooksView {
                             }
                         }
                         Text {
-                            text: "VBA source code, declared references, and macro behavior are not inspected. Preserve this workbook for manual macro review.";
+                            text: "VBA source code, declared references, and macro behavior are not inspected";
                             color: Theme.muted;
                             font-size: 12px;
                             wrap: word-wrap;
@@ -470,7 +470,7 @@ export component WorkbooksView {
                         body: AppUi.wb-detail-parse-message;
                     }
                     if !AppUi.wb-detail-has-parse-warning : Text {
-                        text: "No parse warning was recorded. Unsupported features may still be listed in the coverage notes above.";
+                        text: "No parse warning was recorded";
                         color: Theme.muted;
                         font-size: 13px;
                         wrap: word-wrap;

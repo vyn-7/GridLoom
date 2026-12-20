@@ -4,7 +4,7 @@
 import { Button, LineEdit } from "std-widgets.slint";
 import { AppUi, UiActions } from "state.slint";
 import {
-    Theme, Logo,
+    Theme, Logo, Icon,
     Badge, Callout, Card, Divider, EmptyState, PageHeader, SectionTitle,
 } from "widgets.slint";
 
@@ -17,7 +17,7 @@ export component ProjectsView {
         if AppUi.has-projects : PageHeader {
             eyebrow: "Workspace";
             title: "Projects";
-            lede: "Open a project to scan its folder, review findings, or inspect the workbook inventory.";
+            lede: "Scan folders, review findings, inspect workbooks.";
 
             if !AppUi.show-create-form : Button {
                 text: AppUi.refresh-projects-label;
@@ -47,15 +47,20 @@ export component ProjectsView {
                     VerticalLayout {
                         padding: 12px;
                         spacing: 6px;
-                        Text {
-                            text: "Files stay on this computer";
-                            color: Theme.text;
-                            font-size: 14px;
-                            font-weight: 700;
-                            wrap: word-wrap;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+                            Icon { glyph: "lock"; color: Theme.accent; }
+                            Text {
+                                text: "Files stay local";
+                                color: Theme.text;
+                                font-size: 14px;
+                                font-weight: 700;
+                                wrap: word-wrap;
+                            }
                         }
                         Text {
-                            text: "Scanning runs locally. GridLoom has no accounts, cloud sync, telemetry, or network calls from the analysis engine.";
+                            text: "No accounts, cloud sync, or network calls.";
                             color: Theme.muted;
                             font-size: 13px;
                             wrap: word-wrap;
@@ -71,15 +76,20 @@ export component ProjectsView {
                     VerticalLayout {
                         padding: 12px;
                         spacing: 6px;
-                        Text {
-                            text: "Workbooks are never executed";
-                            color: Theme.text;
-                            font-size: 14px;
-                            font-weight: 700;
-                            wrap: word-wrap;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+                            Icon { glyph: "close"; color: Theme.accent; }
+                            Text {
+                                text: "Nothing executes";
+                                color: Theme.text;
+                                font-size: 14px;
+                                font-weight: 700;
+                                wrap: word-wrap;
+                            }
                         }
                         Text {
-                            text: "Macros, formulas, scripts, and external connections are not run or evaluated. Only supported workbook structure is read statically.";
+                            text: "Only workbook structure is read.";
                             color: Theme.muted;
                             font-size: 13px;
                             wrap: word-wrap;
@@ -103,7 +113,7 @@ export component ProjectsView {
                             wrap: word-wrap;
                         }
                         Text {
-                            text: "Workbooks are opened read-only. Results describe what was detected, with limits; they are not a guarantee that a workbook is safe or correct.";
+                            text: "Workbooks are opened read-only";
                             color: Theme.muted;
                             font-size: 13px;
                             wrap: word-wrap;
@@ -164,7 +174,7 @@ export component ProjectsView {
                     }
                 }
                 Text {
-                    text: "The selected folder path is stored with the project so it can be rescanned later. Symlinks and special files are skipped.";
+                    text: "The selected folder path is stored with the project so it can be rescanned later";
                     color: Theme.muted;
                     font-size: 12px;
                     wrap: word-wrap;
@@ -186,7 +196,7 @@ export component ProjectsView {
                         wrap: word-wrap;
                     }
                     Text {
-                        text: "Creating a project does not start parsing. You will start the scan explicitly from the project page.";
+                        text: "Creating a project does not start parsing";
                         color: Theme.neutral-text;
                         font-size: 13px;
                         wrap: word-wrap;
@@ -232,7 +242,7 @@ export component ProjectsView {
                             horizontal-stretch: 1;
                         }
                         Text {
-                            text: "Point GridLoom at a folder. It inventories the files, maps formula dependencies, and tells you exactly what it could not inspect.";
+                            text: "Point GridLoom at a folder";
                             color: Theme.muted;
                             font-size: Theme.text-secondary;
                             wrap: word-wrap;

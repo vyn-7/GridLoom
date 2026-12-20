@@ -33,7 +33,21 @@ use format::{
     sheet_visibility_label, source_format_label,
 };
 
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel, Weak};
+use slint::{ComponentHandle, ModelRc, SharedString, Timer, VecModel, Weak};
+
+/// Show a toast: set the notice text and schedule its dismissal. One shared
+/// timer keeps at most one toast alive; a new toast replaces the old.
+fn show_toast(ui: &AppWindow, message: &str, tone: &str) {
+    let app_ui = ui.global::<AppUi>();
+    app_ui.set_notice(message.into());
+    app_ui.set_notice_tone(tone.into());
+    let weak = ui.as_weak();
+    Timer::single_shot(std::time::Duration::from_secs(4), move || {
+        if let Some(ui) = weak.upgrade() {
+            ui.global::<AppUi>().set_notice("".into());
+        }
+    });
+}
 
 slint::include_modules!();
 
@@ -344,7 +358,7 @@ impl EventSink for ScanSink {
                         vm.reload_report();
                     }
                     if let Err(message) = vm.refresh_projects() {
-                        ui.global::<AppUi>().set_notice(message.into());
+                        show_toast(&ui, &message, "error");
                     }
                     let vm_ref = &*vm;
                     present_all(&ui, vm_ref);
@@ -371,7 +385,7 @@ fn main() -> Result<(), slint::PlatformError> {
         if vm.database_ready()
             && let Err(message) = vm.refresh_projects()
         {
-            ui.global::<AppUi>().set_notice(message.into());
+            show_toast(&ui, &message, "error");
         }
         present_all(&ui, &vm);
     }
@@ -396,7 +410,7 @@ fn wire_actions(ui: &AppWindow, vm: Arc<Mutex<Vm>>, sink: Arc<dyn EventSink>) {
         if vm.database_ready()
             && let Err(message) = vm.refresh_projects()
         {
-            ui.global::<AppUi>().set_notice(message.into());
+            show_toast(&ui, &message, "error");
         }
         present_all(&ui, &vm);
     });
@@ -484,7 +498,7 @@ fn wire_actions(ui: &AppWindow, vm: Arc<Mutex<Vm>>, sink: Arc<dyn EventSink>) {
         let Some(ui) = weak.upgrade() else { return };
         let mut vm = vm_refresh.lock().expect("view model mutex");
         if let Err(message) = vm.refresh_projects() {
-            ui.global::<AppUi>().set_notice(message.into());
+            show_toast(&ui, &message, "error");
         }
         present_all(&ui, &vm);
     });
@@ -554,7 +568,7 @@ fn wire_actions(ui: &AppWindow, vm: Arc<Mutex<Vm>>, sink: Arc<dyn EventSink>) {
         match vm.state.create_project(&name, &root) {
             Ok(summary) => {
                 if let Err(message) = vm.refresh_projects() {
-                    ui.global::<AppUi>().set_notice(message.into());
+                    show_toast(&ui, &message, "error");
                 }
                 vm.clear_project_data();
                 vm.selected = Some(summary);
@@ -584,7 +598,7 @@ fn wire_actions(ui: &AppWindow, vm: Arc<Mutex<Vm>>, sink: Arc<dyn EventSink>) {
         vm.refresh_selected();
         vm.reload_report();
         if let Err(message) = vm.refresh_projects() {
-            ui.global::<AppUi>().set_notice(message.into());
+            show_toast(&ui, &message, "error");
         }
         present_all(&ui, &vm);
     });
@@ -1028,11 +1042,14 @@ fn wire_actions(ui: &AppWindow, vm: Arc<Mutex<Vm>>, sink: Arc<dyn EventSink>) {
             Ok(()) => {
                 let app_ui = ui.global::<AppUi>();
                 app_ui.set_preview_visible(false);
-                app_ui.set_notice(format!("Saved to {}", path.display()).into());
+                show_toast(&ui, &format!("Saved to {}", path.display()), "ok");
             }
             Err(_) => {
-                ui.global::<AppUi>()
-                    .set_notice("The export could not be saved to the chosen location.".into());
+                show_toast(
+                    &ui,
+                    "The export could not be saved to the chosen location.",
+                    "error",
+                );
             }
         }
     });
@@ -1076,7 +1093,7 @@ fn wire_actions(ui: &AppWindow, vm: Arc<Mutex<Vm>>, sink: Arc<dyn EventSink>) {
             Ok(()) => {
                 vm.clear_project_data();
                 if let Err(message) = vm.refresh_projects() {
-                    ui.global::<AppUi>().set_notice(message.into());
+                    show_toast(&ui, &message, "error");
                 }
                 let app_ui = ui.global::<AppUi>();
                 app_ui.set_deleting(false);
@@ -1090,27 +1107,6 @@ fn wire_actions(ui: &AppWindow, vm: Arc<Mutex<Vm>>, sink: Arc<dyn EventSink>) {
             }
         }
     });
-}
-
-/// Reduce a project label to a conservative file-name stem: keep
-/// alphanumeric, dash, underscore, and space; replace the rest with `-`.
-fn sanitize_file_stem(label: &str) -> String {
-    let cleaned: String = label
-        .chars()
-        .map(|ch| {
-            if ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | ' ') {
-                ch
-            } else {
-                '-'
-            }
-        })
-        .collect();
-    let trimmed = cleaned.trim();
-    if trimmed.is_empty() {
-        "gridloom".to_string()
-    } else {
-        trimmed.to_string()
-    }
 }
 
 fn finding_workbook_options(vm: &Vm) -> Vec<String> {

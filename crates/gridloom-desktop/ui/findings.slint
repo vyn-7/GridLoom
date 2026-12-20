@@ -16,7 +16,7 @@ export component FindingsView {
         PageHeader {
             eyebrow: AppUi.report-project-name;
             title: "Findings";
-            lede: "Review candidates detected by static inspection. Select a finding to see its evidence, limitations, and recommended manual follow-up.";
+            lede: "Static inspection candidates with evidence";
         }
 
         Callout {
@@ -67,10 +67,10 @@ export component FindingsView {
 
         if AppUi.findings-none : Card {
             SectionTitle {
-                title: "No findings were recorded";
+                title: "No findings recorded";
             }
             Text {
-                text: "This scan recorded zero findings. That is not proof the workbooks are safe: unsupported features, uninspected structures, and findings that rules do not cover may still exist. Review the coverage and limitations panel on the overview page.";
+                text: "This scan recorded zero findings";
                 color: Theme.muted;
                 font-size: 13px;
                 wrap: word-wrap;
@@ -360,7 +360,7 @@ export component FindingsView {
 
             DetailHeading { text: "What could make this incomplete or false?"; }
             if AppUi.fd-limitations-empty : Text {
-                text: "No specific limitations were recorded for this finding. That does not guarantee the finding is complete or free of false positives.";
+                text: "No specific limitations were recorded for this finding";
                 color: Theme.muted;
                 font-size: 13px;
                 wrap: word-wrap;

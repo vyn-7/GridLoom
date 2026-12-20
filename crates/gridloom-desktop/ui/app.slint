@@ -2,9 +2,9 @@
 // pages with honest gates, notices, and accessible confirmation dialogs.
 // AI assistance: see AI_USAGE.md.
 
-import { Button, ComboBox, ScrollView, Spinner, AboutSlint } from "std-widgets.slint";
+import { Button, ComboBox, ScrollView, Spinner } from "std-widgets.slint";
 import { AppUi, UiActions } from "state.slint";
-import { Callout, Card, Divider, Fact, PageHeader, SectionTitle, Theme } from "widgets.slint";
+import { Callout, Card, Divider, Fact, Icon, Logo, PageHeader, SectionTitle, Theme, Toast } from "widgets.slint";
 import { ProjectsView } from "projects.slint";
 import { OverviewView } from "overview.slint";
 import { WorkbooksView } from "workbooks.slint";
@@ -93,7 +93,7 @@ component ReportGatePage {
         if AppUi.report-view-state == "none" : Card {
             SectionTitle { title: "No stored report"; }
             Text {
-                text: "The latest scan did not return a stored report. Try loading it again from the overview page.";
+                text: "The latest scan did not return a stored report";
                 color: Theme.text;
                 font-size: 13px;
                 wrap: word-wrap;
@@ -117,6 +117,18 @@ component AboutDialog inherits FocusScope {
     width: 100%;
     height: 100%;
     forward-focus: close-button;
+
+    in property <bool> shown: false;
+    visible: root.shown;
+
+    // Show: move keyboard focus in so Escape works immediately.
+    changed shown => {
+        if (root.shown) { root.focus(); }
+    }
+
+    // Entrance: the dialog fades in over the page.
+    opacity: root.shown ? 1.0 : 0.0;
+    animate opacity { duration: 180ms; easing: ease-out; }
 
     key-pressed(event) => {
         if event.text == Key.Escape {
@@ -143,6 +155,13 @@ component AboutDialog inherits FocusScope {
                 border-radius: 10px;
                 border-width: 1px;
                 border-color: Theme.border;
+
+                states [
+                    // Entrance: the card grows from 96% width as its scale step.
+                    shown when root.shown : { width: 560px; }
+                    hidden when !root.shown : { width: 537.6px; }
+                ]
+                animate width { duration: 180ms; easing: ease-out; }
 
                 TouchArea { clicked => { } }
 
@@ -174,26 +193,17 @@ component AboutDialog inherits FocusScope {
                     }
 
                     Text {
-                        text: "GridLoom inspects supported workbook structure without executing workbook content, modifying source files, or making network requests from the analysis engine. Results describe what was detected, with limits; they are not a safety guarantee.";
+                        text: "GridLoom inspects supported workbook structure without executing workbook content, modifying source files, or making network requests from the analysis engine";
                         color: Theme.muted;
                         font-size: 13px;
                         wrap: word-wrap;
                     }
 
                     Text {
-                        text: "Built with Slint 1.19.1, used under the Slint Royalty-free License 2.0. Attribution is shown below; license text: https://slint.dev";
+                        text: "Built with Slint 1.19.1, used under the Slint Royalty-free License 2.0. License text: https://slint.dev";
                         color: Theme.muted;
                         font-size: 12px;
                         wrap: word-wrap;
-                    }
-
-                    Rectangle {
-                        height: 170px;
-                        background: Theme.surface-alt;
-                        border-radius: Theme.radius-small;
-                        border-width: 1px;
-                        border-color: Theme.border;
-                        AboutSlint { }
                     }
 
                     HorizontalLayout {
@@ -214,6 +224,18 @@ component DeleteDialog inherits FocusScope {
     width: 100%;
     height: 100%;
     forward-focus: cancel-button;
+
+    in property <bool> shown: false;
+    visible: root.shown;
+
+    // Show: move keyboard focus in so Escape works immediately.
+    changed shown => {
+        if (root.shown) { root.focus(); }
+    }
+
+    // Entrance: the dialog fades in over the page.
+    opacity: root.shown ? 1.0 : 0.0;
+    animate opacity { duration: 180ms; easing: ease-out; }
 
     key-pressed(event) => {
         if event.text == Key.Escape {
@@ -240,6 +262,13 @@ component DeleteDialog inherits FocusScope {
                 border-radius: 10px;
                 border-width: 1px;
                 border-color: Theme.border;
+
+                states [
+                    // Entrance: the card grows from 96% width as its scale step.
+                    shown when root.shown : { width: 540px; }
+                    hidden when !root.shown : { width: 518.4px; }
+                ]
+                animate width { duration: 180ms; easing: ease-out; }
 
                 TouchArea { clicked => { } }
 
@@ -298,6 +327,18 @@ component PreviewDialog inherits FocusScope {
     height: 100%;
     forward-focus: preview-close-button;
 
+    in property <bool> shown: false;
+    visible: root.shown;
+
+    // Show: move keyboard focus in so Escape works immediately.
+    changed shown => {
+        if (root.shown) { root.focus(); }
+    }
+
+    // Entrance: the dialog fades in over the page.
+    opacity: root.shown ? 1.0 : 0.0;
+    animate opacity { duration: 180ms; easing: ease-out; }
+
     key-pressed(event) => {
         if event.text == Key.Escape {
             UiActions.preview-close();
@@ -325,6 +366,13 @@ component PreviewDialog inherits FocusScope {
                 border-width: 1px;
                 border-color: Theme.border;
 
+                states [
+                    // Entrance: the card grows from 96% width as its scale step.
+                    shown when root.shown : { width: 720px; }
+                    hidden when !root.shown : { width: 691.2px; }
+                ]
+                animate width { duration: 180ms; easing: ease-out; }
+
                 TouchArea { clicked => { } }
 
                 VerticalLayout {
@@ -348,7 +396,7 @@ component PreviewDialog inherits FocusScope {
                     }
 
                     Text {
-                        text: "This is the exact content that will be written. Workbook-derived text is CSV-quoted and defused against spreadsheet formula injection. Choose Save to pick a destination; existing files are confirmed before overwrite.";
+                        text: "This is the exact content that will be written";
                         color: Theme.muted;
                         font-size: 12px;
                         wrap: word-wrap;
@@ -386,6 +434,50 @@ component PreviewDialog inherits FocusScope {
                     }
                 }
             }
+        }
+    }
+}
+
+// Sidebar navigation row: icon beside a short label, with an animated
+// active pill and hover feedback.
+component NavItem inherits Rectangle {
+    in property <string> glyph;
+    in property <string> label;
+    in property <bool> active;
+    callback clicked();
+
+    height: 44px;
+    border-radius: 8px;
+    accessible-role: AccessibleRole.button;
+    accessible-label: root.label;
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    // Active pill fades in so the current view reads at a glance.
+    background: root.active ? Theme.accent-soft : ta.has-hover ? Theme.surface-alt : transparent;
+    animate background { duration: 150ms; easing: ease-out; }
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 10px;
+
+        Icon {
+            glyph: root.glyph;
+            size: 18px;
+            color: root.active ? Theme.accent : Theme.muted;
+        }
+        Text {
+            vertical-alignment: center;
+            text: root.label;
+            color: root.active ? Theme.accent : Theme.text;
+            font-size: 13px;
+            font-weight: root.active ? 700 : 400;
+            wrap: no-wrap;
+            overflow: elide;
         }
     }
 }
@@ -558,22 +650,9 @@ export component AppWindow inherits Window {
                 spacing: 10px;
 
                 HorizontalLayout {
-                    spacing: 10px;
-                    Rectangle {
-                        width: 36px;
-                        height: 36px;
-                        border-radius: 8px;
-                        background: Theme.accent;
-                        Text {
-                            width: 100%;
-                            height: 100%;
-                            text: "GL";
-                            color: #ffffff;
-                            font-size: 13px;
-                            font-weight: 700;
-                            horizontal-alignment: center;
-                            vertical-alignment: center;
-                        }
+                    spacing: 8px;
+                    Logo {
+                        size: 28px;
                     }
                     VerticalLayout {
                         horizontal-stretch: 1;
@@ -594,10 +673,10 @@ export component AppWindow inherits Window {
 
                 Divider { }
 
-                Button {
-                    width: 100%;
-                    text: "Projects";
-                    primary: AppUi.view == "projects";
+                NavItem {
+                    glyph: "folder";
+                    label: "Projects";
+                    active: AppUi.view == "projects";
                     clicked => { UiActions.open-view("projects"); }
                 }
 
@@ -614,36 +693,36 @@ export component AppWindow inherits Window {
                         current-index <=> AppUi.project-switcher-index;
                         selected(value) => { UiActions.project-switcher-selected(); }
                     }
-                    Button {
-                        width: 100%;
-                        text: AppUi.selected-scanning && AppUi.view == "overview" ? "Overview · Scanning" : "Overview";
-                        primary: AppUi.view == "overview";
+                    NavItem {
+                        glyph: "report";
+                        label: AppUi.selected-scanning && AppUi.view == "overview" ? "Overview · Scanning" : "Overview";
+                        active: AppUi.view == "overview";
                         clicked => { UiActions.open-view("overview"); }
                     }
-                    Button {
-                        width: 100%;
-                        text: "Workbooks";
-                        primary: AppUi.view == "workbooks";
+                    NavItem {
+                        glyph: "grid";
+                        label: "Workbooks";
+                        active: AppUi.view == "workbooks";
                         clicked => { UiActions.open-view("workbooks"); }
                     }
-                    Button {
-                        width: 100%;
-                        text: "Findings";
-                        primary: AppUi.view == "findings";
+                    NavItem {
+                        glyph: "alert";
+                        label: "Findings";
+                        active: AppUi.view == "findings";
                         clicked => { UiActions.open-view("findings"); }
                     }
-                    Button {
-                        width: 100%;
-                        text: "Dependencies";
-                        primary: AppUi.view == "dependencies";
+                    NavItem {
+                        glyph: "search";
+                        label: "Dependencies";
+                        active: AppUi.view == "dependencies";
                         clicked => { UiActions.open-view("dependencies"); }
                     }
                 }
 
-                Button {
-                    width: 100%;
-                    text: "Settings / Privacy";
-                    primary: AppUi.view == "settings";
+                NavItem {
+                    glyph: "settings";
+                    label: "Settings";
+                    active: AppUi.view == "settings";
                     clicked => { UiActions.open-view("settings"); }
                 }
 
@@ -651,12 +730,12 @@ export component AppWindow inherits Window {
 
                 Button {
                     width: 100%;
-                    text: "About GridLoom / Slint";
+                    text: "About";
                     clicked => { UiActions.about-open(); }
                 }
 
                 Text {
-                    text: "Read-only static inspection. Workbook macros and formulas are never executed, and scanning makes no network requests.";
+                    text: "Read-only static inspection";
                     color: Theme.muted;
                     font-size: 11px;
                     wrap: word-wrap;
@@ -694,22 +773,6 @@ export component AppWindow inherits Window {
                     }
                 }
 
-                if AppUi.notice != "" : VerticalLayout {
-                    padding-left: 24px;
-                    padding-right: 24px;
-                    padding-top: 12px;
-                    Callout {
-                        tone: "error";
-                        body: AppUi.notice;
-                        HorizontalLayout {
-                            Button {
-                                text: "Dismiss";
-                                clicked => { UiActions.dismiss-notice(); }
-                            }
-                        }
-                    }
-                }
-
                 ScrollView {
                     horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
                     vertical-scrollbar-policy: ScrollBarPolicy.as-needed;
@@ -735,24 +798,48 @@ export component AppWindow inherits Window {
         }
     }
 
-    if AppUi.show-about : AboutDialog {
-        x: 0;
-        y: 0;
-        width: 100%;
-        height: 100%;
+    // Notice toast: fades and rises into place at the bottom center.
+    notice-toast := Rectangle {
+        width: toast-inner.width;
+        height: toast-inner.height;
+        x: (parent.width - self.width) / 2;
+        y: parent.height - self.height - 24px + (AppUi.notice != "" ? 0px : 12px);
+        visible: AppUi.notice != "";
+        opacity: AppUi.notice != "" ? 1.0 : 0.0;
+        animate y { duration: 200ms; easing: ease-out; }
+        animate opacity { duration: 200ms; easing: ease-out; }
+
+        toast-inner := Toast {
+            message: AppUi.notice;
+            tone: AppUi.notice-tone;
+        }
+        TouchArea {
+            mouse-cursor: pointer;
+            clicked => { UiActions.dismiss-notice(); }
+        }
     }
 
-    if AppUi.delete-confirm-visible : DeleteDialog {
+    AboutDialog {
         x: 0;
         y: 0;
         width: 100%;
         height: 100%;
+        shown: AppUi.show-about;
     }
 
-    if AppUi.preview-visible : PreviewDialog {
+    DeleteDialog {
         x: 0;
         y: 0;
         width: 100%;
         height: 100%;
+        shown: AppUi.delete-confirm-visible;
+    }
+
+    PreviewDialog {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        shown: AppUi.preview-visible;
     }
 }

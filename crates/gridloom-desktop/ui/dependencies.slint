@@ -16,7 +16,7 @@ export component DependenciesView {
         PageHeader {
             eyebrow: AppUi.report-project-name;
             title: "Dependencies";
-            lede: "Workbook and sheet-level dependency table derived from the stored scan graph. Select a resolution label to see what the scan could and could not confirm.";
+            lede: "Workbook and sheet references";
 
             Button {
                 text: AppUi.graph-visible ? "Show table" : "Show graph";
@@ -181,7 +181,7 @@ export component DependenciesView {
                     title: "No formula dependencies were recorded";
                 }
                 Text {
-                    text: "The stored graph contains no formula reference edges. That is not proof the workbooks are independent: unsupported files, uninspected features, and dynamic references may still exist. Review the coverage and limitations panel on the overview page.";
+                    text: "The stored graph contains no formula reference edges";
                     color: Theme.muted;
                     font-size: 13px;
                     wrap: word-wrap;

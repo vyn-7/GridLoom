@@ -14,15 +14,16 @@
 </p>
 
 <p align="center">
-  <code>workbook-inventory</code> <code>dependency-graph</code> <code>static-analysis</code> <code>xlsx</code> <code>xlsm</code> <code>rescue-report</code> <code>sqlcipher</code> <code>desktop-app</code>
+  <strong>Static workbook inspection for folders of Excel files.</strong><br />
+  A closed-source desktop application that inventories supported workbooks,
+  maps formula dependencies, and produces an evidence-backed rescue report
+  without running or changing anything inside the files.
 </p>
 
-<p align="center">
-  <strong>Static workbook inspection for folders of Excel files.</strong><br />
-  A local-first, closed-source desktop application that inventories supported
-  workbooks, maps formula dependencies, and produces an evidence-backed rescue
-  report without running or changing anything inside the files.
-</p>
+## Download
+
+- **Desktop (Linux, Windows, macOS):** [Coming soon]
+- **Mobile (Android, iOS):** [Coming soon]
 
 ## What it does
 
@@ -74,9 +75,10 @@ interaction contract is in [DESIGN.md](DESIGN.md).
   alternative with filtering and sorting.
 - **CSV findings export** with an in-app preview, manifest, RFC 4180 quoting,
   and spreadsheet formula-injection defusal.
-- **Encrypted local storage** using SQLCipher in the platform application-data
-  directory. The key file sits beside the database, so this protects against
-  casual copying rather than a compromised user account.
+- **Local encrypted storage.** The SQLCipher database and key file are stored
+  in the platform application-data directory. The key file sits beside the
+  database, so this protects against casual copying rather than a compromised
+  user account.
 - **Native desktop UI** built with Rust and Slint, including keyboard focus,
   accessible controls, first-run setup, a Guide tutorial, honest progress, safe
   cancellation, and explicit empty, partial, failure, and unsupported states.
@@ -148,6 +150,7 @@ and saved root path; it never deletes or changes source workbooks.
 | [DESIGN.md](DESIGN.md) | Visual identity, layout rules, component contracts, motion, and accessibility for the desktop app. |
 | [SECURITY.md](SECURITY.md) | Product invariants, trust boundaries, parser caps, storage rules, export rules, and review requirements. |
 | [AI_USAGE.md](AI_USAGE.md) | Disclosure of AI assistance and the checks performed during development. |
+| [LICENSE.md](LICENSE.md) | Proprietary license terms for this private project. |
 
 ## Status and limitations
 
