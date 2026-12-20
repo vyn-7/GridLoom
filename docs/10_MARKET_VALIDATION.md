@@ -23,6 +23,17 @@ Research actual current capabilities and pricing—not just product names—befo
 
 For every alternative record current source URL, access date, last release/version if available, target user, file-format support, folder-level analysis, external-link handling, graph features, report exports, testing/snapshot features, price/license, platform constraints, and verified gaps. Do not infer absence of a feature from a marketing page that omits it; test docs or demos when possible.
 
+**Owner-raised alternatives (2026-12-20, first internal validation signal):**
+Microsoft Excel's built-in repair (Open and Repair) and online workbook-repair
+websites. Working differentiation hypothesis, subject to the live research
+above: both are reactive, single-file *recovery* — Excel's tool silently drops
+what it cannot salvage and keeps no inventory; online services require
+uploading confidential workbooks. GridLoom is the step *before* repair:
+read-only, local-only, whole-folder inventory + dependency map + evidence
+report for scoping a handoff, audit, or migration. It does not compete on
+repair and must never claim to. Per §7: if target users consistently want only
+immediate repair, that is disconfirming evidence for the current framing.
+
 ## 4. Core commercial question
 
 Will a customer pay for a structured rescue package (inventory + dependency/risk report + clear limits + optional regression baseline) when a human contractor can instead fix the workbook directly?
