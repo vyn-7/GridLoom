@@ -12,14 +12,14 @@ export component ProjectsView {
     VerticalLayout {
         spacing: 16px;
 
-        PageHeader {
-            eyebrow: AppUi.has-projects ? "Workspace" : "First launch";
-            title: AppUi.has-projects ? "Projects" : "Inspect workbooks without running them";
-            lede: AppUi.has-projects
-                ? "Open a project to scan its folder, review findings, or inspect the workbook inventory."
-                : "Create a project for a folder of supported Excel workbooks. You decide when scanning starts.";
+        // First launch: the onboarding hero below is the header; showing both
+        // duplicated the headline and the create button.
+        if AppUi.has-projects : PageHeader {
+            eyebrow: "Workspace";
+            title: "Projects";
+            lede: "Open a project to scan its folder, review findings, or inspect the workbook inventory.";
 
-            if !AppUi.show-create-form && AppUi.has-projects : Button {
+            if !AppUi.show-create-form : Button {
                 text: AppUi.refresh-projects-label;
                 enabled: !AppUi.refreshing-projects;
                 clicked => { UiActions.projects-refresh(); }
@@ -250,6 +250,7 @@ export component ProjectsView {
                         { n: "2", label: "Run the scan", hint: "Read-only, cancel anytime" },
                         { n: "3", label: "Read the report", hint: "Findings, dependencies, export" },
                     ] : Rectangle {
+                        horizontal-stretch: 1;
                         background: Theme.surface-alt;
                         border-radius: Theme.radius;
                         border-width: 1px;
