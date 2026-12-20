@@ -1,5 +1,9 @@
 # Implementation Plan
 
+**Status: IMPLEMENTATION COMPLETE (Phases 0-6, 2026-12-20).** Phase 7
+(commercial validation) is independent of the build by design; its gates are
+tracked in `docs/10_MARKET_VALIDATION.md` §11 and are unmet.
+
 ## Approach
 
 Implement vertical slices. The first objective is not to create the entire product skeleton; it is to prove that the chosen Rust libraries can safely read the exact metadata the product needs. After that, build the domain model and tests, then persistence and desktop UI.

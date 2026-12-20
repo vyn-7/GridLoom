@@ -1,12 +1,17 @@
 # GridLoom
 
-**Project status:** Phase 0 environment/build shell, Phase 1 parser spike,
-Phase 2 core domain + bounded scan pipeline, Phase 3 SQLite persistence,
-Phase 4 desktop shell + first usable UI, and Phase 5 slices 1-3 (dependency table,
-CSV export, graph overview) are implemented and verified on Linux against synthetic
-fixtures (verification limits are recorded in `docs/20_PHASE4_EVIDENCE.md` and
-`docs/21_PHASE5_EVIDENCE.md`; Phase 6 hardening in `docs/22_PHASE6_EVIDENCE.md`). Report export, graph overview, and finding
-acknowledgement are **not** built yet (Phase 5+). See
+**Project status:** IMPLEMENTATION COMPLETE (2026-12-20). Phases 0-6 of
+`docs/09_IMPLEMENTATION_PLAN.md` are implemented and verified on Linux against
+synthetic fixtures: environment/build shell, parser spike, core scan pipeline,
+SQLite persistence, the native Slint desktop shell, the dependency table +
+CSV export + graph overview, and hardening (116 tests, clippy/fmt clean,
+fixture benchmarks with a determinism check). Verification limits and honest
+untested items (Windows/macOS/Android/iOS runtime, packaging, native UI
+end-to-end automation) are recorded in
+[`docs/22_PHASE6_EVIDENCE.md`](docs/22_PHASE6_EVIDENCE.md). Deferred by
+decision: finding acknowledgement (optional P1 in `docs/07`), a mobile shell
+(core+app cross-compile for iOS/Android; shell pending), and commercial
+validation (Phase 7 gates unmet, `docs/10` §11). See
 [`docs/20_PHASE4_EVIDENCE.md`](docs/20_PHASE4_EVIDENCE.md) for Phase 4
 results, [`docs/21_PHASE5_EVIDENCE.md`](docs/21_PHASE5_EVIDENCE.md) for Phase 5
 slice 1 results, [`docs/19_PHASE3_EVIDENCE.md`](docs/19_PHASE3_EVIDENCE.md) for
