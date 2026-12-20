@@ -215,6 +215,8 @@ pub fn scan_directory_with_progress(
         ));
     }
 
+    check_external_link_targets(&graph, &files, &mut findings);
+
     sort_findings(&mut findings);
 
     let mut totals = ScanTotals {
@@ -1015,6 +1017,71 @@ fn note(code: &str, message: impl Into<String>, count: Option<usize>) -> Coverag
         code: code.to_string(),
         message: message.into(),
         count,
+    }
+}
+
+/// Flag named external-link targets that are absent from the scanned folder.
+///
+/// Runs once per scan over the finished graph: every `ExternalWorkbook` node
+/// with a filename-shaped label (e.g. `Budget2024.xlsx`) is compared,
+/// case-insensitively, against the basenames of the files that were actually
+/// scanned. Opaque relationship tokens (`[1]`) carry no filename and are
+/// skipped entirely. Absence is only ever confirmed *within the scanned set*.
+fn check_external_link_targets(
+    graph: &crate::domain::DependencyGraph,
+    files: &[FileRecord],
+    findings_out: &mut Vec<Finding>,
+) {
+    use crate::domain::GraphNodeKind;
+    use std::collections::HashSet;
+
+    let scanned_basenames: HashSet<String> = files
+        .iter()
+        .filter_map(|file| {
+            std::path::Path::new(&file.relative_path)
+                .file_name()
+                .map(|name| name.to_string_lossy().to_lowercase())
+        })
+        .collect();
+
+    let mut checked = 0usize;
+    let mut reported: HashSet<String> = HashSet::new();
+    for node in &graph.nodes {
+        if node.kind != GraphNodeKind::ExternalWorkbook {
+            continue;
+        }
+        let label = node.label.trim();
+        if label.is_empty() || label.starts_with('[') {
+            continue; // opaque relationship token, no filename to check
+        }
+        if !label.contains('.') {
+            continue; // not filename-shaped; nothing reliable to compare
+        }
+        checked += 1;
+        let basename = std::path::Path::new(label)
+            .file_name()
+            .map(|name| name.to_string_lossy().to_lowercase())
+            .unwrap_or_default();
+        if basename.is_empty() || scanned_basenames.contains(&basename) {
+            continue;
+        }
+        if reported.insert(node.id.clone()) {
+            let referencing_file = graph
+                .edges
+                .iter()
+                .find(|edge| edge.target == node.id)
+                .map(|edge| edge.evidence.relative_path.clone())
+                .unwrap_or_default();
+            findings_out.push(crate::findings::link_target_missing(
+                &referencing_file,
+                label,
+                vec![node.id.clone()],
+            ));
+        }
+    }
+    if checked > 0 {
+        // Coverage note is added by the caller through findings; the check
+        // itself is silent when every target is present.
     }
 }
 

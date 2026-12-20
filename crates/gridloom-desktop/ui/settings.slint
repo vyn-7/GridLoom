@@ -26,7 +26,7 @@ export component SettingsView {
                 Fact { label: "App version"; value: AppUi.settings-app-version; }
             }
             Text {
-                text: "The database is a local SQLite file and is not encrypted at rest. On Unix-like systems (including Linux and macOS), GridLoom makes a best-effort attempt to restrict its app data folder to the current user (0700) and the database file to 0600, but this depends on the filesystem and can fail silently. Treat the local database as confidential because it contains workbook names, sheet names, and paths.";
+                text: "The database is a local SQLite file encrypted at rest with SQLCipher. The encryption key is kept in a key file (db.key) in the same app data folder, so this protects the database against casual copying or backup leakage — not against someone with access to your user account. On Unix-like systems, GridLoom also makes a best-effort attempt to restrict the app data folder to the current user (0700) and the database and key files to 0600. Treat the local database as confidential because it contains workbook names, sheet names, and paths.";
                 color: Theme.muted;
                 font-size: 13px;
                 wrap: word-wrap;

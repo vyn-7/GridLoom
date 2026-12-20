@@ -158,7 +158,10 @@ best-effort `0700` and the database file best-effort `0600`; permission calls
 are ignored if they fail. SQLite may create transient journal/WAL files beside
 the database; the `0700` directory is the main best-effort protection for those
 sibling files. The same app data directory also holds WebView cache/state
-files created by the system WebView. The database is not encrypted at rest.
+files created by the system WebView. The database is encrypted at rest with SQLCipher
+(key file beside the database, first-run generated, legacy plaintext databases are
+migrated in place on first keyed open via `sqlcipher_export`); the key file's presence
+means the protection covers casual copying, not a compromised user account.
 Scan events contain only IDs, stage labels, counts, the current
 relative path, terminal status, and the sanitized error summary. The selected
 project root path and database path are displayed in the UI and disclosed in

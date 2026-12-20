@@ -120,7 +120,7 @@ preflight residual risk) in `docs/12_DECISIONS_AND_OPEN_QUESTIONS.md`.
 
 - ZIP central-directory parse memory is bounded only by the 64 MiB file cap
   (documented residual risk, `docs/18` §3).
-- No at-rest encryption; OS permissions are best-effort.
+- At-rest encryption uses SQLCipher with a locally generated key file; it covers casual copying, not a compromised user account. OS permissions are best-effort.
 - Graph overview renders a bounded slice (≤120/≤400) with disclosure; the
   table shows complete aggregated rows.
 - Windows/macOS/mobile are untested (recorded in `docs/22` §4).

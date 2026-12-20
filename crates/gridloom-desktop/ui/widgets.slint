@@ -35,6 +35,22 @@ export global Theme {
     out property <length> radius: 8px;
     out property <length> radius-small: 6px;
 
+    // Spacing scale (4px base): keeps page rhythm consistent.
+    out property <length> space-1: 4px;
+    out property <length> space-2: 8px;
+    out property <length> space-3: 12px;
+    out property <length> space-4: 16px;
+    out property <length> space-5: 24px;
+
+    // Type scale: 11 captions / 12 labels / 13 secondary / 15 body /
+    // 18 section titles / 24 page titles.
+    out property <length> text-caption: 11px;
+    out property <length> text-label: 12px;
+    out property <length> text-secondary: 13px;
+    out property <length> text-body: 15px;
+    out property <length> text-section: 18px;
+    out property <length> text-page: 24px;
+
     public pure function badge-bg(tone: string) -> color {
         if (tone == "critical") { return #fbe8e8; }
         if (tone == "high") { return #fdf0e6; }
@@ -83,8 +99,8 @@ export global Theme {
 
 // A bordered surface used for every section of the workspace.
 export component Card {
-    in property <length> pad: 16px;
-    in property <length> spacing: 10px;
+    in property <length> pad: Theme.space-4;
+    in property <length> spacing: Theme.space-3;
     in property <brush> fill: Theme.surface;
     in property <brush> stroke: Theme.border;
 
@@ -93,6 +109,9 @@ export component Card {
         border-radius: Theme.radius;
         border-width: 1px;
         border-color: root.stroke;
+        drop-shadow-blur: 10px;
+        drop-shadow-offset-y: 2px;
+        drop-shadow-color: Theme.shadow;
 
         VerticalLayout {
             padding: root.pad;
@@ -111,14 +130,14 @@ export component SectionTitle {
         Text {
             text: root.title;
             color: Theme.text;
-            font-size: 18px;
+            font-size: Theme.text-section;
             font-weight: 600;
             wrap: word-wrap;
         }
         if root.hint != "" : Text {
             text: root.hint;
             color: Theme.muted;
-            font-size: 13px;
+            font-size: Theme.text-secondary;
             wrap: word-wrap;
         }
     }
@@ -144,14 +163,14 @@ export component PageHeader {
             Text {
                 text: root.title;
                 color: Theme.text;
-                font-size: 26px;
+                font-size: Theme.text-page;
                 font-weight: 700;
                 wrap: word-wrap;
             }
             if root.lede != "" : Text {
                 text: root.lede;
                 color: Theme.muted;
-                font-size: 14px;
+                font-size: Theme.text-body;
                 wrap: word-wrap;
             }
         }

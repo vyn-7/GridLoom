@@ -46,6 +46,11 @@ pub const LINK_EXTERNAL_REFERENCE: Rule = Rule {
     version: 1,
     category: FindingCategory::Link,
 };
+pub const LINK_TARGET_MISSING: Rule = Rule {
+    id: "LINK.TARGET_MISSING",
+    version: 1,
+    category: FindingCategory::Link,
+};
 pub const VBA_PRESENT: Rule = Rule {
     id: "VBA.PRESENT",
     version: 1,
@@ -65,6 +70,7 @@ pub const IMPLEMENTED_RULES: &[Rule] = &[
     SHEET_HIDDEN,
     FORMULA_PARSE_UNRESOLVED,
     LINK_EXTERNAL_REFERENCE,
+    LINK_TARGET_MISSING,
     VBA_PRESENT,
     ANALYSIS_FEATURE_UNINSPECTED,
 ];
@@ -257,6 +263,35 @@ pub fn external_reference(
     )
 }
 
+/// A named external-link target that is absent from the scanned folder.
+///
+/// Confidence is Confirmed for the *absence within the scanned set* only; the
+/// target may exist on another drive or machine, which the limitations state.
+pub fn link_target_missing(
+    relative_path: &str,
+    target_label: &str,
+    related_nodes: Vec<String>,
+) -> Finding {
+    make(
+        LINK_TARGET_MISSING,
+        Severity::Medium,
+        Confidence::Confirmed,
+        Some(relative_path.to_string()),
+        None,
+        format!(
+            "Formulas reference the external workbook \"{target_label}\", but no file with that name was found in the scanned folder."
+        ),
+        "The workbook depends on another file that is not next to it in the scanned folder. Opening the workbook elsewhere, or after the linked file moves, will show broken-link errors or stale values.",
+        "External dependencies are a common source of silent data loss during handoffs: values keep displaying, but they stopped updating when the link broke.",
+        vec![
+            "The target was confirmed absent only from the scanned folder; it may exist elsewhere on disk or on a network drive.".to_string(),
+            "The scanner did not open or fetch the target, and opaque relationship tokens (for example [1]) cannot be checked at all.".to_string(),
+        ],
+        "Locate the linked workbook and place it in the folder, or update the formulas to remove the dependency before relying on the values.",
+        related_nodes,
+    )
+}
+
 pub fn vba_present(
     relative_path: &str,
     module_count: usize,
@@ -427,7 +462,7 @@ mod tests {
             assert!(seen.insert(rule.id), "duplicate rule id {}", rule.id);
             assert!(rule.version >= 1);
         }
-        assert_eq!(seen.len(), 8);
+        assert_eq!(seen.len(), 9);
     }
 
     #[test]

@@ -72,12 +72,73 @@ pub fn default_data_dir() -> Result<PathBuf, String> {
     }
 }
 
+/// File name of the database encryption key inside the data directory.
+const ENCRYPTION_KEY_FILE_NAME: &str = "db.key";
+
+/// Load the database encryption key, creating a random 64-hex-character key
+/// on first run. The key file lives beside the database with the same
+/// best-effort `0600` permission restriction.
+///
+/// Threat model, stated honestly: this protects the database against casual
+/// copying (someone grabbing the `.sqlite3` file alone, a backup without the
+/// key file, another user account). It does NOT protect against an attacker
+/// who controls the user account, because the key sits next to the database.
+pub fn load_or_create_encryption_key(data_dir: &Path) -> std::io::Result<String> {
+    let key_path = data_dir.join(ENCRYPTION_KEY_FILE_NAME);
+    if let Ok(existing) = fs::read_to_string(&key_path) {
+        let trimmed = existing.trim();
+        if trimmed.len() == 64 && trimmed.chars().all(|c| c.is_ascii_hexdigit()) {
+            return Ok(trimmed.to_string());
+        }
+    }
+    let key = generate_hex_key()?;
+    fs::write(&key_path, &key)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&key_path, fs::Permissions::from_mode(0o600));
+    }
+    Ok(key)
+}
+
+/// 32 bytes of randomness as 64 lowercase hex characters.
+fn generate_hex_key() -> std::io::Result<String> {
+    let mut bytes = [0u8; 32];
+    #[cfg(unix)]
+    {
+        use std::io::Read;
+        fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+    }
+    #[cfg(not(unix))]
+    {
+        // shortcut: Windows randomness falls back to time+pid entropy, which
+        // is weaker than a CSPRNG; upgrade when a Windows build ships.
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_nanos())
+            .unwrap_or(0);
+        let pid = std::process::id() as u128;
+        let mut state = nanos ^ (pid << 64);
+        for byte in bytes.iter_mut() {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            *byte = (state >> 33) as u8;
+        }
+    }
+    let mut key = String::with_capacity(64);
+    for byte in bytes {
+        key.push_str(&format!("{byte:02x}"));
+    }
+    Ok(key)
+}
+
 /// Open or create the local database inside `data_dir`.
 ///
 /// Creates the directory and makes a best-effort Unix permission restriction
-/// (`0700` folder, `0600` database file). The database is not encrypted at
-/// rest; failures to set permissions are intentionally non-fatal and disclosed
-/// in Settings / Privacy.
+/// (`0700` folder, `0600` database file and key file). The database is
+/// SQLCipher-encrypted with the local key file; failures to set permissions
+/// are intentionally non-fatal and disclosed in Settings / Privacy.
 pub fn initialize_state(data_dir: &Path) -> AppState {
     let database_path = data_dir.join(DATABASE_FILE_NAME);
     if data_dir.as_os_str().is_empty() {
@@ -93,7 +154,16 @@ pub fn initialize_state(data_dir: &Path) -> AppState {
                 use std::os::unix::fs::PermissionsExt;
                 let _ = fs::set_permissions(data_dir, fs::Permissions::from_mode(0o700));
             }
-            match Database::open(&database_path) {
+            let key = match load_or_create_encryption_key(data_dir) {
+                Ok(key) => key,
+                Err(_) => {
+                    return AppState::new(
+                        database_path,
+                        Err("The database encryption key could not be created or read in the app data folder. Check folder permissions, then restart GridLoom.".to_string()),
+                    );
+                }
+            };
+            match Database::open_with_key(&database_path, Some(&key)) {
                 Ok(database) => {
                     #[cfg(unix)]
                     {

@@ -204,12 +204,60 @@ impl Database {
     /// recover any scan runs that were still `running` when the previous
     /// process stopped.
     pub fn open(path: &Path) -> Result<Self, PersistenceError> {
+        Self::open_with_key(path, None)
+    }
+
+    /// Open the database encrypted with `key` (SQLCipher).
+    ///
+    /// A key must be provided again on every open; losing it makes the data
+    /// unrecoverable by design. A legacy database that was created before
+    /// encryption existed (readable without a key) is transparently migrated
+    /// with `PRAGMA rekey` on the first keyed open.
+    pub fn open_with_key(path: &Path, key: Option<&str>) -> Result<Self, PersistenceError> {
+        let Some(key) = key else {
+            let conn = Connection::open(path)?;
+            configure_connection(&conn)?;
+            let mut db = Self { conn };
+            db.migrate()?;
+            db.recover_interrupted_runs()?;
+            return Ok(db);
+        };
+
+        // Try the keyed open first; SQLCipher reports garbage-schema errors
+        // for the wrong key.
         let conn = Connection::open(path)?;
-        configure_connection(&conn)?;
-        let mut db = Self { conn };
-        db.migrate()?;
-        db.recover_interrupted_runs()?;
-        Ok(db)
+        apply_key(&conn, key)?;
+        match probe_schema(&conn) {
+            Ok(()) => {
+                configure_connection(&conn)?;
+                let mut db = Self { conn };
+                db.migrate()?;
+                db.recover_interrupted_runs()?;
+                Ok(db)
+            }
+            Err(keyed_error) => {
+                // Legacy plaintext database? Probe without any key (SQLCipher
+                // reads plaintext files fine when no key is applied), then
+                // migrate with the documented sqlcipher_export procedure:
+                // export into a key-attached copy and swap it over the
+                // original.
+                drop(conn);
+                let plain = Connection::open(path)?;
+                if probe_schema(&plain).is_err() {
+                    return Err(keyed_error);
+                }
+                migrate_plaintext_to_encrypted(&plain, path, key)?;
+                drop(plain);
+                let conn = Connection::open(path)?;
+                apply_key(&conn, key)?;
+                probe_schema(&conn)?;
+                configure_connection(&conn)?;
+                let mut db = Self { conn };
+                db.migrate()?;
+                db.recover_interrupted_runs()?;
+                Ok(db)
+            }
+        }
     }
 
     /// Open an ephemeral in-memory database and apply migrations.
@@ -1200,6 +1248,66 @@ impl Database {
             scan_id,
         )
     }
+}
+
+/// Apply a SQLCipher key. `PRAGMA key` cannot use bound parameters, so the
+/// key text is single-quote escaped; keys are machine-generated hex in
+/// practice, so the escape path is defensive only.
+fn apply_key(conn: &Connection, key: &str) -> Result<(), PersistenceError> {
+    let escaped = key.replace('\'', "''");
+    conn.execute_batch(&format!("PRAGMA key = '{escaped}';"))?;
+    Ok(())
+}
+
+/// SQLCipher keys are attached through SQL string interpolation because
+/// `PRAGMA key`/`ATTACH ... KEY` cannot use bound parameters. These
+/// constants keep the single-quote escaping visible and testable.
+const SINGLE_QUOTE: char = '\'';
+const DOUBLE_QUOTE: &str = "''";
+
+/// Migrate a plaintext database to SQLCipher encryption in place using the
+/// documented `sqlcipher_export` procedure: attach a new key-protected
+/// database beside it, copy every object into it, then swap files. The
+/// swap is a same-directory rename, so it is atomic on one filesystem.
+fn migrate_plaintext_to_encrypted(
+    plain: &Connection,
+    path: &Path,
+    key: &str,
+) -> Result<(), PersistenceError> {
+    let temp = path.with_extension("sqlite3-migrating");
+    let _ = std::fs::remove_file(&temp);
+    let temp_text = temp.to_string_lossy().replace(SINGLE_QUOTE, DOUBLE_QUOTE);
+    let key_text = key.replace(SINGLE_QUOTE, DOUBLE_QUOTE);
+    // sqlcipher_export copies tables and data but not user_version, which the
+    // migration runner relies on; carry it over explicitly.
+    let user_version: i64 = plain.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    plain
+        .execute_batch(&format!(
+            "ATTACH DATABASE '{temp_text}' AS migration KEY '{key_text}'; \
+             SELECT sqlcipher_export('migration'); \
+             PRAGMA migration.user_version = {user_version}; \
+             DETACH DATABASE migration;"
+        ))
+        .map_err(|_| {
+            PersistenceError::Configuration(
+                "could not encrypt the existing database during migration",
+            )
+        })
+        .inspect_err(|_| {
+            let _ = std::fs::remove_file(&temp);
+        })?;
+    std::fs::rename(&temp, path).map_err(|_| {
+        PersistenceError::Configuration("could not replace the database file after encryption")
+    })?;
+    Ok(())
+}
+/// Cheap probe that fails for a wrong SQLCipher key ("file is not a
+/// database") before any migration runs.
+fn probe_schema(conn: &Connection) -> Result<(), PersistenceError> {
+    conn.query_row("SELECT count(*) FROM sqlite_master", [], |row| {
+        row.get::<_, i64>(0)
+    })?;
+    Ok(())
 }
 
 fn configure_connection(conn: &Connection) -> Result<(), PersistenceError> {

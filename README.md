@@ -1,184 +1,139 @@
-# GridLoom
+<p align="center">
+  <img src="assets/icon.svg" alt="GridLoom" width="96" />
+</p>
 
-**Project status:** IMPLEMENTATION COMPLETE (2026-12-20). Phases 0-6 of
-`docs/09_IMPLEMENTATION_PLAN.md` are implemented and verified on Linux against
-synthetic fixtures: environment/build shell, parser spike, core scan pipeline,
-SQLite persistence, the native Slint desktop shell, the dependency table +
-CSV export + graph overview, and hardening (116 tests, clippy/fmt clean,
-fixture benchmarks with a determinism check). Verification limits and honest
-untested items (Windows/macOS/Android/iOS runtime, packaging, native UI
-end-to-end automation) are recorded in
-[`docs/22_PHASE6_EVIDENCE.md`](docs/22_PHASE6_EVIDENCE.md). Deferred by
-decision: finding acknowledgement (optional P1 in `docs/07`), a mobile shell
-(core+app cross-compile for iOS/Android; shell pending), and commercial
-validation (Phase 7 gates unmet, `docs/10` §11). See
-[`docs/20_PHASE4_EVIDENCE.md`](docs/20_PHASE4_EVIDENCE.md) for Phase 4
-results, [`docs/21_PHASE5_EVIDENCE.md`](docs/21_PHASE5_EVIDENCE.md) for Phase 5
-slice 1 results, [`docs/19_PHASE3_EVIDENCE.md`](docs/19_PHASE3_EVIDENCE.md) for
-Phase 3 results, [`docs/18_PHASE2_EVIDENCE.md`](docs/18_PHASE2_EVIDENCE.md) for
-Phase 2 results, and [`docs/15_PHASE0_PREFLIGHT.md`](docs/15_PHASE0_PREFLIGHT.md)
-for environment details and earlier limitations.
-**Product type:** local-first desktop application.
-**Primary users:** people responsible for important, poorly documented Excel workbooks.
-**Working principle:** inspect the workbook, expose evidence, preserve the original, and clearly state what could not be inspected.
+<h1 align="center">GridLoom</h1>
 
-## What it is
+<p align="center">
+  <strong>Know what is in your legacy Excel workbooks — before you rely on them.</strong><br />
+  A local-first desktop application that statically inventories supported Excel
+  workbooks, maps their dependencies, and produces an evidence-based rescue report.
+</p>
 
-GridLoom is intended to help a user understand a folder of legacy Excel workbooks before attempting a repair, handoff, audit, or migration. It inventories workbook structure, extracts supported formula and VBA metadata without executing macros, maps detectable dependencies, identifies review candidates, and exports a portable rescue report.
+---
 
-The app is not an Excel replacement, a calculation engine, a macro sandbox, a repair tool, a compliance certification, or an AI chatbot. It will not promise that a workbook is correct or safe merely because no findings were reported. Static analysis has blind spots; those blind spots must be visible in the product.
+## Why GridLoom exists
 
-## Product constraints
+Handing over, auditing, or migrating a folder of legacy workbooks is guesswork:
+which files are broken? Which formulas reach into other files? Which sheets are
+hidden? Which files could not be inspected at all?
 
-- Local-first: scans and project data remain on the user's machine by default.
-- No account, cloud backend, telemetry, model API, paid API, or hosted service is required by the MVP.
-- Read-only: the scanner must never modify source workbooks.
-- Non-executing: never execute workbook VBA, formulas, scripts, embedded objects, add-ins, or external connections.
-- Evidence-led: every finding needs a location, explanation, rule identifier, and explicit limitations.
-- Buildable in stages: prove parser behavior in a small test harness before building a large UI.
-- CS50x-compatible: the final project must be understandable and explainable by the student; AI use must be disclosed in code comments where substantial generated code is used.
+Spreadsheet "repair" tools answer a different question — *how do I recover this
+one corrupted file?* — by silently dropping what they cannot salvage, and often
+by uploading your data. GridLoom answers the question that comes **before** any
+repair:
 
-## Intended stack
+- What is actually in this folder of workbooks?
+- What do the formulas depend on, and what is unresolved or external?
+- What could the scanner **not** inspect — and exactly why?
 
-- Desktop shell and native command layer: Slint 1.19.1 + Rust (native desktop)
-- UI: Slint (.slint files in crates/gridloom-desktop/ui/), CSS variables and a restrained component system.
-- Workbook reading: `calamine`, subject to a format/API spike.
-- Formula syntax analysis: evaluate `formualizer-parse` behind an adapter; do not use its evaluation or mutation features.
-- Dependency graph: `petgraph` only if it provides clear value; otherwise use a small, tested internal graph model.
-- Local database: SQLite through `rusqlite` with a bundled SQLite build if confirmed suitable.
-- Report export: generated CSV with an in-app preview, with explicit privacy controls.
+It never executes workbook code, never modifies the original files, and never
+sends data anywhere.
 
-Exact crate/npm versions are intentionally not frozen in prose. The implementation agent must verify current releases, licenses, minimum toolchain requirements, and platform support at implementation time, then commit lockfiles.
+## Capabilities
 
-## Read these files before coding
+- **Bounded, read-only scanning** of `.xlsx` / `.xlsm` folders with per-file
+  failure isolation, resource limits, and honest `partial` status on any limit hit.
+- **Workbook inventory**: sheets and visibility, formula counts, defined-name
+  names, VBA module names, sizes, SHA-256 fingerprints.
+- **Static formula dependency mapping** (parse-only, no evaluation) with a
+  deterministic graph, defined names resolved through their definitions, and
+  explicit `resolved` / `ambiguous` / `unresolved` classification.
+- **Evidence-based findings** with rule IDs and versions, plain-language
+  explanations, limitations, and recommendations — including `FILE.PARSE_FAILED`
+  (High) for unreadable files and `LINK.TARGET_MISSING` when a linked workbook
+  is absent from the scanned folder.
+- **Dependency views**: an aggregated sheet-level table plus a bounded graph
+  overview; the table remains the complete, accessible alternative.
+- **CSV export** with an in-app preview, a version/scope manifest, RFC 4180
+  quoting, and spreadsheet formula-injection defusal.
+- **Encrypted local storage**: SQLCipher at rest, with an honest threat-model
+  statement in the app (protects against casual copying, not a compromised account).
+- **Desktop-native UI** (Rust + Slint): restrained, information-dense, with
+  keyboard focus support, real progress, safe cancellation, and genuine
+  empty / partial / failure states.
 
-1. [`BUILD_BRIEF.md`](BUILD_BRIEF.md) — exact scope and expected outputs for the first agent task.
-2. [`AGENTS.md`](AGENTS.md) — operating contract for coding agents.
-3. [`docs/00_PROJECT_BRIEF.md`](docs/00_PROJECT_BRIEF.md) — central summary and hard constraints.
-4. [`docs/01_PRODUCT_SPEC.md`](docs/01_PRODUCT_SPEC.md) — user problem, requirements, acceptance criteria, and exclusions.
-5. [`docs/02_ARCHITECTURE.md`](docs/02_ARCHITECTURE.md) — system boundaries and proposed repository layout.
-6. [`docs/03_ANALYSIS_ENGINE.md`](docs/03_ANALYSIS_ENGINE.md) — supported workbook analysis and findings semantics.
-7. [`docs/04_SECURITY_AND_PRIVACY.md`](docs/04_SECURITY_AND_PRIVACY.md) and [`docs/05_THREAT_MODEL.md`](docs/05_THREAT_MODEL.md) — mandatory security model.
-8. [`docs/06_UI_UX_SPEC.md`](docs/06_UI_UX_SPEC.md) — screen architecture and design direction.
-9. [`docs/07_DATA_MODEL.md`](docs/07_DATA_MODEL.md) — persistence rules and schema proposal.
-10. [`docs/08_TEST_PLAN.md`](docs/08_TEST_PLAN.md) — test and verification requirements.
-11. [`docs/09_IMPLEMENTATION_PLAN.md`](docs/09_IMPLEMENTATION_PLAN.md) — phases and definition of done.
-12. [`docs/10_MARKET_VALIDATION.md`](docs/10_MARKET_VALIDATION.md) — commercial evidence gates; demand is not yet proven.
-13. [`docs/11_CS50X_SUBMISSION.md`](docs/11_CS50X_SUBMISSION.md) — academic deliverables and disclosure.
-14. [`docs/12_DECISIONS_AND_OPEN_QUESTIONS.md`](docs/12_DECISIONS_AND_OPEN_QUESTIONS.md) — settled choices and issues requiring experiments.
-15. [`docs/13_DEPENDENCY_AND_RESEARCH_NOTES.md`](docs/13_DEPENDENCY_AND_RESEARCH_NOTES.md) — sources and dependency verification policy.
-16. [`docs/14_RELEASE_CHECKLIST.md`](docs/14_RELEASE_CHECKLIST.md) — packaging and release gates.
+## What GridLoom deliberately does not do
 
-Implementation evidence:
+- No macro or formula execution — nothing in a workbook ever runs.
+- No file modification — originals are opened read-only and hash-verified.
+- No network access — no telemetry, uploads, or remote fetching.
+- No certainty claims — **a missing finding is not proof of safety.** Every
+  view and export states what was and was not inspected.
 
-- [`docs/15_PHASE0_PREFLIGHT.md`](docs/15_PHASE0_PREFLIGHT.md) — environment, versions, native build results, commands run.
-- [`docs/16_FORMULA_COVERAGE_MATRIX.md`](docs/16_FORMULA_COVERAGE_MATRIX.md) — tested formula coverage and limits.
-- [`docs/18_PHASE2_EVIDENCE.md`](docs/18_PHASE2_EVIDENCE.md) — scan pipeline, limits, graph/finding policy, fixture results, and commands.
-- [`docs/19_PHASE3_EVIDENCE.md`](docs/19_PHASE3_EVIDENCE.md) — Phase 3 SQLite persistence: schema, migrations, repository API, state transitions, report round-trip, and commands.
-- [`docs/20_PHASE4_EVIDENCE.md`](docs/20_PHASE4_EVIDENCE.md) — Phase 4 desktop shell/UI: typed IPC, narrow capability/CSP, progress/cancellation, screens, verification, and deviations.
-- [`docs/21_PHASE5_EVIDENCE.md`](docs/21_PHASE5_EVIDENCE.md) — Phase 5 slice 1 workbook/sheet dependency table: core summarizer, IPC command, Dependencies screen, verification, and remaining work.
-- [`docs/22_PHASE6_EVIDENCE.md`](docs/22_PHASE6_EVIDENCE.md) — Phase 6: full test matrix, fixture benchmarks with determinism check, Linux release verification, honest packaging record.
-- [`docs/23_TECHNICAL_DESIGN.md`](docs/23_TECHNICAL_DESIGN.md) — technical design document written from the actual code (crate layering, pipeline flow, privacy model, limitations).
-- [`docs/24_DEMO_SCRIPT.md`](docs/24_DEMO_SCRIPT.md) — three-minute demo script using synthetic fixtures only.
-- [`docs/17_AI_USAGE_LOG.md`](docs/17_AI_USAGE_LOG.md) — AI assistance disclosure.
+## Quick start
 
-## MVP boundary
-
-The MVP should scan `.xlsx` and `.xlsm` files from a user-selected folder, produce a workbook inventory, extract supported workbook/sheet/formula/VBA metadata, build a graph from references that can be parsed with known semantics, show findings with limitations, and export CSV reports. Unsupported or ambiguous cases must be counted and disclosed.
-
-The initial scope does **not** include automatic workbook repair, macro execution, actual Excel recalculation, arbitrary database/Power Query introspection, cloud sync, accounts, payments, remote telemetry, or AI-generated assessments.
-
-## Current repository state (2026-12-18)
-
-The Phase 2 scan pipeline and CLI harness, Phase 3 SQLite persistence layer,
-Phase 4 desktop shell/first UI, and Phase 5 slice 1 dependency table exist.
-Through the desktop UI a user can create a project with a native folder picker,
-start/cancel scans with actual stage/count progress, inspect workbook inventory,
-findings, and workbook/sheet-level dependencies derived from the stored graph,
-and delete stored project data. Report export, graph visualization, and finding
-acknowledgement are not built yet.
-
-```text
-Cargo.toml                  Rust workspace (committed Cargo.lock)
-crates/gridloom-core/           Tauri-independent analysis core
-  src/limits.rs             explicit scan and per-workbook limits
-  src/archive.rs            ZIP preflight and capped VBA entry check
-  src/fingerprint.rs        streaming SHA-256 with byte cap
-  src/traverse.rs           bounded sorted discovery, symlink/root guards,
-                            cancellation probe
-  src/workbook.rs           read-only calamine 0.40 adapter
-  src/formula.rs            formualizer-parse 4.4.1 adapter (parse only)
-  src/graph.rs              deterministic dependency graph model + node-ID parsing
-  src/dependencies.rs       bounded workbook/sheet dependency summary
-  src/findings.rs           versioned initial finding rules
-  src/domain.rs             serializable report DTOs (privacy-scoped)
-  src/scan.rs               folder scan pipeline, progress/cancellation, totals
-  src/persistence.rs        SQLite migrations and repository (projects, runs, reports)
-  src/bin/gridloom-scan.rs      CLI harness emitting deterministic JSON
-  tests/                    20 unit, 2 dependency, 8 persistence, 26 formula,
-                            16 extraction, 26 scan-pipeline, 4 scan-progress tests
-fixtures/                   synthetic .xlsx/.xlsm test data + NOTICE
-tools/generate_fixtures.py  reproducible fixture generator
-src-tauri/                  Tauri 2 shell: 9 typed IPC commands, background
-                            scans, narrow capability/CSP, dialog plugin + 5 tests
-src/                        React/TypeScript UI: projects, overview, workbooks,
-                            findings, dependencies, progress, settings/privacy
-```
-
-The Phase 2 pipeline scans a folder read-only, skips symlinks, enforces
-traversal/archive/formula/VBA limits, fingerprints files, extracts workbook
-metadata, builds a bounded graph with explicit ambiguous/unresolved edges,
-emits findings and coverage gaps, and marks scans partial when work was skipped
-or a file was incomplete. Report JSON excludes raw formula text, defined-name
-definitions, VBA source, cell values, and absolute paths. Known residual risks
-(notably ZIP central-directory parse memory) are listed in
-`docs/18_PHASE2_EVIDENCE.md`.
-
-Development commands:
+Requires Rust 1.85+ (built and verified with 1.100 on Linux).
 
 ```sh
-export PATH="$HOME/.cargo/bin:$PATH"   # user-local rustup this machine
-cargo fmt --all
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace                 # 107 tests: 102 core + 5 desktop
-cargo test                             # default member: gridloom-core (102 tests)
-cargo run -q -p gridloom-core --bin gridloom-scan -- fixtures
-cargo check -p gridloom-desktop            # native shell
-python3 tools/generate_fixtures.py     # regenerate synthetic fixtures (byte-identical)
-npm install
-npm run check                          # TypeScript type-check
-npm run build                          # TypeScript + Vite frontend build
-# npm run tauri build -- --debug  (removed; desktop built with `cargo run -p gridloom-desktop`)
+git clone https://github.com/vyn-7/GridLoom.git
+cd GridLoom
+cargo build --release --workspace
+
+# the desktop application
+./target/release/gridloom-desktop
+
+# or the headless scanner (deterministic JSON report on stdout)
+./target/release/gridloom-scan ./your-workbook-folder
+
+# benchmark harness over a folder (includes a built-in determinism check)
+./target/release/gridloom-bench ./your-workbook-folder
 ```
 
-On this development machine, use Node 26.12.1 from the user-local toolchain
-(`export PATH="$HOME/.hermes/tools/node-26.12.1-linux-x64/bin:$PATH"`); Vite 8
-requires Node ≥ 20.12 and the system Node 18 is too old.
+Try it immediately on the synthetic fixture set:
 
-Desktop shell verified: `cargo check --workspace --all-targets` and `npm run
-tauri build -- --debug` pass after installing the documented Tauri
-prerequisites. The debug binary builds four Linux bundles under
-`target/debug/bundle/` (ignored by git) and launches with an empty
-`~/.local/share/com.gridloom.desktop/` database. The Phase 4 UI flow was
-exercised in a scripted browser smoke test against a stubbed Tauri bridge,
-not native interactive click-through; see `docs/20_PHASE4_EVIDENCE.md` and
-`docs/21_PHASE5_EVIDENCE.md`. The desktop capability grants only event
-listen/unlisten and the native folder-open dialog; no filesystem, shell, HTTP,
-or event-emit permissions are enabled. The Phase 5 slice 1 dependency table is
-derived on demand from the stored graph; no schema migration or new capability
-was added.
+```sh
+./target/release/gridloom-scan fixtures
+```
 
-## Development status and toolchain
+Regenerate the fixtures byte-identically with `python3 tools/generate_fixtures.py`.
 
-Before creating or updating project scaffolding, inspect the actual environment. Record Rust, Cargo, Node, package-manager, Tauri system-dependency, and target-platform versions. Do not assume the current machine meets the latest framework prerequisites; do not globally alter the user's system toolchain without explicit approval. See `AGENTS.md` and `docs/09_IMPLEMENTATION_PLAN.md`.
+## Quality and verification
 
-## Official source starting points
+- **124 automated tests** across the workspace: archive-bomb and traversal
+  guards, privacy-scoping checks, schema/migration tests, determinism checks,
+  export injection-defusal tests, app lifecycle tests.
+- `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt` clean.
+- Release benchmarks on the fixture set: ~4–6 ms per scan, with results
+  verified identical across iterations (timings are machine-specific — see
+  [docs/22](docs/22_PHASE6_EVIDENCE.md) §2).
+- Cross-compile checks pass for Windows (`x86_64-pc-windows-msvc`) and macOS
+  (`aarch64-apple-darwin`) across all crates, and for the core/application
+  layers on iOS and Android. Runtime behavior on those platforms is honestly
+  recorded as untested ([details](docs/22_PHASE6_EVIDENCE.md) §4).
 
-- CS50x Final Project: <https://cs50.harvard.edu/x/project/>
-- Slint docs: <https://docs.slint.dev/>
-- Calamine: <https://docs.rs/calamine/latest/calamine/>
-- Formualizer repository: <https://github.com/McBorisson/Excel-formualizer>
-- Petgraph: <https://docs.rs/petgraph/latest/petgraph/>
-- Rusqlite: <https://docs.rs/rusqlite/latest/rusqlite/>
+## Architecture
 
-These are research entry points, not a claim that every listed dependency has already passed a proof-of-concept.
+Three-crate layering, strict dependency direction downward:
+
+| Crate | Role |
+|---|---|
+| `gridloom-core` | analysis engine, privacy-scoped domain model, SQLite persistence, exports — zero UI dependencies |
+| `gridloom-app` | toolkit-agnostic application layer: actions, state, scan workers, events |
+| `gridloom-desktop` | native Slint desktop shell |
+
+This keeps everything below the UI testable headlessly and leaves the
+application layer ready for a future mobile shell (core + app already
+cross-compile for iOS/Android).
+
+## Documentation
+
+| Document | Contents |
+|---|---|
+| [Technical design](docs/23_TECHNICAL_DESIGN.md) | the system as actually implemented |
+| [Security & privacy](docs/04_SECURITY_AND_PRIVACY.md) | threat boundaries, privacy model, acceptance checklist |
+| [Phase evidence](docs/22_PHASE6_EVIDENCE.md) | test matrix, benchmarks, cross-platform record |
+| [Release notes](RELEASE_NOTES.md) | version 0.1.0 capabilities, limitations, known issues |
+| [Demo script](docs/24_DEMO_SCRIPT.md) | three-minute guided walkthrough |
+| [Decisions & open questions](docs/12_DECISIONS_AND_OPEN_QUESTIONS.md) | recorded product/engineering decisions |
+| [Implementation plan](docs/09_IMPLEMENTATION_PLAN.md) | phase-by-phase plan and status |
+| [AI usage log](docs/17_AI_USAGE_LOG.md) | CS50x AI-assistance disclosure |
+
+## License and status
+
+Built as a CS50x final project; the full operating contract for contributors
+and agents lives in [AGENTS.md](AGENTS.md). The commercial opportunity remains
+**provisional** by the project's own honesty rules: demand has not been
+validated (see [docs/10](docs/10_MARKET_VALIDATION.md) §11 for the current
+gate status). Code and documentation in this repository are provided for
+educational review.

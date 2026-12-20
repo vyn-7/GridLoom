@@ -811,3 +811,81 @@ fn deleting_project_cascades_all_stored_scan_data_and_keeps_other_projects() {
         assert_eq!(remaining_runs, 1);
     }
 }
+#[test]
+fn encrypted_database_requires_its_key_and_survives_reopen() {
+    let temp = TempDir::new("enc-requires-key");
+    let path = temp.path().join("gridloom.sqlite3");
+    let key = "6b1f2c0d9e4a5f6b7c8d9e0f1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d";
+
+    {
+        let mut db = Database::open_with_key(&path, Some(key)).expect("create encrypted database");
+        let project = db
+            .create_project("Encrypted", temp.path())
+            .expect("create project");
+        let report = scan_single_clean_fixture(&temp);
+        let versions = VersionInfo::current();
+        let run = db.start_scan_run(project.id, &versions).expect("start run");
+        db.finish_scan_run(run.id, &report).expect("finish run");
+    }
+
+    // Without the key the ciphertext is unreadable.
+    assert!(
+        Database::open(&path).is_err(),
+        "plaintext open of an encrypted database must fail"
+    );
+
+    // With the key everything is intact.
+    let db = Database::open_with_key(&path, Some(key)).expect("reopen with the key");
+    let project = db
+        .list_projects(100)
+        .expect("list projects")
+        .into_iter()
+        .find(|project| project.name == "Encrypted")
+        .expect("data survives reopen");
+    assert!(!project.root_path.as_os_str().is_empty());
+}
+
+#[test]
+fn legacy_plaintext_database_migrates_to_encrypted_in_place() {
+    let temp = TempDir::new("enc-legacy-migration");
+    let path = temp.path().join("gridloom.sqlite3");
+    let key = "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0";
+
+    // Build a legacy plaintext database the old way.
+    {
+        let mut legacy = Database::open(&path).expect("create legacy plaintext database");
+        let project = legacy
+            .create_project("Legacy", temp.path())
+            .expect("create project");
+        let report = scan_single_clean_fixture(&temp);
+        let versions = VersionInfo::current();
+        let run = legacy
+            .start_scan_run(project.id, &versions)
+            .expect("start run");
+        legacy.finish_scan_run(run.id, &report).expect("finish run");
+    }
+
+    // A keyed open migrates it in place and keeps the data.
+    let migrated =
+        Database::open_with_key(&path, Some(key)).expect("keyed open migrates the legacy database");
+    let project = migrated
+        .list_projects(100)
+        .expect("list projects")
+        .into_iter()
+        .find(|project| project.name == "Legacy")
+        .expect("data survives migration");
+    drop(migrated);
+
+    // It is now encrypted: plaintext open fails, keyed open works.
+    assert!(
+        Database::open(&path).is_err(),
+        "migrated database must be encrypted"
+    );
+    let reopened = Database::open_with_key(&path, Some(key)).expect("reopen migrated database");
+    assert!(
+        reopened
+            .get_project(project.id)
+            .expect("get project after reopen")
+            .is_some()
+    );
+}

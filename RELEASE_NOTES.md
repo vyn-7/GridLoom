@@ -51,7 +51,7 @@ source-level verification, not installers.
 - Static analysis only: **a missing finding is not proof of safety.**
 - ZIP central-directory parsing is bounded only by the 64 MiB file cap
   (documented residual risk, `docs/18` §3).
-- No at-rest encryption; Unix permission hardening is best-effort (0700/0600).
+- At-rest encryption (SQLCipher) protects against casual copying; the key file lives beside the database, so it does not protect against a compromised user account. Unix permission hardening is best-effort (0700/0600).
 - Graph overview renders a bounded slice (≤120 nodes / ≤400 edges) with
   disclosure; cell-level edges have no dedicated UI.
 - `LINK.TARGET_MISSING` and `VBA.MISSING_REFERENCE` rules are unimplemented

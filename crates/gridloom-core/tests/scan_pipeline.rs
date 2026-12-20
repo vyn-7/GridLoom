@@ -14,8 +14,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use gridloom_core::archive::{ArchiveError, VbaPreflight, preflight_archive};
 use gridloom_core::domain::{
-    ANALYZER_VERSION, FileStatus, Finding, GraphEdgeKind, GraphNodeKind, REPORT_SCHEMA_VERSION,
-    RULE_CATALOG_VERSION, Resolution, ScanReport, ScanStatus, Severity,
+    ANALYZER_VERSION, Confidence, FileStatus, Finding, GraphEdgeKind, GraphNodeKind,
+    REPORT_SCHEMA_VERSION, RULE_CATALOG_VERSION, Resolution, ScanReport, ScanStatus, Severity,
 };
 use gridloom_core::findings::IMPLEMENTED_RULES;
 use gridloom_core::fingerprint::fingerprint_file;
@@ -167,6 +167,46 @@ fn write_vba_workbook(destination: &Path, replacement_vba: &[u8]) {
 }
 
 #[test]
+fn external_link_targets_absent_from_the_folder_are_flagged() {
+    let report = scan_directory(&fixture_root(), &ScanLimits::default()).expect("fixture scan");
+    // external_refs.xlsx references Budget2024.xlsx, which is not among the
+    // scanned files; opaque numeric tokens ([1], [2]) are skipped.
+    let missing: Vec<&gridloom_core::domain::Finding> = report
+        .findings
+        .iter()
+        .filter(|finding| finding.rule_id == "LINK.TARGET_MISSING")
+        .collect();
+    assert_eq!(missing.len(), 1, "exactly one missing-target finding");
+    assert_eq!(
+        missing[0].relative_path.as_deref(),
+        Some("external_refs.xlsx")
+    );
+    assert!(missing[0].evidence.contains("Budget2024.xlsx"));
+    assert_eq!(missing[0].severity, Severity::Medium);
+    assert_eq!(missing[0].confidence, Confidence::Confirmed);
+}
+
+#[test]
+fn external_link_targets_present_in_the_folder_are_not_flagged() {
+    let dir = TempDir::new("link-target-present");
+    let source = fixture_root().join("external_refs.xlsx");
+    std::fs::copy(&source, dir.path().join("external_refs.xlsx")).expect("copy workbook");
+    std::fs::copy(
+        fixture_root().join("simple.xlsx"),
+        dir.path().join("Budget2024.xlsx"),
+    )
+    .expect("provide the linked target");
+    let report = scan_directory(dir.path(), &ScanLimits::default()).expect("scan");
+    assert!(
+        !report
+            .findings
+            .iter()
+            .any(|finding| finding.rule_id == "LINK.TARGET_MISSING"),
+        "a target present in the folder must not be flagged missing"
+    );
+}
+
+#[test]
 fn fixture_scan_reports_inventory_findings_and_coverage() {
     let report = scan_directory(&fixture_root(), &ScanLimits::default()).expect("fixture scan");
 
@@ -192,9 +232,11 @@ fn fixture_scan_reports_inventory_findings_and_coverage() {
     assert_eq!(report.totals.graph_nodes, report.graph.nodes.len());
     assert_eq!(report.totals.graph_edges, report.graph.edges.len());
     assert_eq!(report.totals.findings_total, report.findings.len());
+    // The extra Medium is LINK.TARGET_MISSING for external_refs.xlsx's
+    // Budget2024.xlsx, absent from the fixture folder.
     assert_eq!(report.totals.findings_by_severity.critical, 0);
     assert_eq!(report.totals.findings_by_severity.high, 2);
-    assert_eq!(report.totals.findings_by_severity.medium, 2);
+    assert_eq!(report.totals.findings_by_severity.medium, 3);
     assert_eq!(report.totals.findings_by_severity.low, 6);
     assert_eq!(report.totals.findings_by_severity.info, 2);
 
