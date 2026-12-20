@@ -30,268 +30,89 @@ export component ProjectsView {
                 primary: true;
                 clicked => { UiActions.toggle-create-form(); }
                 }
-            }
         }
 
         if !AppUi.has-projects : VerticalLayout {
             alignment: center;
-            Card {
-            SectionTitle {
-                title: "Local-first by design";
-            }
-            FlexboxLayout {
-                spacing: Theme.space-3;
-                flex-wrap: wrap;
-                Rectangle {
-                    width: 250px;
-                    background: Theme.surface-alt;
-                    border-radius: Theme.radius-small;
-                    border-width: 1px;
-                    border-color: Theme.border;
-                    VerticalLayout {
-                        padding: Theme.space-3;
-                        spacing: Theme.space-2;
-                        HorizontalLayout {
-                            spacing: Theme.space-2;
-                            alignment: start;
-                            Icon { glyph: "lock"; color: Theme.accent; }
-                            Text {
-                                text: "Files stay local";
-                                color: Theme.text;
-                                font-size: Theme.text-secondary;
-                                font-weight: 700;
-                                wrap: word-wrap;
-                            }
-                        }
-                        Text {
-                            text: "No accounts, cloud sync, or network calls.";
-                            color: Theme.muted;
-                            font-size: Theme.text-secondary;
-                            wrap: word-wrap;
-                        }
-                    }
-                }
-                Rectangle {
-                    width: 250px;
-                    background: Theme.surface-alt;
-                    border-radius: Theme.radius-small;
-                    border-width: 1px;
-                    border-color: Theme.border;
-                    VerticalLayout {
-                        padding: Theme.space-3;
-                        spacing: Theme.space-2;
-                        HorizontalLayout {
-                            spacing: Theme.space-2;
-                            alignment: start;
-                            Icon { glyph: "close"; color: Theme.accent; }
-                            Text {
-                                text: "Nothing executes";
-                                color: Theme.text;
-                                font-size: Theme.text-secondary;
-                                font-weight: 700;
-                                wrap: word-wrap;
-                            }
-                        }
-                        Text {
-                            text: "Only workbook structure is read.";
-                            color: Theme.muted;
-                            font-size: Theme.text-secondary;
-                            wrap: word-wrap;
-                        }
-                    }
-                }
-                Rectangle {
-                    width: 250px;
-                    background: Theme.surface-alt;
-                    border-radius: Theme.radius-small;
-                    border-width: 1px;
-                    border-color: Theme.border;
-                    VerticalLayout {
-                        padding: Theme.space-3;
-                        spacing: Theme.space-2;
-                        Text {
-                            text: "Original files are not changed";
-                            color: Theme.text;
-                            font-size: Theme.text-secondary;
-                            font-weight: 700;
-                            wrap: word-wrap;
-                        }
-                        Text {
-                            text: "Workbooks are opened read-only";
-                            color: Theme.muted;
-                            font-size: Theme.text-secondary;
-                            wrap: word-wrap;
-                        }
-                    }
-                }
-            }
-        }
-
-        // Create form: compact, centered, never fullscreen-wide.
-        if AppUi.show-create-form : HorizontalLayout {
-            alignment: center;
 
             Card {
-                width: 480px;
-                SectionTitle {
-                    title: "Create project";
-                }
-
-                HorizontalLayout {
-                    spacing: Theme.space-3;
-                    Text {
-                        width: 110px;
-                        text: "Name";
-                        color: Theme.text;
-                        font-size: Theme.text-secondary;
-                        font-weight: 600;
-                        vertical-alignment: center;
-                    }
-                    LineEdit {
-                        horizontal-stretch: 1;
-                        text <=> AppUi.form-name;
-                        placeholder-text: "Project name";
-                        enabled: !AppUi.form-submitting;
-                        edited(value) => { UiActions.form-name-edited(value); }
-                    }
-                }
-
-                HorizontalLayout {
-                    spacing: Theme.space-3;
-                    Text {
-                        width: 110px;
-                        text: "Folder";
-                        color: Theme.text;
-                        font-size: Theme.text-secondary;
-                        font-weight: 600;
-                        vertical-alignment: center;
-                    }
-                    LineEdit {
-                        horizontal-stretch: 1;
-                        text: AppUi.form-root-path;
-                        placeholder-text: "No folder selected yet";
-                        read-only: true;
-                    }
-                    Button {
-                        text: "Browse";
-                        enabled: !AppUi.form-submitting;
-                        clicked => { UiActions.form-pick-folder(); }
-                    }
-                }
-
-                Text {
-                    text: "Stored locally. Creating does not start a scan.";
-                    color: Theme.muted;
-                    font-size: Theme.text-label;
-                }
-
-                if AppUi.form-error != "" : Callout {
-                    tone: "error";
-                    body: AppUi.form-error;
-                }
-
-                HorizontalLayout {
-                    spacing: Theme.space-2;
-                    Button {
-                        text: AppUi.form-submitting ? "Creating project…" : "Create project";
-                        primary: true;
-                        enabled: !AppUi.form-submitting;
-                        clicked => { UiActions.form-submit(); }
-                    }
-                    Button {
-                        text: "Cancel";
-                        enabled: !AppUi.form-submitting;
-                        clicked => { UiActions.form-cancel(); }
-                    }
-                }
-            }
-
-        if !AppUi.has-projects : Card {
-            VerticalLayout {
-                spacing: Theme.space-5;
-                HorizontalLayout {
+                VerticalLayout {
+                    alignment: center;
                     spacing: Theme.space-5;
-                    Logo { size: 72px; }
-                    VerticalLayout {
-                        spacing: Theme.space-2;
+                    HorizontalLayout {
                         alignment: center;
-                        Text {
-                            text: "Inspect workbooks without running them";
-                            color: Theme.text;
-                            font-size: Theme.text-page;
-                            font-weight: 700;
-                            horizontal-stretch: 1;
-                        }
-                        Text {
-                            text: "Point GridLoom at a folder";
-                            color: Theme.muted;
-                            font-size: Theme.text-secondary;
-                            wrap: word-wrap;
-                            horizontal-stretch: 1;
+                        spacing: Theme.space-5;
+                        Logo { size: 96px; }
+                        VerticalLayout {
+                            spacing: Theme.space-2;
+                            alignment: center;
+                            Text {
+                                text: "Inspect workbooks without running them";
+                                color: Theme.text;
+                                font-size: 28px;
+                                font-weight: 700;
+                            }
+                            Text {
+                                text: "Point GridLoom at a folder. Static inventory, dependency map, honest gap report.";
+                                color: Theme.muted;
+                                font-size: Theme.text-body;
+                            }
                         }
                     }
-                }
-
-                // Three-step visual guide: each step is a small woven-grid
-                // thumbnail plus a label; numbers sit in the logo motif.
-                HorizontalLayout {
-                    spacing: Theme.space-4;
-                    for step in [
-                        { n: "1", label: "Create a project", hint: "Name it and pick a folder" },
-                        { n: "2", label: "Run the scan", hint: "Read-only, cancel anytime" },
-                        { n: "3", label: "Read the report", hint: "Findings, dependencies, export" },
-                    ] : Rectangle {
-                        horizontal-stretch: 1;
-                        background: Theme.surface-alt;
-                        border-radius: Theme.radius;
-                        border-width: 1px;
-                        border-color: step-card.has-hover ? Theme.accent : Theme.border;
-                        animate border-color { duration: 120ms; }
-                        step-card := TouchArea {
-                            // Hover feedback guides the eye through the three
-                            // steps; motion is 120ms and purposeful.
-                            property <bool> dummy;
+                    HorizontalLayout {
+                        alignment: center;
+                        spacing: Theme.space-5;
+                        for step in [
+                            { n: "1", label: "Create a project", hint: "Name it, pick a folder" },
+                            { n: "2", label: "Run the scan", hint: "Read-only, cancel anytime" },
+                            { n: "3", label: "Read the report", hint: "Findings, dependencies, export" },
+                        ] : Rectangle {
+                            horizontal-stretch: 1;
+                            background: Theme.surface-alt;
+                            border-radius: Theme.radius;
+                            border-width: 1px;
+                            border-color: Theme.border;
                             HorizontalLayout {
-                            padding: Theme.space-4;
-                            spacing: Theme.space-3;
-                            Rectangle {
-                                width: 34px;
-                                height: 34px;
-                                border-radius: 17px;
-                                background: Theme.accent-soft;
-                                Text {
-                                    width: 100%;
-                                    height: 100%;
-                                    text: step.n;
-                                    color: Theme.accent;
-                                    font-size: Theme.text-body;
-                                    font-weight: 700;
-                                    horizontal-alignment: center;
-                                    vertical-alignment: center;
+                                padding: Theme.space-4;
+                                spacing: Theme.space-3;
+                                alignment: center;
+                                Rectangle {
+                                    width: 40px;
+                                    height: 40px;
+                                    border-radius: 20px;
+                                    background: Theme.accent-soft;
+                                    Text {
+                                        width: 100%;
+                                        height: 100%;
+                                        text: step.n;
+                                        color: Theme.accent;
+                                        font-size: 18px;
+                                        font-weight: 700;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                                VerticalLayout {
+                                    spacing: Theme.space-1;
+                                    alignment: center;
+                                    Text { text: step.label; color: Theme.text; font-size: Theme.text-body; font-weight: 600; }
+                                    Text { text: step.hint; color: Theme.muted; font-size: Theme.text-label; }
                                 }
                             }
-                            VerticalLayout {
-                                spacing: 2px;
-                                alignment: center;
-                                Text { text: step.label; color: Theme.text; font-size: Theme.text-body; font-weight: 600; }
-                                Text { text: step.hint; color: Theme.muted; font-size: Theme.text-label; }
-                            }
-                            }
+                        }
+                    }
+                    HorizontalLayout {
+                        alignment: center;
+                        Button {
+                            text: AppUi.show-create-form ? "Cancel" : "Create your first project";
+                            primary: true;
+                            clicked => { UiActions.toggle-create-form(); }
                         }
                     }
                 }
-
-                HorizontalLayout {
-                    alignment: center;
-                    Button {
-                        text: AppUi.show-create-form ? "Cancel" : "Create your first project";
-                        primary: true;
-                        clicked => { UiActions.toggle-create-form(); }
-                    }
-                }
-            }
             }
         }
+
         if AppUi.has-projects : Card {
             SectionTitle {
                 title: "Recent projects";
