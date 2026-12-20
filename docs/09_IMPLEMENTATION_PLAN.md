@@ -145,6 +145,15 @@ alternative) 2026-12-20. Evidence in `docs/21_PHASE5_EVIDENCE.md`.
 
 ## Phase 6 — hardening and student demonstration
 
+**Status:** substantially complete 2026-12-20 on Linux. Full test matrix
+(116 passed), fixture benchmarks with a determinism check, release-build Linux
+verification (CLI + desktop launch smoke), technical design document
+(`docs/23_TECHNICAL_DESIGN.md`), and demo script (`docs/24_DEMO_SCRIPT.md`)
+done; evidence in `docs/22_PHASE6_EVIDENCE.md`. Windows x64 packaging is
+honestly untested (no Windows toolchain on this machine) and no installer
+artifacts were produced. Phase 7 (commercial validation) remains independent
+and unproven.
+
 ### Tasks
 
 1. Run the full test matrix and security cases.

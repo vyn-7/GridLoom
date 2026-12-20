@@ -5,7 +5,7 @@ Phase 2 core domain + bounded scan pipeline, Phase 3 SQLite persistence,
 Phase 4 desktop shell + first usable UI, and Phase 5 slices 1-3 (dependency table,
 CSV export, graph overview) are implemented and verified on Linux against synthetic
 fixtures (verification limits are recorded in `docs/20_PHASE4_EVIDENCE.md` and
-`docs/21_PHASE5_EVIDENCE.md`). Report export, graph visualization, and finding
+`docs/21_PHASE5_EVIDENCE.md`; Phase 6 hardening in `docs/22_PHASE6_EVIDENCE.md`). Report export, graph overview, and finding
 acknowledgement are **not** built yet (Phase 5+). See
 [`docs/20_PHASE4_EVIDENCE.md`](docs/20_PHASE4_EVIDENCE.md) for Phase 4
 results, [`docs/21_PHASE5_EVIDENCE.md`](docs/21_PHASE5_EVIDENCE.md) for Phase 5
@@ -72,6 +72,9 @@ Implementation evidence:
 - [`docs/19_PHASE3_EVIDENCE.md`](docs/19_PHASE3_EVIDENCE.md) — Phase 3 SQLite persistence: schema, migrations, repository API, state transitions, report round-trip, and commands.
 - [`docs/20_PHASE4_EVIDENCE.md`](docs/20_PHASE4_EVIDENCE.md) — Phase 4 desktop shell/UI: typed IPC, narrow capability/CSP, progress/cancellation, screens, verification, and deviations.
 - [`docs/21_PHASE5_EVIDENCE.md`](docs/21_PHASE5_EVIDENCE.md) — Phase 5 slice 1 workbook/sheet dependency table: core summarizer, IPC command, Dependencies screen, verification, and remaining work.
+- [`docs/22_PHASE6_EVIDENCE.md`](docs/22_PHASE6_EVIDENCE.md) — Phase 6: full test matrix, fixture benchmarks with determinism check, Linux release verification, honest packaging record.
+- [`docs/23_TECHNICAL_DESIGN.md`](docs/23_TECHNICAL_DESIGN.md) — technical design document written from the actual code (crate layering, pipeline flow, privacy model, limitations).
+- [`docs/24_DEMO_SCRIPT.md`](docs/24_DEMO_SCRIPT.md) — three-minute demo script using synthetic fixtures only.
 - [`docs/17_AI_USAGE_LOG.md`](docs/17_AI_USAGE_LOG.md) — AI assistance disclosure.
 
 ## MVP boundary

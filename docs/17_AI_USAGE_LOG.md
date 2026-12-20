@@ -324,3 +324,21 @@ responsible for understanding and defending every part of the code.
   the parser's default 256-node height); reliance on calamine's internal shared
   formula translation; resource limits that do not yet bound calamine's own
   allocations.
+
+
+## Phase 6 session (2026-12-20)
+
+AI assistance in this phase, disclosed per the project convention:
+
+- `crates/gridloom-core/src/bin/gridloom-bench.rs` (benchmark harness with a
+  built-in determinism check and unit-tested percentile helper) was
+  AI-authored and reviewed by the operator; numbers were produced by running
+  it, not asserted.
+- `docs/22_PHASE6_EVIDENCE.md`, `docs/23_TECHNICAL_DESIGN.md` (written from
+  the actual code), and `docs/24_DEMO_SCRIPT.md` were AI-drafted; every
+  command and number in the evidence doc was executed in the session.
+- Phase 5 slice 3 (`graph_layout.rs` + Slint graph view) and the HTML-export
+  removal were also AI-executed in the same session; see the Phase 5 entry
+  above and `docs/21_PHASE5_EVIDENCE.md`.
+- The student remains responsible for understanding and being able to explain
+  all of it (CS50x requirement).
