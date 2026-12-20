@@ -120,12 +120,13 @@ set up.
 
 ## Phase 5 — graph and report export
 
-**Status:** in progress. Slice 1 (workbook/sheet-level dependency table) complete
-2026-12-18 and slice 2 (escaped standalone CSV export with formula-injection
-defense and version/scope/limitations manifest) complete 2026-12-20; the HTML
-report was removed the same day per D-008 (no-HTML-artifacts direction).
-Evidence in `docs/21_PHASE5_EVIDENCE.md`. Graph visualization and dependency
-views beyond the table remain to be built.
+**Status:** complete 2026-12-20 on Linux against synthetic fixtures.
+Slice 1 (workbook/sheet-level dependency table) 2026-12-18; slice 2 (escaped
+standalone CSV export with formula-injection defense and
+version/scope/limitations manifest, in-app preview) 2026-12-20, with the HTML
+report removed the same day per D-008 (no-HTML-artifacts direction); slice 3
+(bounded dependency graph overview with the table as the accessible
+alternative) 2026-12-20. Evidence in `docs/21_PHASE5_EVIDENCE.md`.
 
 ### Tasks
 

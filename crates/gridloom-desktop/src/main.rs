@@ -11,6 +11,7 @@
 //! AI assistance: see `docs/17_AI_USAGE_LOG.md`.
 
 mod format;
+mod graph_layout;
 
 use std::sync::{Arc, Mutex};
 
@@ -20,6 +21,8 @@ use gridloom_core::dependencies::{
 };
 use gridloom_core::domain::{FileStatus, ScanReport, Severity};
 use gridloom_core::persistence::RunStatus;
+
+use graph_layout::{LaidGraph, layout_graph};
 
 use format::{
     CATEGORIES, CONFIDENCES, FILE_STATUSES, RESOLUTIONS, SCAN_STAGES, SEVERITIES, category_label,
@@ -962,6 +965,16 @@ fn wire_actions(ui: &AppWindow, vm: Arc<Mutex<Vm>>, sink: Arc<dyn EventSink>) {
         let mut vm = vm_d.lock().expect("view model mutex");
         vm.reload_report();
         present_all(&ui, &vm);
+    });
+
+    let weak = ui.as_weak();
+    let vm_graph = vm.clone();
+    actions.on_graph_view_toggled(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        let vm = vm_graph.lock().expect("view model mutex");
+        let app_ui = ui.global::<AppUi>();
+        app_ui.set_graph_visible(!app_ui.get_graph_visible());
+        present_graph(&ui, &vm);
     });
 
     // Export ---------------------------------------------------------------
@@ -2358,6 +2371,7 @@ fn filtered_dependency_rows(vm: &Vm) -> Vec<CoreDependencyRow> {
 
 fn present_dependencies(ui: &AppWindow, vm: &Vm) {
     let app_ui = ui.global::<AppUi>();
+    present_graph(ui, vm);
 
     app_ui.set_dependency_kind_options(static_strings(&D_KINDS));
     app_ui.set_dependency_resolution_options(static_strings(&D_RESOLUTIONS));
@@ -2485,6 +2499,65 @@ fn present_dependencies(ui: &AppWindow, vm: &Vm) {
         })
         .collect();
     app_ui.set_dependency_rows(ModelRc::new(VecModel::from(ui_rows)));
+}
+
+/// Fill the bounded graph overview from the stored report graph.
+fn present_graph(ui: &AppWindow, vm: &Vm) {
+    let app_ui = ui.global::<AppUi>();
+    if !app_ui.get_graph_visible() {
+        return;
+    }
+    let Some(report) = &vm.report else {
+        app_ui.set_graph_nodes(slint::ModelRc::default());
+        app_ui.set_graph_edges(slint::ModelRc::default());
+        app_ui.set_graph_note("".into());
+        return;
+    };
+    let laid: LaidGraph = layout_graph(&report.graph);
+    let nodes: Vec<GraphNodeVis> = laid
+        .nodes
+        .iter()
+        .map(|placed| GraphNodeVis {
+            key: placed.key.clone().into(),
+            label: placed.label.clone().into(),
+            kind: placed.kind.clone().into(),
+            x: placed.x,
+            y: placed.y,
+        })
+        .collect();
+    let edges: Vec<GraphEdgeVis> = laid
+        .edges
+        .iter()
+        .map(|placed| GraphEdgeVis {
+            commands: placed.commands.clone().into(),
+            resolution: placed.resolution.clone().into(),
+        })
+        .collect();
+    app_ui.set_graph_nodes(ModelRc::new(VecModel::from(nodes)));
+    app_ui.set_graph_edges(ModelRc::new(VecModel::from(edges)));
+    let mut notes = Vec::new();
+    if laid.nodes_truncated {
+        notes.push(format!(
+            "{} of {} nodes placed",
+            laid.nodes.len(),
+            report.graph.nodes.len()
+        ));
+    }
+    if laid.edges_truncated {
+        notes.push(format!(
+            "{} of {} edges drawn",
+            laid.edges.len(),
+            report.graph.edges.len()
+        ));
+    }
+    if report.graph.truncated {
+        notes.push("the stored graph itself hit the scan edge limit".to_string());
+    }
+    app_ui.set_graph_note(if notes.is_empty() {
+        "".into()
+    } else {
+        format!("Bounded layout: {}.", notes.join("; ")).into()
+    });
 }
 
 fn present_settings(ui: &AppWindow, vm: &Vm) {

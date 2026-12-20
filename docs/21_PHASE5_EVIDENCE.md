@@ -261,3 +261,57 @@ mode. The CSV export, its injection defense, its tests, the preview modal,
 and the manifest remain unchanged. If HTML output is ever reintroduced it
 requires escaping, no scripts/external resources, and a security review
 (`docs/04` section 9).
+
+
+## Phase 5 slice 3 — bounded dependency graph overview (2026-12-20)
+
+Phase 5 task 2 ("graph visualization with table alternative") is complete; with
+slices 1-2 this closes Phase 5.
+
+### What was built
+
+```text
+crates/gridloom-desktop/src/graph_layout.rs
+    layout_graph: deterministic bounded layout (columns grouped by workbook,
+    alphabetical; sheets stacked; non-workbook targets in a trailing column)
+    with caps MAX_LAYOUT_NODES=120, MAX_LAYOUT_EDGES=400 and honest
+    nodes_truncated/edges_truncated flags; 2 unit tests
+crates/gridloom-desktop/ui/state.slint
+    GraphNodeVis/GraphEdgeVis structs; graph-visible/nodes/edges/note in AppUi;
+    graph-view-toggled() in UiActions
+crates/gridloom-desktop/ui/dependencies.slint
+    "Show graph"/"Show table" toggle; 1600x900 canvas with Path edges colored
+    by resolution (resolved/ambiguous/unresolved) and labeled node rects;
+    the table view remains the default and the complete accessible alternative
+crates/gridloom-desktop/src/main.rs
+    present_graph fills the models from the stored report graph; the toggle
+    re-renders from the same single view-model source
+```
+
+### Honesty contract
+
+- The layout renders a bounded slice; anything cut by the caps is disclosed in
+  the canvas note (`Bounded layout: N of M nodes placed; ...`) together with
+  the stored graph's own truncation flag.
+- Node coordinates are in a fixed virtual canvas; the same stored report always
+  produces the same layout (unit-tested).
+- Every drawn edge endpoint matches a placed node center (unit-tested).
+- The table alternative shows the complete aggregated rows regardless of the
+  render caps.
+
+### Verification (Linux, Rust 1.100.1)
+
+| Command | Result |
+|---|---|
+| `cargo test -p gridloom-desktop` | 2 layout tests pass (determinism/grouping; caps + endpoint integrity) |
+| `cargo test --workspace` | 114 passed, 0 failed |
+| `cargo clippy --workspace --all-targets -- -D warnings` | clean |
+| `cargo fmt --all -- --check` | clean |
+| `cargo check -p gridloom-desktop` | pass |
+
+### Residual limitations
+
+- No pan/zoom and no node interaction on the canvas; the table is the
+  interaction surface.
+- Labels elide at 20 chars; full labels remain available in the table and in
+  the stored report.

@@ -2,8 +2,8 @@
 
 **Project status:** Phase 0 environment/build shell, Phase 1 parser spike,
 Phase 2 core domain + bounded scan pipeline, Phase 3 SQLite persistence,
-Phase 4 desktop shell + first usable UI, and Phase 5 slice 1 (workbook/sheet
-dependency table) are implemented and verified on Linux against synthetic
+Phase 4 desktop shell + first usable UI, and Phase 5 slices 1-3 (dependency table,
+CSV export, graph overview) are implemented and verified on Linux against synthetic
 fixtures (verification limits are recorded in `docs/20_PHASE4_EVIDENCE.md` and
 `docs/21_PHASE5_EVIDENCE.md`). Report export, graph visualization, and finding
 acknowledgement are **not** built yet (Phase 5+). See

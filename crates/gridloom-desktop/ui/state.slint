@@ -108,6 +108,19 @@ export struct DependencyRow {
     sample_cells_empty: bool,
 }
 
+export struct GraphNodeVis {
+    key: string,
+    label: string,
+    kind: string,
+    x: float,
+    y: float,
+}
+
+export struct GraphEdgeVis {
+    commands: string,
+    resolution: string,
+}
+
 export global AppUi {
     // Shell
     in-out property <string> shell-state: "loading"; // loading | error | db-error | ready
@@ -330,6 +343,12 @@ export global AppUi {
     in-out property <string> delete-error: "";
     in-out property <string> delete-button-label: "Delete project data";
 
+    // Dependency graph overview
+    in-out property <bool> graph-visible: false;
+    in-out property <[GraphNodeVis]> graph-nodes;
+    in-out property <[GraphEdgeVis]> graph-edges;
+    in-out property <string> graph-note: "";
+
     // Export preview
     in-out property <bool> preview-visible: false;
     in-out property <string> preview-title: "";
@@ -381,6 +400,7 @@ export global UiActions {
     callback dependency-sort-direction-toggle();
     callback dependency-clear-filters();
     callback dependency-retry();
+    callback graph-view-toggled();
     callback export-csv();
     callback preview-open(string);
     callback preview-close();
