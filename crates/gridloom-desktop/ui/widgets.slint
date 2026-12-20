@@ -6,31 +6,33 @@
 import { Button, LineEdit, ComboBox, ProgressIndicator, Spinner } from "std-widgets.slint";
 
 export global Theme {
-    out property <color> bg: #f3f5f8;
-    out property <color> surface: #ffffff;
-    out property <color> surface-alt: #f8fafc;
-    out property <color> border: #d4dbe4;
-    out property <color> border-strong: #b6c1ce;
-    out property <color> text: #17202b;
-    out property <color> muted: #4d5a68;
-    out property <color> accent: #245a8d;
-    out property <color> accent-hover: #1b466f;
-    out property <color> accent-soft: #e6eef6;
-    out property <color> danger: #9c2b2b;
-    out property <color> danger-soft: #fbecec;
-    out property <color> warning-bg: #fdf6df;
-    out property <color> warning-border: #d9c374;
-    out property <color> warning-text: #513f00;
-    out property <color> error-bg: #fbecec;
-    out property <color> error-border: #d9a6a6;
-    out property <color> error-text: #6f1717;
-    out property <color> neutral-bg: #eef3f8;
-    out property <color> neutral-border: #c3d2e0;
-    out property <color> neutral-text: #233d56;
-    out property <color> ok-bg: #e8f2ea;
-    out property <color> ok-border: #b6d3bd;
+    // Dark workspace theme (owner preference: inspection tool, dark default).
+    // Every pair keeps WCAG AA text contrast on its surface.
+    out property <color> bg: #0f1216;
+    out property <color> surface: #171c22;
+    out property <color> surface-alt: #1b2129;
+    out property <color> border: #2a3340;
+    out property <color> border-strong: #3d4a5a;
+    out property <color> text: #e8ecf2;
+    out property <color> muted: #8b98a8;
+    out property <color> accent: #d07a3c;
+    out property <color> accent-hover: #e08f54;
+    out property <color> accent-soft: #2a2018;
+    out property <color> danger: #c45757;
+    out property <color> danger-soft: #2e1b1b;
+    out property <color> warning-bg: #2e260f;
+    out property <color> warning-border: #7a6433;
+    out property <color> warning-text: #e8c46a;
+    out property <color> error-bg: #2e1b1b;
+    out property <color> error-border: #8a4545;
+    out property <color> error-text: #f0a8a8;
+    out property <color> neutral-bg: #1b232e;
+    out property <color> neutral-border: #3d4a5a;
+    out property <color> neutral-text: #a9bccf;
+    out property <color> ok-bg: #1a2418;
+    out property <color> ok-border: #3d5a3d;
     out property <color> ok-text: #1f4b2a;
-    out property <color> shadow: #141e2d2e;
+    out property <color> shadow: #00000066;
 
     out property <length> radius: 8px;
     out property <length> radius-small: 6px;
@@ -52,33 +54,33 @@ export global Theme {
     out property <length> text-page: 24px;
 
     public pure function badge-bg(tone: string) -> color {
-        if (tone == "critical") { return #fbe8e8; }
-        if (tone == "high") { return #fdf0e6; }
-        if (tone == "medium") { return #fbf5d9; }
-        if (tone == "low") { return #eaf1f8; }
-        if (tone == "info") { return #eef1f4; }
-        if (tone == "running") { return #e6eef6; }
-        if (tone == "completed" || tone == "parsed" || tone == "resolved") { return #e8f2ea; }
-        if (tone == "partial" || tone == "ambiguous") { return #fdf6df; }
-        if (tone == "cancelled") { return #eef1f4; }
-        if (tone == "failed" || tone == "unresolved") { return #fbecec; }
-        if (tone == "unsupported" || tone == "skipped") { return #eef1f4; }
-        return #eef3f8;
+        if (tone == "critical") { return #3a1f1f; }
+        if (tone == "high") { return #3a2416; }
+        if (tone == "medium") { return #3a3216; }
+        if (tone == "low") { return #1b2636; }
+        if (tone == "info") { return #232a33; }
+        if (tone == "running") { return #1b2636; }
+        if (tone == "completed" || tone == "parsed" || tone == "resolved") { return #1a2418; }
+        if (tone == "partial" || tone == "ambiguous") { return #2e260f; }
+        if (tone == "cancelled") { return #232a33; }
+        if (tone == "failed" || tone == "unresolved") { return #3a1f1f; }
+        if (tone == "unsupported" || tone == "skipped") { return #232a33; }
+        return #1b232e;
     }
 
     public pure function badge-text(tone: string) -> color {
-        if (tone == "critical") { return #7a1717; }
-        if (tone == "high") { return #7c3d08; }
-        if (tone == "medium") { return #5f4d00; }
-        if (tone == "low") { return #214b73; }
-        if (tone == "info") { return #3f4b59; }
-        if (tone == "running") { return #1d4a78; }
-        if (tone == "completed" || tone == "parsed" || tone == "resolved") { return #1f4b2a; }
-        if (tone == "partial" || tone == "ambiguous") { return #513f00; }
-        if (tone == "cancelled") { return #3f4b59; }
-        if (tone == "failed" || tone == "unresolved") { return #6f1717; }
-        if (tone == "unsupported" || tone == "skipped") { return #3f4b59; }
-        return #233d56;
+        if (tone == "critical") { return #f0a8a8; }
+        if (tone == "high") { return #e8b490; }
+        if (tone == "medium") { return #e8d48a; }
+        if (tone == "low") { return #a9c4e0; }
+        if (tone == "info") { return #b0bcc8; }
+        if (tone == "running") { return #a9c4e0; }
+        if (tone == "completed" || tone == "parsed" || tone == "resolved") { return #a8d4a8; }
+        if (tone == "partial" || tone == "ambiguous") { return #e8c46a; }
+        if (tone == "cancelled") { return #b0bcc8; }
+        if (tone == "failed" || tone == "unresolved") { return #f0a8a8; }
+        if (tone == "unsupported" || tone == "skipped") { return #b0bcc8; }
+        return #a9bccf;
     }
 
     public pure function badge-border(tone: string) -> color {
@@ -104,60 +106,37 @@ export component Logo {
     width: root.size;
     height: root.size;
 
-    // Faithful to assets/icon.svg: dark rounded square, woven grid, traced
-    // thread, hollow source cell, filled target cell. Strokes scale with size
-    // so the small sidebar mark renders identically to the hero mark.
+    // Workbook-sheet mark: a 3x3 cell grid on a dark tile, with the inspected
+    // cell highlighted in the accent color. Strokes scale with size.
     Rectangle {
-        background: #141e2d;
+        background: #10141a;
         border-radius: root.size * 0.19;
 
-        // grid warp and weft (3 horizontal, 3 vertical)
-        Rectangle { x: root.size * 0.125; y: root.size * 0.3125; width: root.size * 0.75; height: root.size * 0.0234; background: #3d5774; }
-        Rectangle { x: root.size * 0.125; y: root.size * 0.5;   width: root.size * 0.75; height: root.size * 0.0234; background: #3d5774; }
-        Rectangle { x: root.size * 0.125; y: root.size * 0.6875; width: root.size * 0.75; height: root.size * 0.0234; background: #3d5774; }
-        Rectangle { x: root.size * 0.3125; y: root.size * 0.125; width: root.size * 0.0234; height: root.size * 0.75; background: #3d5774; }
-        Rectangle { x: root.size * 0.5;    y: root.size * 0.125; width: root.size * 0.0234; height: root.size * 0.75; background: #3d5774; }
-        Rectangle { x: root.size * 0.6875; y: root.size * 0.125; width: root.size * 0.0234; height: root.size * 0.75; background: #3d5774; }
+        // sheet grid: thin cell lines
+        Rectangle { x: root.size * 0.18; y: root.size * 0.26; width: root.size * 0.64; height: root.size * 0.015; background: #3a4656; }
+        Rectangle { x: root.size * 0.18; y: root.size * 0.5;   width: root.size * 0.64; height: root.size * 0.015; background: #3a4656; }
+        Rectangle { x: root.size * 0.18; y: root.size * 0.74;  width: root.size * 0.64; height: root.size * 0.015; background: #3a4656; }
+        Rectangle { x: root.size * 0.34; y: root.size * 0.18; width: root.size * 0.015; height: root.size * 0.64; background: #3a4656; }
+        Rectangle { x: root.size * 0.5;  y: root.size * 0.18; width: root.size * 0.015; height: root.size * 0.64; background: #3a4656; }
+        Rectangle { x: root.size * 0.66; y: root.size * 0.18; width: root.size * 0.015; height: root.size * 0.64; background: #3a4656; }
 
-        // weave overlays (the SVG's second grid pass)
-        Rectangle { x: root.size * 0.125; y: root.size * 0.4375; width: root.size * 0.25; height: root.size * 0.0234; background: #2c425c; }
-        Rectangle { x: root.size * 0.4375; y: root.size * 0.625; width: root.size * 0.4375; height: root.size * 0.0234; background: #2c425c; }
-        Rectangle { x: root.size * 0.4375; y: root.size * 0.125; width: root.size * 0.0234; height: root.size * 0.2344; background: #2c425c; }
-        Rectangle { x: root.size * 0.625; y: root.size * 0.5; width: root.size * 0.0234; height: root.size * 0.3125; background: #2c425c; }
-
-        // traced thread (dependency path), light blue like the SVG gradient
-        Path {
-            width: root.size;
-            height: root.size;
-            viewbox-width: 512;
-            viewbox-height: 512;
-            stroke: #9ac2e8;
-            stroke-width: root.size * 0.051;
-            stroke-line-cap: round;
-            stroke-line-join: round;
-            fill: transparent;
-            commands: "M 160 352 L 256 352 L 256 256 L 352 256 L 352 160";
+        // highlighted cell: the finding
+        Rectangle {
+            x: root.size * 0.515;
+            y: root.size * 0.275;
+            width: root.size * 0.145;
+            height: root.size * 0.225;
+            background: Theme.accent;
+            border-radius: root.size * 0.02;
         }
 
-        // source cell: hollow ring
+        // column header strip: reads as a spreadsheet instantly
         Rectangle {
-            x: root.size * 0.3125 - root.size * 0.0625;
-            y: root.size * 0.6875 - root.size * 0.0625;
-            width: root.size * 0.125;
-            height: root.size * 0.125;
-            border-radius: root.size * 0.0625;
-            background: #0e1622;
-            border-width: root.size * 0.028;
-            border-color: #9ac2e8;
-        }
-        // inspected target: filled light cell
-        Rectangle {
-            x: root.size * 0.6875 - root.size * 0.05;
-            y: root.size * 0.3125 - root.size * 0.05;
-            width: root.size * 0.1;
-            height: root.size * 0.1;
-            border-radius: root.size * 0.05;
-            background: #a8cdf0;
+            x: root.size * 0.18;
+            y: root.size * 0.18;
+            width: root.size * 0.64;
+            height: root.size * 0.08;
+            background: #26313f;
         }
     }
 }

@@ -171,11 +171,14 @@ component AboutDialog inherits FocusScope {
 
                     HorizontalLayout {
                         spacing: Theme.space-3;
+                        alignment: center;
+                        Logo { size: 36px; }
                         Text {
                             horizontal-stretch: 1;
+                            vertical-alignment: center;
                             text: "About GridLoom";
                             color: Theme.text;
-                            font-size: Theme.text-page;
+                            font-size: Theme.text-section;
                             font-weight: 700;
                             wrap: word-wrap;
                         }
@@ -186,14 +189,14 @@ component AboutDialog inherits FocusScope {
                     }
 
                     Text {
-                        text: AppUi.sidebar-version + " · local-only static workbook inspection.";
+                        text: AppUi.sidebar-version;
                         color: Theme.text;
                         font-size: Theme.text-secondary;
                         wrap: word-wrap;
                     }
 
                     Text {
-                        text: "GridLoom inspects supported workbook structure without executing workbook content, modifying source files, or making network requests from the analysis engine";
+                        text: "Static inspection. Nothing runs, nothing changes, nothing leaves this machine.";
                         color: Theme.muted;
                         font-size: Theme.text-secondary;
                         wrap: word-wrap;
@@ -485,9 +488,9 @@ component NavItem inherits Rectangle {
 export component AppWindow inherits Window {
     title: "GridLoom";
     icon: @image-url("icon.svg");
-    preferred-width: 1280px;
-    preferred-height: 840px;
-    min-width: 860px;
+    preferred-width: 1100px;
+    preferred-height: 760px;
+    min-width: 700px;
     min-height: 560px;
     background: Theme.bg;
     default-font-size: Theme.text-secondary;
@@ -637,7 +640,7 @@ export component AppWindow inherits Window {
         // desktop-app hierarchy (VS Code, Discord).
         Rectangle {
             width: 248px;
-            background: #e7ecf3;
+            background: #12161b;
 
             Rectangle {
                 x: parent.width - 1px;
