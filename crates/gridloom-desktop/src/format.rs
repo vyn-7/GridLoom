@@ -138,11 +138,3 @@ pub fn severity_label(severity: Severity) -> &'static str {
         Severity::Info => "Info",
     }
 }
-
-pub fn resolution_label(resolution: gridloom_core::domain::Resolution) -> &'static str {
-    match resolution {
-        gridloom_core::domain::Resolution::Resolved => "Resolved",
-        gridloom_core::domain::Resolution::Ambiguous => "Ambiguous",
-        gridloom_core::domain::Resolution::Unresolved => "Unresolved",
-    }
-}

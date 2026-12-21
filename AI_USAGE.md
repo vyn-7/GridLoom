@@ -131,6 +131,13 @@ This file records substantial AI assistance on GridLoom for CS50x disclosure and
 - **AI-produced (titlebar):** window controls reordered to minimize, maximize, close (left to right, matching every mainstream desktop), and the outline around the titlebar band is removed - the band separates from the workspace with a single quiet bottom hairline.
 - **Recorded verification:** `cargo fmt`, `cargo clippy` with no warnings, 130 workspace tests passing, and scripted desktop runs confirming the bars-only Overview, the two-tab segmented control without chips, the workbook detail carrying issues and links inline, and the control order.
 
+### 2026-12-21: sidebar selection shift, human-readable detail, maximized audit
+
+- **AI-produced (sidebar):** the hover/selection fill was inset 3px while the row content sat on the full row rect, so highlighting a row looked like the content gained a sudden padding; the fill also shrank on press. The fill now covers the full row rect (the panel margin already keeps it off the window edge) and press feedback is color only.
+- **AI-produced (detail card copy):** the expanded workbook card speaks plainly. The sha256 prefix is gone (a developer detail); findings read as one actionable line each - "Sheet1!B2 - <what is wrong>" with the why-it-matters line under it only when it adds something; links are "Connections" with a one-sentence explanation, directions "Points at / Pointed at by", and states "found / found, more than one match / NOT FOUND" instead of resolution jargon.
+- **AI-produced (maximized audit):** with the window maximized to the desktop size, the Overview, Workbooks table, and the expanded detail card were pixel-scanned for right-edge and bottom-edge overflow - none. The side-by-side bar-card math leaves 16px slack at full width.
+- **Not implemented (deliberate):** launching Microsoft Excel inside the app. SECURITY.md forbids launching office applications or executing workbook content; opening an untrusted workbook in Excel runs its macros. The built-in editor is the safe path: it edits a copy, never the source, and never runs macros. Changing that policy is a product decision that rewrites SECURITY.md, not a UI tweak.
+
 ## What the student should be able to explain
 
 - Why workbook bytes are treated as untrusted and how the parser caps and isolation work.

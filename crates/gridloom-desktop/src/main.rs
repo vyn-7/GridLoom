@@ -32,8 +32,7 @@ use gridloom_core::workbook::SourceFormat;
 
 use format::{
     SCAN_STAGES, SEVERITIES, file_status_label, format_bytes, format_count_usize, format_timestamp,
-    resolution_label, scan_stage_index, scan_stage_label, scan_status_label, severity_label,
-    source_format_label,
+    scan_stage_index, scan_stage_label, scan_status_label, severity_label, source_format_label,
 };
 
 // DESIGN.md tokens: dark ink workspace, workbook green accent (fixed dark default).
@@ -847,7 +846,6 @@ struct WorkbookDetailData {
     format_label: String,
     size_bytes: Option<u64>,
     modified_unix: Option<i64>,
-    sha256: Option<String>,
     error: Option<(String, String)>,
     sheets: Vec<(String, String, usize)>,
     defined_names: usize,
@@ -1496,7 +1494,6 @@ fn build_workbook_detail(report: &ScanReport, path: &str) -> Option<WorkbookDeta
             format_label: source_format_label(file.format).to_string(),
             size_bytes: Some(file.size_bytes),
             modified_unix: file.modified_at_unix.map(|v| v as i64),
-            sha256: file.sha256.clone(),
             error,
             sheets,
             defined_names,
@@ -1521,7 +1518,6 @@ fn build_workbook_detail(report: &ScanReport, path: &str) -> Option<WorkbookDeta
                 },
                 size_bytes: unsupported.size_bytes,
                 modified_unix: None,
-                sha256: None,
                 error: None,
                 sheets: Vec::new(),
                 defined_names: 0,
@@ -2270,11 +2266,11 @@ impl GridLoomApp {
             sel_t,
         );
         if hover_t > 0.01 || sel_t > 0.01 || press_t > 0.01 {
-            painter.rect_filled(
-                rect.shrink2(egui::vec2(3.0, 0.0)).shrink(1.2 * press_t),
-                8,
-                fill,
-            );
+            // Full row width: the panel margin already keeps the highlight
+            // off the window edge, and an inset here reads as the content
+            // shifting whenever the row highlights. Press feedback is color
+            // only - a shrinking fill looks like the row jumps.
+            painter.rect_filled(rect, 8, fill);
         }
         if sel_t > 0.01 {
             painter.rect_stroke(
@@ -4136,13 +4132,6 @@ impl GridLoomApp {
                             .color(TEXT_DIM),
                     );
                 }
-                if let Some(sha) = &detail.sha256 {
-                    ui.label(
-                        egui::RichText::new(format!("· sha256 {}", &sha[..16.min(sha.len())]))
-                            .font(font_mono(10.0))
-                            .color(TEXT_SOFT),
-                    );
-                }
             });
             if let Some((title, message)) = &detail.error {
                 ui.add_space(6.0);
@@ -4243,47 +4232,33 @@ impl GridLoomApp {
                 );
             } else {
                 for finding in &file_findings {
-                    ui.add_space(4.0);
+                    ui.add_space(6.0);
+                    // One line a normal user can act on: where, what, why.
+                    let mut where_text = String::new();
+                    if let Some(loc) = &finding.location {
+                        if let Some(sheet) = &loc.sheet {
+                            where_text.push_str(sheet);
+                        }
+                        if let Some(cell) = &loc.cell {
+                            where_text.push_str(&format!("!{cell}"));
+                        }
+                    }
+                    let headline = if where_text.is_empty() {
+                        finding.explanation.clone()
+                    } else {
+                        format!("{} - {}", where_text, finding.explanation)
+                    };
                     ui.horizontal(|ui| {
                         status_dot(ui, severity_color(finding.severity), 4.0);
-                        ui.label(
-                            egui::RichText::new(severity_label(finding.severity))
-                                .size(10.5)
-                                .color(severity_color(finding.severity)),
-                        );
-                        ui.label(
-                            egui::RichText::new(&finding.rule_id)
-                                .font(font_mono(9.5))
-                                .color(TEXT_SOFT),
-                        );
-                        if let Some(loc) = &finding.location {
-                            let mut where_text = String::new();
-                            if let Some(sheet) = &loc.sheet {
-                                where_text.push_str(sheet);
-                            }
-                            if let Some(cell) = &loc.cell {
-                                where_text.push_str(&format!(" · {cell}"));
-                            }
-                            if !where_text.is_empty() {
-                                ui.label(
-                                    egui::RichText::new(where_text)
-                                        .font(font_mono(9.5))
-                                        .color(TEXT_SOFT),
-                                );
-                            }
-                        }
+                        ui.label(egui::RichText::new(headline).size(11.0).color(TEXT));
                     });
-                    ui.label(
-                        egui::RichText::new(&finding.explanation)
-                            .size(10.5)
-                            .color(TEXT_DIM),
-                    );
-                    ui.label(
-                        egui::RichText::new(&finding.why_it_matters)
-                            .size(10.0)
-                            .color(TEXT_SOFT)
-                            .italics(),
-                    );
+                    if finding.explanation != finding.why_it_matters {
+                        ui.label(
+                            egui::RichText::new(&finding.why_it_matters)
+                                .size(10.5)
+                                .color(TEXT_DIM),
+                        );
+                    }
                 }
             }
 
@@ -4301,29 +4276,35 @@ impl GridLoomApp {
             }
             if !links_out.is_empty() || !links_in.is_empty() {
                 ui.add_space(10.0);
-                ui.label(egui::RichText::new("Links").strong().size(11.0));
+                ui.label(egui::RichText::new("Connections").strong().size(11.0));
+                ui.add_space(2.0);
+                ui.label(
+                    egui::RichText::new(
+                        "Files this workbook points at, or files that point at it. NOT FOUND means a formula looks for something that is not there.",
+                    )
+                    .size(10.5)
+                    .color(TEXT_DIM),
+                );
                 ui.add_space(4.0);
                 for edge in links_out.iter().chain(links_in.iter()).take(12) {
-                    let direction = if edge.source == *path {
-                        "uses"
+                    let (direction, other) = if edge.source == *path {
+                        ("Points at", edge.target.clone())
                     } else {
-                        "used by"
+                        ("Pointed at by", edge.source.clone())
                     };
-                    let other = if edge.source == *path {
-                        edge.target.clone()
-                    } else {
-                        edge.source.clone()
+                    let state = match edge.resolution {
+                        gridloom_core::domain::Resolution::Resolved => "found",
+                        gridloom_core::domain::Resolution::Ambiguous => {
+                            "found, more than one match"
+                        }
+                        gridloom_core::domain::Resolution::Unresolved => "NOT FOUND",
                     };
                     ui.horizontal(|ui| {
-                        ui.label(egui::RichText::new(direction).size(10.0).color(TEXT_SOFT));
+                        ui.label(egui::RichText::new(direction).size(10.5).color(TEXT_DIM));
+                        ui.label(egui::RichText::new(other).size(10.5).color(TEXT));
                         ui.label(
-                            egui::RichText::new(other)
-                                .font(font_mono(9.5))
-                                .color(TEXT_DIM),
-                        );
-                        ui.label(
-                            egui::RichText::new(resolution_label(edge.resolution))
-                                .size(10.0)
+                            egui::RichText::new(state)
+                                .size(10.5)
                                 .color(resolution_color(edge.resolution)),
                         );
                     });
