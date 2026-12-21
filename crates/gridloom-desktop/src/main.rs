@@ -778,6 +778,22 @@ fn apply_fonts(ctx: &egui::Context) {
     ctx.set_fonts(defs);
 }
 
+/// The default window size: a fixed 1024x700, capped to fit well inside the
+/// actual desktop even when the display scale makes logical points larger
+/// than physical pixels. The app always opens meaningfully smaller than the
+/// screen and un-maximizing restores exactly this.
+fn compact_window_size(ctx: &egui::Context) -> egui::Vec2 {
+    let monitor = ctx.input(|i| {
+        i.viewport()
+            .monitor_size
+            .unwrap_or(egui::vec2(1366.0, 768.0))
+    });
+    egui::vec2(
+        (monitor.x - 140.0).clamp(880.0, 1024.0),
+        (monitor.y - 60.0).clamp(600.0, 700.0),
+    )
+}
+
 fn apply_theme(ctx: &egui::Context) {
     let mut style = (*ctx.style()).clone();
     let v = &mut style.visuals;
@@ -800,6 +816,8 @@ fn apply_theme(ctx: &egui::Context) {
     v.widgets.active.bg_fill = BG_RAISED;
     v.widgets.active.fg_stroke = stroke(1.0, TEXT);
     v.widgets.open.bg_fill = ACCENT_SOFT;
+    // Hints and placeholder text read one step dimmer than secondary copy.
+    v.weak_text_color = Some(mix(TEXT_DIM, BG_CARD, 0.35));
     style.spacing.item_spacing = egui::vec2(8.0, 6.0);
     style.spacing.button_padding = egui::vec2(12.0, 5.0);
     style.animation_time = 0.12;
@@ -906,6 +924,12 @@ struct GridLoomApp {
     show_help: bool,
     view_changed: Instant,
     titlebar_maximized: bool,
+    /// Window managers sometimes ignore the pre-map inner size for borderless
+    /// windows; the first frame re-asserts the compact default.
+    startup_size_sent: bool,
+    /// Outer position to restore to after leaving our own maximize, since
+    /// window managers ignore maximize hints for borderless windows.
+    pre_maximize_pos: Option<egui::Pos2>,
     selected_workbook: Option<String>,
     editor: Option<EditorState>,
     overwrite_confirm: Option<OverwriteConfirm>,
@@ -944,6 +968,8 @@ impl GridLoomApp {
             show_help: false,
             view_changed: Instant::now(),
             titlebar_maximized: false,
+            startup_size_sent: false,
+            pre_maximize_pos: None,
             selected_workbook: None,
             editor: None,
             overwrite_confirm: None,
@@ -1256,6 +1282,12 @@ impl GridLoomApp {
 
 impl eframe::App for GridLoomApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if !self.startup_size_sent {
+            self.startup_size_sent = true;
+            if !self.titlebar_maximized {
+                ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(compact_window_size(ctx)));
+            }
+        }
         self.drain_events();
 
         if self.screen == Screen::Workspace {
@@ -1306,8 +1338,8 @@ impl eframe::App for GridLoomApp {
         // before so evidence gets more room; the range keeps every row
         // usable at the minimum and caps how much width it can take.
         egui::SidePanel::left("library")
-            .default_width(228.0)
-            .width_range(176.0..=320.0)
+            .default_width(192.0)
+            .width_range(168.0..=280.0)
             .frame(
                 egui::Frame::new()
                     .fill(RAIL)
@@ -1521,7 +1553,7 @@ fn button_impl(
         Btn::Quiet => TEXT_DIM,
         Btn::QuietDanger => DANGER_TEXT,
     };
-    let font = egui::FontId::proportional(12.5);
+    let font = egui::FontId::proportional(12.0);
     let galley = ui
         .painter()
         .layout_no_wrap(label.to_owned(), font.clone(), color);
@@ -1607,10 +1639,11 @@ fn button_impl(
     .inner
 }
 
-/// One window-control button in the custom titlebar (46x40, hover fill,
-/// danger fill for close).
+/// One window-control button in the custom titlebar (34x30, hover fill,
+/// danger fill for close). Compact on purpose: three controls plus the inset
+/// stay well inside the window edge.
 fn titlebar_button(ui: &mut egui::Ui, glyph: Glyph, danger: bool) -> bool {
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(46.0, 40.0), egui::Sense::click());
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(34.0, 30.0), egui::Sense::click());
     let hover_t =
         ui.ctx()
             .animate_bool_with_time(response.id.with("hover"), response.hovered(), 0.10);
@@ -1706,7 +1739,7 @@ fn chip(
     } else {
         label.to_owned()
     };
-    let font = egui::FontId::proportional(11.5);
+    let font = egui::FontId::proportional(11.0);
     let color = if selected { ACCENT_INK } else { TEXT_DIM };
     let galley = ui
         .painter()
@@ -1817,7 +1850,7 @@ fn fact_chips(ui: &mut egui::Ui, items: &[&str]) {
                 .corner_radius(7)
                 .inner_margin(egui::Margin::symmetric(10, 5))
                 .show(ui, |ui| {
-                    ui.label(egui::RichText::new(*item).size(11.5).color(TEXT_DIM));
+                    ui.label(egui::RichText::new(*item).size(10.5).color(TEXT_DIM));
                 });
         }
     });
@@ -1834,13 +1867,13 @@ fn stat_tile(
     let mut tile = egui::Rect::NOTHING;
     card(ui, egui::Margin::symmetric(14, 12), |ui| {
         ui.set_width(width);
-        ui.label(egui::RichText::new(label).size(11.5).color(TEXT_DIM));
+        ui.label(egui::RichText::new(label).size(10.5).color(TEXT_DIM));
         ui.add_space(2.0);
         ui.label(egui::RichText::new(value).font(font_bold(20.0)).color(TEXT));
         if sub.is_empty() {
             ui.add_space(15.0);
         } else {
-            ui.label(egui::RichText::new(sub).size(11.0).color(TEXT_SOFT));
+            ui.label(egui::RichText::new(sub).size(10.0).color(TEXT_SOFT));
         }
         tile = ui.min_rect();
     });
@@ -1889,10 +1922,10 @@ fn detail_section(ui: &mut egui::Ui, label: &str, text: &str) {
     if text.is_empty() {
         return;
     }
-    ui.label(egui::RichText::new(label).size(10.5).color(TEXT_DIM));
+    ui.label(egui::RichText::new(label).size(9.5).color(TEXT_DIM));
     ui.add_space(1.0);
     ui.add(
-        egui::Label::new(egui::RichText::new(text).size(12.0).color(TEXT))
+        egui::Label::new(egui::RichText::new(text).size(11.0).color(TEXT))
             .wrap_mode(egui::TextWrapMode::Wrap),
     );
     ui.add_space(10.0);
@@ -1900,7 +1933,7 @@ fn detail_section(ui: &mut egui::Ui, label: &str, text: &str) {
 
 fn metric(ui: &mut egui::Ui, label: &str, value: &str) {
     ui.label(egui::RichText::new(label).small().color(TEXT_DIM));
-    ui.label(egui::RichText::new(value).size(12.5).color(TEXT));
+    ui.label(egui::RichText::new(value).size(11.5).color(TEXT));
     ui.end_row();
 }
 
@@ -2007,37 +2040,68 @@ impl GridLoomApp {
             elided_label(ui, &context, font_proportional(12.0), TEXT_DIM, 240.0);
             // Drag region fills the remaining width; double-click toggles
             // maximize, matching native titlebar behaviour.
-            let btn_total = 46.0 * 3.0;
+            let btn_total = 34.0 * 3.0 + 2.0 * 2.0 + 8.0;
             let drag_w = (ui.available_width() - btn_total).max(24.0);
             let (drag_rect, resp) =
-                ui.allocate_exact_size(egui::vec2(drag_w, 40.0), egui::Sense::click_and_drag());
+                ui.allocate_exact_size(egui::vec2(drag_w, 32.0), egui::Sense::click_and_drag());
             let _ = drag_rect;
             if resp.drag_started() {
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
             }
             if resp.double_clicked() {
-                ui.ctx()
-                    .send_viewport_cmd(egui::ViewportCommand::Maximized(!self.titlebar_maximized));
-                self.titlebar_maximized = !self.titlebar_maximized;
+                self.toggle_maximize(ui);
             }
-            if titlebar_button(ui, Glyph::Minus, false) {
-                ui.ctx()
-                    .send_viewport_cmd(egui::ViewportCommand::Minimized(true));
-            }
-            let max_glyph = if self.titlebar_maximized {
-                Glyph::RestoreSquares
-            } else {
-                Glyph::Square
-            };
-            if titlebar_button(ui, max_glyph, false) {
-                ui.ctx()
-                    .send_viewport_cmd(egui::ViewportCommand::Maximized(!self.titlebar_maximized));
-                self.titlebar_maximized = !self.titlebar_maximized;
-            }
-            if titlebar_button(ui, Glyph::X, true) {
-                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
-            }
+            let controls = egui::Rect::from_min_size(
+                egui::pos2(
+                    ui.max_rect().right() - btn_total - 6.0,
+                    ui.max_rect().center().y - 15.0,
+                ),
+                egui::vec2(btn_total, 30.0),
+            );
+            ui.scope_builder(egui::UiBuilder::new().max_rect(controls), |ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                if titlebar_button(ui, Glyph::Minus, false) {
+                    ui.ctx()
+                        .send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+                }
+                let max_glyph = if self.titlebar_maximized {
+                    Glyph::RestoreSquares
+                } else {
+                    Glyph::Square
+                };
+                if titlebar_button(ui, max_glyph, false) {
+                    self.toggle_maximize(ui);
+                }
+                if titlebar_button(ui, Glyph::X, true) {
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            });
         });
+    }
+
+    /// Window managers ignore maximize hints for borderless windows, so the
+    /// app drives the geometry itself: maximize fills the monitor, restore
+    /// comes back to the compact default at the previous position, never
+    /// bigger than the desktop.
+    fn toggle_maximize(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx();
+        if self.titlebar_maximized {
+            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(compact_window_size(ctx)));
+            if let Some(pos) = self.pre_maximize_pos {
+                ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(pos));
+            }
+            self.titlebar_maximized = false;
+        } else {
+            let viewport = ctx.input(|i| i.viewport().clone());
+            self.pre_maximize_pos = viewport.outer_rect.map(|r| r.min);
+            if let Some(monitor) = viewport.monitor_size {
+                ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(monitor));
+                ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(0.0, 0.0)));
+            } else {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
+            }
+            self.titlebar_maximized = true;
+        }
     }
 
     fn draw_library(&mut self, ui: &mut egui::Ui) {
@@ -2074,7 +2138,7 @@ impl GridLoomApp {
             } else {
                 format!("{} of {total} projects", filtered.len())
             })
-            .size(11.0)
+            .size(10.0)
             .color(TEXT_SOFT),
         );
         ui.add_space(6.0);
@@ -2089,7 +2153,7 @@ impl GridLoomApp {
                     ui.set_width(ui.available_width());
                     ui.label(
                         egui::RichText::new("No projects yet. Add a folder to get started.")
-                            .size(12.0)
+                            .size(11.0)
                             .color(TEXT_DIM),
                     );
                     return;
@@ -2101,7 +2165,7 @@ impl GridLoomApp {
                             "No projects match \u{201C}{}\u{201D}.",
                             self.project_search.trim()
                         ))
-                        .size(12.0)
+                        .size(11.0)
                         .color(TEXT_DIM),
                     );
                     ui.add_space(6.0);
@@ -2169,7 +2233,7 @@ impl GridLoomApp {
             egui::vec2(16.0, 16.0),
         );
         draw_icon(ui.painter(), icon_rect, glyph, color, RAIL);
-        let font = egui::FontId::proportional(12.5);
+        let font = egui::FontId::proportional(12.0);
         let galley = elided(
             ui.painter(),
             label,
@@ -2299,7 +2363,7 @@ impl GridLoomApp {
         let meta_g = elided(
             painter,
             &meta,
-            egui::FontId::proportional(11.0),
+            egui::FontId::proportional(10.5),
             meta_color,
             avail_text,
         );
@@ -2365,18 +2429,18 @@ impl GridLoomApp {
             ui.label(
                 egui::RichText::new(&state.file_name)
                     .strong()
-                    .size(14.0)
+                    .size(13.0)
                     .color(TEXT),
             );
             if state.dirty {
                 status_dot(ui, WARNING_TEXT, 4.0);
-                ui.label(egui::RichText::new("edited").size(11.0).color(WARNING_TEXT));
+                ui.label(egui::RichText::new("edited").size(10.0).color(WARNING_TEXT));
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if let Some(saved) = &state.saved_copy_name {
                     ui.label(
                         egui::RichText::new(format!("Copy saved: {}", saved))
-                            .size(11.0)
+                            .size(10.0)
                             .color(ACCENT_INK),
                     );
                 }
@@ -2429,7 +2493,8 @@ impl GridLoomApp {
             } else {
                 "Copies keep values and formulas; styles, charts, images, and macros are not carried over. The source file is never modified."
             })
-            .size(11.0)
+            .italics()
+            .size(10.0)
             .color(TEXT_SOFT),
         );
         ui.add_space(6.0);
@@ -2450,7 +2515,7 @@ impl GridLoomApp {
                     egui::RichText::new(
                         "Large range: only the first rows and columns are in this grid, and copies keep only this range.",
                     )
-                    .size(11.0)
+                    .size(10.0)
                     .color(WARNING_TEXT),
                 );
             }
@@ -2486,8 +2551,7 @@ impl GridLoomApp {
                 )
             };
             let committed = buffer_response.lost_focus()
-                || (buffer_response.has_focus()
-                    && ui.input(|i| i.key_pressed(egui::Key::Enter)));
+                || (buffer_response.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)));
             if committed
                 && let (Some((r, c)), Some(editor)) = (state.selected, self.editor.as_mut())
             {
@@ -2500,8 +2564,7 @@ impl GridLoomApp {
                     sheet.rows[r][c] = value;
                     editor.dirty = true;
                     editor.selected = Some((r, c));
-                    editor.formula_buffer =
-                        editor.grid.sheets[editor.sheet].cell(r, c).edit_text();
+                    editor.formula_buffer = editor.grid.sheets[editor.sheet].cell(r, c).edit_text();
                 }
             }
             let _ = buffer_response;
@@ -2534,7 +2597,7 @@ impl GridLoomApp {
                             rect.center(),
                             egui::Align2::CENTER_CENTER,
                             label,
-                            egui::FontId::proportional(10.5),
+                            egui::FontId::proportional(10.0),
                             TEXT_SOFT,
                         );
                     }
@@ -2553,7 +2616,7 @@ impl GridLoomApp {
                                     head_rect.center(),
                                     egui::Align2::CENTER_CENTER,
                                     format!("{}", r + 1),
-                                    egui::FontId::proportional(10.5),
+                                    egui::FontId::proportional(10.0),
                                     TEXT_SOFT,
                                 );
                                 for c in 0..cols {
@@ -2588,7 +2651,7 @@ impl GridLoomApp {
                                             egui::pos2(rect.right() - 6.0, rect.center().y),
                                             egui::Align2::RIGHT_CENTER,
                                             text,
-                                            egui::FontId::proportional(11.5),
+                                            egui::FontId::proportional(11.0),
                                             if is_formula { ACCENT_INK } else { TEXT },
                                         );
                                     }
@@ -2631,7 +2694,7 @@ impl GridLoomApp {
                 ui.label(
                     egui::RichText::new("Replace this file?")
                         .strong()
-                        .size(14.0)
+                        .size(13.0)
                         .color(TEXT),
                 );
                 ui.add_space(4.0);
@@ -2644,7 +2707,7 @@ impl GridLoomApp {
                         "{} already exists. Replacing it overwrites the copy; the source workbook stays untouched.",
                         dest
                     ))
-                    .size(12.0)
+                    .size(11.0)
                     .color(TEXT_DIM),
                 );
                 ui.add_space(10.0);
@@ -2705,7 +2768,7 @@ impl GridLoomApp {
                 ui.label(
                     egui::RichText::new("Discard unsaved edits?")
                         .strong()
-                        .size(14.0)
+                        .size(13.0)
                         .color(TEXT),
                 );
                 ui.add_space(4.0);
@@ -2713,7 +2776,7 @@ impl GridLoomApp {
                     egui::RichText::new(
                         "Your cell edits in this session are not saved anywhere. They are lost when you leave the editor. The source workbook was never modified.",
                     )
-                    .size(12.0)
+                    .size(11.0)
                     .color(TEXT_DIM),
                 );
                 ui.add_space(10.0);
@@ -2761,7 +2824,7 @@ impl GridLoomApp {
                     .database_error
                     .clone()
                     .unwrap_or_else(|| "Projects cannot be loaded or saved.".to_string());
-                ui.label(egui::RichText::new(detail).size(12.0).color(TEXT_DIM));
+                ui.label(egui::RichText::new(detail).size(11.0).color(TEXT_DIM));
             });
     }
 
@@ -2780,7 +2843,7 @@ impl GridLoomApp {
                 elided_label(ui, &project.name, font_bold(18.0), TEXT, title_max);
                 ui.add_space(2.0);
                 let path_max = (ui.available_width() - 360.0).max(160.0);
-                elided_label(ui, &project.root_path, font_mono(10.5), TEXT_SOFT, path_max);
+                elided_label(ui, &project.root_path, font_mono(9.5), TEXT_SOFT, path_max);
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let scan_label = if scanning {
@@ -2823,7 +2886,7 @@ impl GridLoomApp {
                                 status_dot(ui, run_status_color(run.status), 4.0);
                                 ui.label(
                                     egui::RichText::new(scan_status_label(run.status))
-                                        .size(11.5)
+                                        .size(10.5)
                                         .color(run_status_color(run.status)),
                                 );
                             });
@@ -2882,7 +2945,7 @@ impl GridLoomApp {
                                 ui.painter()
                                     .layout_no_wrap(
                                         format_count_usize(c),
-                                        egui::FontId::proportional(10.5),
+                                        egui::FontId::proportional(10.0),
                                         TEXT,
                                     )
                                     .size()
@@ -2957,7 +3020,7 @@ impl GridLoomApp {
                         if badge_w > 0.0 {
                             let c = count.expect("badge count");
                             let bt = format_count_usize(c);
-                            let bg_font = egui::FontId::proportional(10.5);
+                            let bg_font = egui::FontId::proportional(10.0);
                             let bg_color = if selected { ACCENT_INK } else { TEXT_DIM };
                             let bg_g =
                                 ui.painter()
@@ -3041,7 +3104,7 @@ impl GridLoomApp {
                 draw_icon(ui.painter(), rect, Glyph::Lock, TEXT_DIM, BG);
                 ui.label(
                     egui::RichText::new("Local only. Your files stay on this machine.")
-                        .size(11.5)
+                        .size(10.5)
                         .color(TEXT_SOFT),
                 );
             });
@@ -3093,14 +3156,14 @@ impl GridLoomApp {
                 egui::pos2(cx, rect.top() + 62.0),
                 egui::Align2::CENTER_TOP,
                 *label,
-                egui::FontId::proportional(12.5),
+                egui::FontId::proportional(12.0),
                 TEXT,
             );
             painter.text(
                 egui::pos2(cx, rect.top() + 78.0),
                 egui::Align2::CENTER_TOP,
                 *caption,
-                egui::FontId::proportional(11.0),
+                egui::FontId::proportional(10.5),
                 TEXT_DIM,
             );
         }
@@ -3206,7 +3269,7 @@ impl GridLoomApp {
                                 .color(DANGER_TEXT),
                         );
                         ui.add_space(4.0);
-                        ui.label(egui::RichText::new(error).size(12.0).color(DANGER_TEXT));
+                        ui.label(egui::RichText::new(error).size(11.0).color(DANGER_TEXT));
                         ui.add_space(8.0);
                         if button(ui, "Retry", Btn::Secondary).clicked() {
                             self.reload_report();
@@ -3262,10 +3325,10 @@ impl GridLoomApp {
                     let text_w = ui.available_width() - if action.is_some() { 176.0 } else { 0.0 };
                     ui.vertical(|ui| {
                         ui.set_width(text_w.max(150.0));
-                        ui.label(egui::RichText::new(title).strong().size(13.0).color(tone));
+                        ui.label(egui::RichText::new(title).strong().size(12.0).color(tone));
                         ui.add_space(2.0);
                         ui.add(
-                            egui::Label::new(egui::RichText::new(body).size(12.0).color(TEXT_DIM))
+                            egui::Label::new(egui::RichText::new(body).size(11.0).color(TEXT_DIM))
                                 .wrap_mode(egui::TextWrapMode::Wrap),
                         );
                     });
@@ -3339,7 +3402,7 @@ impl GridLoomApp {
                 ui.label(
                     egui::RichText::new(scan_stage_label(&active.stage))
                         .strong()
-                        .size(14.0)
+                        .size(13.0)
                         .color(TEXT),
                 );
                 if !determinate {
@@ -3437,9 +3500,9 @@ impl GridLoomApp {
             }
             let label_color = if i <= current { TEXT } else { TEXT_SOFT };
             let font = if i == current {
-                egui::FontId::proportional(11.5)
-            } else {
                 egui::FontId::proportional(11.0)
+            } else {
+                egui::FontId::proportional(10.5)
             };
             let g = elided(painter, stage.label, font, label_color, col_w - 12.0);
             painter.galley(
@@ -3606,7 +3669,7 @@ impl GridLoomApp {
         ui.add(
             egui::Label::new(
                 egui::RichText::new(limits_sentence(&self.state.app_info()))
-                    .size(11.0)
+                    .size(10.0)
                     .color(TEXT_SOFT),
             )
             .wrap_mode(egui::TextWrapMode::Wrap),
@@ -3627,7 +3690,7 @@ impl GridLoomApp {
         card(ui, egui::Margin::same(16), |ui| {
             ui.set_width(content_w);
             ui.horizontal(|ui| {
-                ui.label(egui::RichText::new(title).strong().size(13.0).color(TEXT));
+                ui.label(egui::RichText::new(title).strong().size(12.0).color(TEXT));
                 if let Some((label, target)) = action {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if button(ui, label, Btn::Secondary).clicked() {
@@ -3659,7 +3722,7 @@ impl GridLoomApp {
             }
             ui.add_space(10.0);
             if total == 0 {
-                ui.label(egui::RichText::new(empty_text).size(11.5).color(TEXT_DIM));
+                ui.label(egui::RichText::new(empty_text).size(10.5).color(TEXT_DIM));
             } else {
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
@@ -3674,7 +3737,7 @@ impl GridLoomApp {
                                 label,
                                 format_count_usize(*count)
                             ))
-                            .size(11.5)
+                            .size(10.5)
                             .color(TEXT_DIM),
                         );
                         ui.add_space(12.0);
@@ -3701,11 +3764,11 @@ impl GridLoomApp {
                             ui.label(
                                 egui::RichText::new("Stored report could not be loaded")
                                     .strong()
-                                    .size(13.0)
+                                    .size(12.0)
                                     .color(DANGER_TEXT),
                             );
                             ui.add_space(2.0);
-                            ui.label(egui::RichText::new(error).size(12.0).color(TEXT_DIM));
+                            ui.label(egui::RichText::new(error).size(11.0).color(TEXT_DIM));
                             ui.add_space(10.0);
                             if button(ui, "Retry", Btn::Secondary).clicked() {
                                 self.reload_report();
@@ -3736,7 +3799,7 @@ impl GridLoomApp {
                                     "No scan results yet"
                                 })
                                 .strong()
-                                .size(13.0)
+                                .size(12.0)
                                 .color(TEXT),
                             );
                             ui.add_space(2.0);
@@ -3744,7 +3807,7 @@ impl GridLoomApp {
                                 egui::RichText::new(
                                     "Run a scan to build the evidence for this project.",
                                 )
-                                .size(12.0)
+                                .size(11.0)
                                 .color(TEXT_DIM),
                             );
                             ui.add_space(10.0);
@@ -3909,7 +3972,7 @@ impl GridLoomApp {
                             );
                         }
                         let cy = rect.center().y;
-                        let font = egui::FontId::proportional(12.0);
+                        let font = egui::FontId::proportional(11.5);
                         let mut x = rect.left() + 10.0;
                         cell_text(
                             painter,
@@ -3986,7 +4049,7 @@ impl GridLoomApp {
                         } else {
                             "No workbooks match the filter."
                         })
-                        .size(12.0)
+                        .size(11.0)
                         .color(TEXT_DIM),
                     );
                     if !filter.is_empty() && button(ui, "Clear filter", Btn::Quiet).clicked() {
@@ -4154,7 +4217,7 @@ impl GridLoomApp {
                             .unwrap_or(&detail.relative_path),
                     )
                     .strong()
-                    .size(14.0)
+                    .size(13.0)
                     .color(TEXT),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -4169,30 +4232,30 @@ impl GridLoomApp {
                 status_dot(ui, detail.status_color, 4.0);
                 ui.label(
                     egui::RichText::new(detail.status_label)
-                        .size(12.0)
+                        .size(11.0)
                         .color(detail.status_color),
                 );
                 ui.label(
                     egui::RichText::new(format!("· {}", detail.format_label))
-                        .size(12.0)
+                        .size(11.0)
                         .color(TEXT_DIM),
                 );
                 ui.label(
                     egui::RichText::new(format!("· {}", format_bytes(detail.size_bytes)))
-                        .size(12.0)
+                        .size(11.0)
                         .color(TEXT_DIM),
                 );
                 if let Some(modified) = detail.modified_unix.map(|v| format_timestamp(Some(v))) {
                     ui.label(
                         egui::RichText::new(format!("· modified {}", modified))
-                            .size(12.0)
+                            .size(11.0)
                             .color(TEXT_DIM),
                     );
                 }
                 if let Some(sha) = &detail.sha256 {
                     ui.label(
                         egui::RichText::new(format!("· sha256 {}", &sha[..16.min(sha.len())]))
-                            .font(font_mono(11.0))
+                            .font(font_mono(10.0))
                             .color(TEXT_SOFT),
                     );
                 }
@@ -4208,15 +4271,15 @@ impl GridLoomApp {
                         ui.label(
                             egui::RichText::new(title)
                                 .strong()
-                                .size(12.5)
+                                .size(11.5)
                                 .color(DANGER_TEXT),
                         );
-                        ui.label(egui::RichText::new(message).size(12.0).color(TEXT_DIM));
+                        ui.label(egui::RichText::new(message).size(11.0).color(TEXT_DIM));
                     });
             }
             if !detail.sheets.is_empty() {
                 ui.add_space(8.0);
-                ui.label(egui::RichText::new("Sheets").strong().size(12.0));
+                ui.label(egui::RichText::new("Sheets").strong().size(11.0));
                 ui.add_space(4.0);
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
@@ -4231,7 +4294,7 @@ impl GridLoomApp {
                         if vis != "visible" {
                             ui.label(
                                 egui::RichText::new(format!("({})", vis))
-                                    .size(10.5)
+                                    .size(9.5)
                                     .color(TEXT_SOFT),
                             );
                         }
@@ -4245,7 +4308,7 @@ impl GridLoomApp {
                         format_count_usize(detail.defined_names),
                         if detail.defined_names == 1 { "" } else { "s" }
                     ))
-                    .size(11.5)
+                    .size(10.5)
                     .color(TEXT_DIM),
                 );
             }
@@ -4256,16 +4319,16 @@ impl GridLoomApp {
                         format_count_usize(modules),
                         if modules == 1 { "" } else { "s" }
                     ))
-                    .size(11.5)
+                    .size(10.5)
                     .color(TEXT_DIM),
                 );
             }
             if !detail.coverage.is_empty() {
                 ui.add_space(8.0);
-                ui.label(egui::RichText::new("Coverage").strong().size(12.0));
+                ui.label(egui::RichText::new("Coverage").strong().size(11.0));
                 ui.add_space(4.0);
                 for line in &detail.coverage {
-                    ui.label(egui::RichText::new(line).size(11.5).color(TEXT_DIM));
+                    ui.label(egui::RichText::new(line).size(10.5).color(TEXT_DIM));
                 }
             }
             ui.add_space(10.0);
@@ -4291,7 +4354,8 @@ impl GridLoomApp {
                         egui::RichText::new(
                             "Copies keep values and formulas; styles, charts, and macros are not carried over.",
                         )
-                        .size(11.0)
+            .italics()
+                        .size(10.0)
                         .color(TEXT_SOFT),
                     );
                 }
@@ -4367,7 +4431,7 @@ impl GridLoomApp {
                 ui.label(
                     egui::RichText::new("No findings recorded")
                         .strong()
-                        .size(13.0)
+                        .size(12.0)
                         .color(TEXT),
                 );
                 ui.add_space(4.0);
@@ -4375,7 +4439,7 @@ impl GridLoomApp {
                     egui::RichText::new(
                         "This scan found nothing to flag. That is not proof the workbooks are safe.",
                     )
-                    .size(12.0)
+                    .size(11.0)
                     .color(TEXT_DIM),
                 );
                 ui.add_space(10.0);
@@ -4534,7 +4598,7 @@ impl GridLoomApp {
                             );
                         }
                         let cy = rect.center().y;
-                        let font = egui::FontId::proportional(12.0);
+                        let font = egui::FontId::proportional(11.5);
                         let mut x = rect.left() + 10.0;
                         painter.circle_filled(
                             egui::pos2(x + 4.0, cy),
@@ -4618,7 +4682,7 @@ impl GridLoomApp {
                 ui.vertical_centered(|ui| {
                     ui.label(
                         egui::RichText::new("No findings match the filter.")
-                            .size(12.0)
+                            .size(11.0)
                             .color(TEXT_DIM),
                     );
                     if button(ui, "Clear filter", Btn::Quiet).clicked() {
@@ -4654,7 +4718,7 @@ impl GridLoomApp {
                             ui.label(
                                 egui::RichText::new(severity_label(finding.severity))
                                     .strong()
-                                    .size(11.0)
+                                    .size(10.0)
                                     .color(severity_color(finding.severity)),
                             );
                         });
@@ -4838,7 +4902,7 @@ impl GridLoomApp {
                             );
                         }
                         let cy = rect.center().y;
-                        let font = egui::FontId::proportional(12.0);
+                        let font = egui::FontId::proportional(11.5);
                         let mut x = rect.left() + 10.0;
                         cell_text(
                             painter,
@@ -4932,7 +4996,7 @@ impl GridLoomApp {
                         } else {
                             "No rows match the filter."
                         })
-                        .size(12.0)
+                        .size(11.0)
                         .color(TEXT_DIM),
                     );
                     if self.dep_filter.is_some() && button(ui, "Clear filter", Btn::Quiet).clicked()
@@ -4956,7 +5020,7 @@ impl GridLoomApp {
         ui.add_space(2.0);
         ui.label(
             egui::RichText::new("Storage and privacy on this device")
-                .size(12.0)
+                .size(11.0)
                 .color(TEXT_DIM),
         );
         ui.add_space(16.0);
@@ -4967,7 +5031,7 @@ impl GridLoomApp {
             ui.label(
                 egui::RichText::new("Storage")
                     .strong()
-                    .size(13.0)
+                    .size(12.0)
                     .color(TEXT),
             );
             ui.add_space(10.0);
@@ -4999,7 +5063,7 @@ impl GridLoomApp {
                 });
             if let Some(error) = &info.database_error {
                 ui.add_space(8.0);
-                ui.label(egui::RichText::new(error).size(12.0).color(DANGER_TEXT));
+                ui.label(egui::RichText::new(error).size(11.0).color(DANGER_TEXT));
             }
         });
         ui.add_space(14.0);
@@ -5009,7 +5073,7 @@ impl GridLoomApp {
             ui.label(
                 egui::RichText::new("Privacy")
                     .strong()
-                    .size(13.0)
+                    .size(12.0)
                     .color(TEXT),
             );
             ui.add_space(10.0);
@@ -5024,7 +5088,7 @@ impl GridLoomApp {
                     draw_icon(ui.painter(), rect, Glyph::Check, ACCENT_INK, BG_CARD);
                     ui.add_space(4.0);
                     ui.add(
-                        egui::Label::new(egui::RichText::new(line).size(12.5).color(TEXT_DIM))
+                        egui::Label::new(egui::RichText::new(line).size(11.5).color(TEXT_DIM))
                             .wrap_mode(egui::TextWrapMode::Wrap),
                     );
                 });
@@ -5063,17 +5127,17 @@ impl GridLoomApp {
                 ui.label(
                     egui::RichText::new("New project")
                         .strong()
-                        .size(16.0)
+                        .size(15.0)
                         .color(TEXT),
                 );
                 ui.add_space(4.0);
                 ui.label(
                     egui::RichText::new("Choose a folder of workbooks to inspect.")
-                        .size(12.5)
+                        .size(11.5)
                         .color(TEXT_DIM),
                 );
                 ui.add_space(16.0);
-                ui.label(egui::RichText::new("Name").size(11.5).color(TEXT_DIM));
+                ui.label(egui::RichText::new("Name").size(10.5).color(TEXT_DIM));
                 ui.add_space(4.0);
                 let name_w = ui.available_width();
                 let name_resp = ui.add(
@@ -5092,7 +5156,7 @@ impl GridLoomApp {
                     action = Action::Create;
                 }
                 ui.add_space(12.0);
-                ui.label(egui::RichText::new("Folder").size(11.5).color(TEXT_DIM));
+                ui.label(egui::RichText::new("Folder").size(10.5).color(TEXT_DIM));
                 ui.add_space(4.0);
                 egui::Frame::new()
                     .fill(BG_SUNK)
@@ -5104,7 +5168,7 @@ impl GridLoomApp {
                         if self.form_root.is_empty() {
                             ui.label(
                                 egui::RichText::new("No folder chosen")
-                                    .size(12.0)
+                                    .size(11.0)
                                     .color(TEXT_SOFT),
                             );
                         } else {
@@ -5144,7 +5208,7 @@ impl GridLoomApp {
                             ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
                         draw_icon(ui.painter(), rect, Glyph::Alert, DANGER_TEXT, BG_CARD);
                         ui.add_space(4.0);
-                        ui.label(egui::RichText::new(error).size(12.0).color(DANGER_TEXT));
+                        ui.label(egui::RichText::new(error).size(11.0).color(DANGER_TEXT));
                     });
                 }
                 ui.add_space(18.0);
@@ -5198,7 +5262,7 @@ impl GridLoomApp {
                     ui.label(
                         egui::RichText::new("Delete project")
                             .strong()
-                            .size(15.0)
+                            .size(14.0)
                             .color(TEXT),
                     );
                 });
@@ -5209,7 +5273,7 @@ impl GridLoomApp {
                             "Delete {} and its stored scan history?",
                             target.name
                         ))
-                        .size(12.5)
+                        .size(11.5)
                         .color(TEXT),
                     )
                     .wrap_mode(egui::TextWrapMode::Wrap),
@@ -5219,12 +5283,12 @@ impl GridLoomApp {
                     egui::RichText::new(
                         "The workbook files on disk are not touched. This cannot be undone.",
                     )
-                    .size(12.0)
+                    .size(11.0)
                     .color(TEXT_DIM),
                 );
                 if let Some(error) = &self.delete_error {
                     ui.add_space(6.0);
-                    ui.label(egui::RichText::new(error).size(12.0).color(DANGER_TEXT));
+                    ui.label(egui::RichText::new(error).size(11.0).color(DANGER_TEXT));
                 }
                 ui.add_space(16.0);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -5264,12 +5328,12 @@ impl GridLoomApp {
                     ui.label(
                         egui::RichText::new("GridLoom")
                             .strong()
-                            .size(16.0)
+                            .size(15.0)
                             .color(TEXT),
                     );
                     ui.label(
                         egui::RichText::new(format!("Version {}", self.state.app_info().version))
-                            .size(11.5)
+                            .size(10.5)
                             .color(TEXT_DIM),
                     );
                     ui.add_space(10.0);
@@ -5278,7 +5342,7 @@ impl GridLoomApp {
                             egui::RichText::new(
                                 "Local inspection of Excel workbook structure. Files are only read; nothing is executed and nothing leaves this machine.",
                             )
-                            .size(12.0)
+                            .size(11.0)
                             .color(TEXT_DIM),
                         )
                         .wrap_mode(egui::TextWrapMode::Wrap),
@@ -5330,7 +5394,7 @@ impl GridLoomApp {
                 ui.label(
                     egui::RichText::new("How scanning works")
                         .strong()
-                        .size(16.0)
+                        .size(15.0)
                         .color(TEXT),
                 );
                 ui.add_space(14.0);
@@ -5351,11 +5415,11 @@ impl GridLoomApp {
                         ui.add_space(6.0);
                         ui.vertical(|ui| {
                             ui.set_width(ui.available_width());
-                            ui.label(egui::RichText::new(title).strong().size(12.5).color(TEXT));
+                            ui.label(egui::RichText::new(title).strong().size(11.5).color(TEXT));
                             ui.add_space(1.0);
                             ui.add(
                                 egui::Label::new(
-                                    egui::RichText::new(line).size(12.0).color(TEXT_DIM),
+                                    egui::RichText::new(line).size(11.0).color(TEXT_DIM),
                                 )
                                 .wrap_mode(egui::TextWrapMode::Wrap),
                             );
@@ -5456,7 +5520,7 @@ impl GridLoomApp {
                                                 disc.center(),
                                                 egui::Align2::CENTER_CENTER,
                                                 "!",
-                                                egui::FontId::proportional(13.0),
+                                                egui::FontId::proportional(12.5),
                                                 ink.gamma_multiply(opacity),
                                             );
                                         }
@@ -5468,7 +5532,7 @@ impl GridLoomApp {
                                         .painter()
                                         .layout_no_wrap(
                                             toast.message.clone(),
-                                            egui::FontId::proportional(12.5),
+                                            egui::FontId::proportional(12.0),
                                             TEXT,
                                         )
                                         .size()
@@ -5478,7 +5542,7 @@ impl GridLoomApp {
                                         ui.add(
                                             egui::Label::new(
                                                 egui::RichText::new(&toast.message)
-                                                    .size(12.5)
+                                                    .size(11.5)
                                                     .color(TEXT.gamma_multiply(opacity)),
                                             )
                                             .wrap_mode(egui::TextWrapMode::Wrap),
@@ -5561,7 +5625,7 @@ fn main() -> eframe::Result<()> {
         // Borderless window: the themed titlebar drawn by the app replaces
         // the OS chrome (drag, double-click maximize, window controls).
         .with_decorations(false)
-        .with_inner_size([1180.0, 780.0])
+        .with_inner_size([1024.0, 700.0])
         .with_min_inner_size([880.0, 600.0]);
     if let Some(icon) = app_icon() {
         viewport = viewport.with_icon(icon);

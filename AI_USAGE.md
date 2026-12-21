@@ -98,6 +98,12 @@ This file records substantial AI assistance on GridLoom for CS50x disclosure and
 - **Review fixes while continuing the interrupted session:** the workbook and dependencies row loops indexed a filtered index list as if it were a row list (compile errors left by the rate-limited session); fixed to index back into the row list. A five-tile row and the detail-panel table height now yield space to each other so the detail card stays on screen; editor Enter handling now follows the egui documented pattern (lost focus plus Enter) and skips no-op commits.
 - **Recorded verification:** `cargo build --workspace`, `cargo fmt`, `cargo clippy` with no warnings, 130 workspace tests passing (the editor and repair modules add tests), and a scripted desktop run: section switching, workbook row selection, the detail card, and the editor opening with the grid and selection highlight.
 
+### 2026-12-21: window sizing, titlebar controls, compact scale
+
+- **AI-produced:** the borderless window now opens at a compact default (1024x700 logical, capped against the real monitor size so display scaling can never make it larger than the screen), and because window managers ignore maximize hints for borderless windows the app drives its own maximize (fills the monitor) and restore (returns to the compact default at the previous position). The three titlebar controls are 34x30 with 2px gaps and an 8px inset from the window edge; the drag region sits between context and controls.
+- **AI-produced:** a second compact pass moved every text size down one step (body 11, secondary 10, mono paths 9.5), shrank the library sidebar default to 192px (resizable 168-280), dimmed input placeholder text through egui's weak text color, and set the copy-limitation disclosures in italic so passive explanatory lines read differently from instructions.
+- **Recorded verification:** `cargo build --workspace`, `cargo fmt`, `cargo clippy` with no warnings, 130 workspace tests passing, and a scripted desktop run confirming the window opens smaller than the desktop, maximize fills the monitor, restore returns exactly to the compact default at the same position, and all six sections render with no content pushed into the status bar.
+
 ## What the student should be able to explain
 
 - Why workbook bytes are treated as untrusted and how the parser caps and isolation work.
