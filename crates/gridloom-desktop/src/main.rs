@@ -930,6 +930,10 @@ struct GridLoomApp {
     /// Outer position to restore to after leaving our own maximize, since
     /// window managers ignore maximize hints for borderless windows.
     pre_maximize_pos: Option<egui::Pos2>,
+    /// Folder chosen for a batch repair of every damaged workbook.
+    batch_repair_folder: Option<std::path::PathBuf>,
+    /// Damaged relative paths queued for that batch repair.
+    batch_repair_paths: Vec<String>,
     selected_workbook: Option<String>,
     editor: Option<EditorState>,
     overwrite_confirm: Option<OverwriteConfirm>,
@@ -970,6 +974,8 @@ impl GridLoomApp {
             titlebar_maximized: false,
             startup_size_sent: false,
             pre_maximize_pos: None,
+            batch_repair_folder: None,
+            batch_repair_paths: Vec::new(),
             selected_workbook: None,
             editor: None,
             overwrite_confirm: None,
@@ -1289,6 +1295,49 @@ impl eframe::App for GridLoomApp {
             }
         }
         self.drain_events();
+
+        // Batch repair: the workbooks header queued a folder; rebuild every
+        // damaged workbook there without touching the originals.
+        if let Some(folder) = self.batch_repair_folder.take() {
+            let paths = std::mem::take(&mut self.batch_repair_paths);
+            if let Some(project) = self.selected.clone() {
+                let mut repaired = 0usize;
+                let mut failed = 0usize;
+                for relative_path in &paths {
+                    let base = copy_file_name(relative_path, "- repaired");
+                    let stem = base.trim_end_matches(".xlsx").to_string();
+                    let mut candidate = folder.join(&base);
+                    let mut n = 2;
+                    while candidate.exists() {
+                        candidate = folder.join(format!("{stem} - {n}.xlsx"));
+                        n += 1;
+                    }
+                    match self.state.repair_workbook_copy(
+                        project.id,
+                        relative_path,
+                        &candidate,
+                        false,
+                    ) {
+                        Ok(_) => repaired += 1,
+                        Err(_) => failed += 1,
+                    }
+                }
+                let mut parts = vec![format!(
+                    "{} of {} repaired copies saved",
+                    format_count_usize(repaired),
+                    format_count_usize(paths.len())
+                )];
+                if failed > 0 {
+                    parts.push(format!(
+                        "{} could not be rebuilt",
+                        format_count_usize(failed)
+                    ));
+                }
+                parts.push("originals stay untouched".to_string());
+                let tone = if repaired > 0 { Tone::Ok } else { Tone::Error };
+                self.push_toast(parts.join("; "), tone);
+            }
+        }
 
         if self.screen == Screen::Workspace {
             self.ensure_selection();
@@ -3926,6 +3975,48 @@ impl GridLoomApp {
                 &[false, false, false, true, true, true],
             );
             ui.add_space(4.0);
+            // One-step recovery: when the scan recorded damaged packages,
+            // offer a batch repair into a folder the user picks.
+            let damaged: Vec<String> = self
+                .report
+                .as_ref()
+                .map(|report| {
+                    report
+                        .files
+                        .iter()
+                        .filter(|f| !matches!(f.status, FileStatus::Parsed | FileStatus::Skipped))
+                        .filter(|f| {
+                            let ext = f
+                                .relative_path
+                                .rsplit('.')
+                                .next()
+                                .unwrap_or_default()
+                                .to_lowercase();
+                            ext == "xlsx" || ext == "xlsm"
+                        })
+                        .map(|f| f.relative_path.clone())
+                        .collect()
+                })
+                .unwrap_or_default();
+            if !damaged.is_empty() && self.selected.is_some() {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if button(
+                        ui,
+                        format!("Repair {} damaged files", format_count_usize(damaged.len()))
+                            .as_str(),
+                        Btn::Primary,
+                    )
+                    .clicked()
+                        && let Some(folder) = rfd::FileDialog::new()
+                            .set_title("Choose a folder for the repaired copies")
+                            .pick_folder()
+                    {
+                        self.batch_repair_folder = Some(folder);
+                        self.batch_repair_paths = damaged.clone();
+                    }
+                });
+            }
+
             // With a detail panel open the table yields half its height so
             // the selected workbook's card stays on screen.
             let max_h = if self.selected_workbook.is_some() {
