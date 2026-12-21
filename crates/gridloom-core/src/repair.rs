@@ -505,7 +505,10 @@ mod tests {
                 rows: vec![
                     vec![GridValue::Text("hello".to_string()), GridValue::Number(3.0)],
                     vec![
-                        GridValue::Formula("SUM(B1:B1)".to_string()),
+                        GridValue::Formula {
+                            src: "SUM(B1:B1)".to_string(),
+                            cached: None,
+                        },
                         GridValue::Bool(true),
                     ],
                 ],

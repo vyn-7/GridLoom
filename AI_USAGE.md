@@ -154,6 +154,11 @@ This file records substantial AI assistance on GridLoom for CS50x disclosure and
 - **Docs:** PROJECTPLAN.md added as the step-by-step feature tracker (product direction, done list, ordered next steps, landing rules). README refreshed: 130 tests, editor/repair capabilities, plan link. The Read-only / Local only / Structure only chips are removed from the first-scan panel.
 - **Recorded verification:** `cargo fmt`, `cargo clippy` with no warnings, 130 workspace tests passing, live runs of the scan dialog, the maximize/restore round trip, and the workbooks page scroll at maximized.
 
+### 2026-12-21: editor values view (plan step 1)
+
+- **AI-produced:** `GridValue::Formula` became a struct carrying the formula source plus the workbook file's own cached result (`GridValue::Formula { src, cached }`); the reader keeps that cached value instead of discarding it, the writer emits the formula without a stale cached value (Excel recomputes on open), and a new "Showing values / Showing formulas" toggle in the editor switches the grid between the file's cached results and the raw formulas. The formula bar always shows the raw text. The app still never recalculates. The workbook detail card's action buttons moved into its header so they stay on screen now that the card carries findings and connections.
+- **Recorded verification:** `cargo fmt`, `cargo clippy` with no warnings, 130 workspace tests passing, and a scripted desktop run: editor opens from the detail header, the toggle chip renders at the right of the sheet tabs and toggles state.
+
 ## What the student should be able to explain
 
 - Why workbook bytes are treated as untrusted and how the parser caps and isolation work.

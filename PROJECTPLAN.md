@@ -42,15 +42,18 @@ the editor edits copies; the source folder is never written.
 - [x] Window handling: compact default size, WM-native maximize (respects
       the desktop panel), restore to the same compact size, no UI under the
       OS bottom bar.
+- [x] **Editor: value view for formulas.** `GridValue::Formula` now carries
+      the file's cached result; the grid defaults to values view (cached
+      results, formula cells tinted), a "Showing formulas / Showing values"
+      toggle switches views, and the formula bar always shows the raw text.
+      No recalculation engine: cached values are exactly what the file
+      stored, and the copy's `<f>` is written without a stale `<v>`. The
+      detail card's actions moved into its header so they are never below
+      the fold.
 
 ## Next steps (in order, one per PR-sized change)
 
-1. [ ] **Editor: value view for formulas.** Cells show the stored text; add a
-       toggle (or automatic) so a `=SUM(A1:A2)` cell renders its last cached
-       value next to the formula, and the formula bar always shows the raw
-       text. Cap: cached values come from the file; there is no recalculation
-       engine - state that in the UI.
-2. [ ] **Editor: sheet add/rename/remove in the copy.** Copy-only mutations
+1. [ ] **Editor: sheet add/rename/remove in the copy.** Copy-only mutations
        on the editor's grid: add a sheet, rename, delete (min one sheet).
        Same save-copy path; source untouched.
 3. [ ] **Editor: find in sheet.** Search box over the visible grid; Enter

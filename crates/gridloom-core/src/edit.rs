@@ -31,6 +31,15 @@ pub const MAX_GRID_COLS: usize = 64;
 /// Longest cell text kept in the grid; longer text is cut and flagged.
 pub const MAX_GRID_TEXT_CHARS: usize = 32_768;
 
+/// The cached result a workbook file stored for a formula cell. The app
+/// never recalculates; this is exactly what the file says the value was.
+#[derive(Debug, Clone, PartialEq)]
+pub enum CachedValue {
+    Number(f64),
+    Text(String),
+    Bool(bool),
+}
+
 /// One editable grid value. Formulas are stored without the leading `=`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum GridValue {
@@ -38,19 +47,49 @@ pub enum GridValue {
     Number(f64),
     Text(String),
     Bool(bool),
-    Formula(String),
+    Formula {
+        src: String,
+        cached: Option<CachedValue>,
+    },
+}
+
+impl CachedValue {
+    pub fn display_text(&self) -> String {
+        match self {
+            CachedValue::Number(n) => format_number(*n),
+            CachedValue::Text(s) => s.clone(),
+            CachedValue::Bool(b) => if *b { "TRUE" } else { "FALSE" }.to_string(),
+        }
+    }
 }
 
 impl GridValue {
-    /// Text shown in the grid cell.
+    /// Text shown in the grid cell: the formula form.
     pub fn display_text(&self) -> String {
         match self {
             GridValue::Empty => String::new(),
             GridValue::Number(n) => format_number(*n),
             GridValue::Text(s) => s.clone(),
             GridValue::Bool(b) => if *b { "TRUE" } else { "FALSE" }.to_string(),
-            GridValue::Formula(f) => format!("={f}"),
+            GridValue::Formula { src, .. } => format!("={src}"),
         }
+    }
+
+    /// What the cell shows in values view: the file's cached result when it
+    /// has one, otherwise the formula itself.
+    pub fn value_text(&self) -> String {
+        match self {
+            GridValue::Formula { src, cached } => match cached {
+                Some(cached) => cached.display_text(),
+                None => format!("={src}"),
+            },
+            other => other.display_text(),
+        }
+    }
+
+    /// True when the cell holds a formula.
+    pub fn is_formula(&self) -> bool {
+        matches!(self, GridValue::Formula { .. })
     }
 
     /// Text placed in the formula bar when the cell is selected.
@@ -71,7 +110,10 @@ impl GridValue {
             if formula.is_empty() {
                 return GridValue::Empty;
             }
-            return GridValue::Formula(formula.to_string());
+            return GridValue::Formula {
+                src: formula.to_string(),
+                cached: None,
+            };
         }
         if trimmed.eq_ignore_ascii_case("TRUE") {
             return GridValue::Bool(true);
@@ -273,7 +315,10 @@ pub fn read_workbook_grid(path: &Path, limits: &AnalysisLimits) -> Result<Workbo
         for ((r, c), text) in &formulas {
             if *r < MAX_GRID_ROWS && *c < MAX_GRID_COLS && grid.cell(*r, *c) == &GridValue::Empty {
                 grid.ensure(*r, *c);
-                grid.rows[*r][*c] = GridValue::Formula(text.clone());
+                grid.rows[*r][*c] = GridValue::Formula {
+                    src: text.clone(),
+                    cached: None,
+                };
             }
         }
         sheets.push(grid);
@@ -290,10 +335,35 @@ pub fn read_workbook_grid(path: &Path, limits: &AnalysisLimits) -> Result<Workbo
     Ok(WorkbookGrid { sheets, truncated })
 }
 
+fn cached_value(data: &Data, truncated: &mut bool) -> Option<CachedValue> {
+    match data {
+        Data::Empty => None,
+        Data::Int(n) => Some(CachedValue::Number(*n as f64)),
+        Data::Float(n) => Some(CachedValue::Number(*n)),
+        Data::Bool(b) => Some(CachedValue::Bool(*b)),
+        Data::DateTime(dt) => Some(CachedValue::Number(dt.as_f64())),
+        Data::DateTimeIso(s) | Data::DurationIso(s) => Some(CachedValue::Text(s.clone())),
+        Data::String(s) => {
+            if s.chars().count() > MAX_GRID_TEXT_CHARS {
+                *truncated = true;
+                Some(CachedValue::Text(
+                    s.chars().take(MAX_GRID_TEXT_CHARS).collect(),
+                ))
+            } else {
+                Some(CachedValue::Text(s.clone()))
+            }
+        }
+        Data::Error(_) => None,
+    }
+}
+
 fn grid_value(data: &Data, formula: Option<&String>, truncated: &mut bool) -> GridValue {
     if let Some(f) = formula {
         let text = f.strip_prefix('=').unwrap_or(f).to_string();
-        return GridValue::Formula(text);
+        return GridValue::Formula {
+            src: text,
+            cached: cached_value(data, truncated),
+        };
     }
     match data {
         Data::Empty => GridValue::Empty,
@@ -481,9 +551,8 @@ fn sheet_xml(sheet: &SheetGrid) -> String {
                         xml_escape(s)
                     ));
                 }
-                GridValue::Formula(f) => {
-                    let f = f.strip_prefix('=').unwrap_or(f);
-                    out.push_str(&format!("<c r=\"{addr}\"><f>{}</f></c>", xml_escape(f)));
+                GridValue::Formula { src, .. } => {
+                    out.push_str(&format!("<c r=\"{addr}\"><f>{}</f></c>", xml_escape(src)));
                 }
             }
         }
@@ -538,7 +607,10 @@ mod tests {
         assert_eq!(GridValue::parse_edit_text("  "), GridValue::Empty);
         assert_eq!(
             GridValue::parse_edit_text("=SUM(A1:A2)"),
-            GridValue::Formula("SUM(A1:A2)".to_string())
+            GridValue::Formula {
+                src: "SUM(A1:A2)".to_string(),
+                cached: None,
+            }
         );
         assert_eq!(GridValue::parse_edit_text("42"), GridValue::Number(42.0));
         assert_eq!(GridValue::parse_edit_text("-1.5"), GridValue::Number(-1.5));
@@ -597,7 +669,10 @@ mod tests {
         let reread = read_workbook_grid(&dest, &limits).expect("re-read edited");
         assert_eq!(
             reread.sheets[0].cell(0, 0),
-            &GridValue::Formula("1+2".to_string())
+            &GridValue::Formula {
+                src: "1+2".to_string(),
+                cached: None
+            }
         );
         assert_eq!(reread.sheets[0].cell(1, 1), &GridValue::Number(42.0));
         let _ = std::fs::remove_dir_all(&dir);

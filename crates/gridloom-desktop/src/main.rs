@@ -898,6 +898,7 @@ struct EditorState {
     selected: Option<(usize, usize)>,
     formula_buffer: String,
     formula_focus: bool,
+    show_formulas: bool,
     dirty: bool,
     saved_copy_name: Option<String>,
 }
@@ -2516,7 +2517,7 @@ impl GridLoomApp {
         );
         ui.add_space(6.0);
 
-        // Sheet tabs.
+        // Sheet tabs plus the formulas/values view switch.
         ui.horizontal(|ui| {
             for (index, sheet) in state.grid.sheets.iter().enumerate() {
                 let selected = state.sheet == index;
@@ -2527,6 +2528,18 @@ impl GridLoomApp {
                         editor.formula_buffer.clear();
                     }
             }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let label = if state.show_formulas {
+                    "Showing formulas"
+                } else {
+                    "Showing values"
+                };
+                if chip(ui, label, 0, state.show_formulas, None).clicked()
+                    && let Some(editor) = self.editor.as_mut()
+                {
+                    editor.show_formulas = !editor.show_formulas;
+                }
+            });
             if state.grid.truncated {
                 ui.label(
                     egui::RichText::new(
@@ -2587,6 +2600,8 @@ impl GridLoomApp {
             let _ = buffer_response;
         });
         ui.add_space(8.0);
+
+        let editor_show_formulas = state.show_formulas;
 
         // Keyboard grid navigation, Excel-style: arrows move the selection,
         // Enter commits and steps down, Escape discards the buffer. Only
@@ -2705,21 +2720,44 @@ impl GridLoomApp {
                                         painter.rect_filled(rect, 3, BG_RAISED);
                                     }
                                     let value = sheet.cell(r, c);
-                                    let text = match value {
-                                        gridloom_core::edit::GridValue::Empty => String::new(),
-                                        other => other.display_text(),
+                                    let is_formula = value.is_formula();
+                                    // Values view (default): the file's cached
+                                    // result; formulas view: the raw formula.
+                                    let text = if editor_show_formulas {
+                                        match value {
+                                            gridloom_core::edit::GridValue::Empty => String::new(),
+                                            other => other.display_text(),
+                                        }
+                                    } else {
+                                        match value {
+                                            gridloom_core::edit::GridValue::Empty => String::new(),
+                                            other => other.value_text(),
+                                        }
+                                    };
+                                    let text_color = if is_formula {
+                                        if editor_show_formulas
+                                            || matches!(
+                                                value,
+                                                gridloom_core::edit::GridValue::Formula {
+                                                    cached: None,
+                                                    ..
+                                                }
+                                            )
+                                        {
+                                            ACCENT_INK
+                                        } else {
+                                            TEXT
+                                        }
+                                    } else {
+                                        TEXT
                                     };
                                     if !text.is_empty() {
-                                        let is_formula = matches!(
-                                            value,
-                                            gridloom_core::edit::GridValue::Formula(_)
-                                        );
                                         painter.text(
                                             egui::pos2(rect.right() - 6.0, rect.center().y),
                                             egui::Align2::RIGHT_CENTER,
                                             text,
                                             egui::FontId::proportional(11.0),
-                                            if is_formula { ACCENT_INK } else { TEXT },
+                                            text_color,
                                         );
                                     }
                                     if response.clicked()
@@ -4075,6 +4113,7 @@ impl GridLoomApp {
                     selected: None,
                     formula_buffer: String::new(),
                     formula_focus: false,
+                    show_formulas: false,
                     dirty: false,
                     saved_copy_name: None,
                 });
@@ -4320,6 +4359,45 @@ impl GridLoomApp {
                     );
                 }
             });
+            ui.add_space(8.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+                if detail.editable {
+                    if button_icon(ui, "Open in editor", Btn::Primary, Glyph::Pencil, 0.0).clicked()
+                    {
+                        self.open_selected_workbook_editor(project.id, &path);
+                    }
+                    if button_icon(ui, "Save a copy", Btn::Secondary, Glyph::Save, 0.0).clicked() {
+                        self.save_workbook_copy_flow(project.id, &path);
+                    }
+                }
+                if detail.repairable
+                    && button_icon(ui, "Repair a copy", Btn::Secondary, Glyph::Wrench, 0.0)
+                        .clicked()
+                    {
+                        self.repair_workbook_copy_flow(project.id, &path);
+                    }
+                if button_icon(ui, "Open with…", Btn::Secondary, Glyph::Folder, 0.0).clicked() {
+                    let has_macros = detail.vba_modules.unwrap_or(0) > 0;
+                    if detail.repairable || has_macros {
+                        self.open_external_confirm = Some((project.id, path.clone()));
+                    } else if let Err(message) =
+                        self.open_external_file(project.id, &path)
+                    {
+                        self.push_toast(message, Tone::Error);
+                    }
+                }
+                if detail.editable && detail.repairable {
+                    ui.label(
+                        egui::RichText::new(
+                            "Copies keep values and formulas; styles, charts, and macros are not carried over.",
+                        )
+            .italics()
+                        .size(10.0)
+                        .color(TEXT_SOFT),
+                    );
+                }
+            });
             if let Some((title, message)) = &detail.error {
                 ui.add_space(6.0);
                 egui::Frame::new()
@@ -4497,45 +4575,7 @@ impl GridLoomApp {
                     });
                 }
             }
-            ui.add_space(10.0);
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
-                if detail.editable {
-                    if button_icon(ui, "Open in editor", Btn::Primary, Glyph::Pencil, 0.0).clicked()
-                    {
-                        self.open_selected_workbook_editor(project.id, &path);
-                    }
-                    if button_icon(ui, "Save a copy", Btn::Secondary, Glyph::Save, 0.0).clicked() {
-                        self.save_workbook_copy_flow(project.id, &path);
-                    }
-                }
-                if detail.repairable
-                    && button_icon(ui, "Repair a copy", Btn::Secondary, Glyph::Wrench, 0.0)
-                        .clicked()
-                    {
-                        self.repair_workbook_copy_flow(project.id, &path);
-                    }
-                if button_icon(ui, "Open with…", Btn::Secondary, Glyph::Folder, 0.0).clicked() {
-                    let has_macros = detail.vba_modules.unwrap_or(0) > 0;
-                    if detail.repairable || has_macros {
-                        self.open_external_confirm = Some((project.id, path.clone()));
-                    } else if let Err(message) =
-                        self.open_external_file(project.id, &path)
-                    {
-                        self.push_toast(message, Tone::Error);
-                    }
-                }
-                if detail.editable && detail.repairable {
-                    ui.label(
-                        egui::RichText::new(
-                            "Copies keep values and formulas; styles, charts, and macros are not carried over.",
-                        )
-            .italics()
-                        .size(10.0)
-                        .color(TEXT_SOFT),
-                    );
-                }
-            });
+            ui.add_space(4.0);
         });
     }
 
