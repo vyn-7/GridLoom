@@ -124,6 +124,13 @@ This file records substantial AI assistance on GridLoom for CS50x disclosure and
 - **AI-produced (copy destination guard, SECURITY.md trigger):** save-copy and repair-copy destinations are rejected when they resolve inside the project root - a stray repaired copy had been written into the fixture corpus during testing and polluted the scan counts, which is exactly the "project folder is never written" defect. The two repair choices stay: a fresh named copy, or replacing a previously created repaired copy after the overwrite confirmation. Overwriting the source workbook itself is not offered; the security contract forbids modifying sources.
 - **Recorded verification:** `cargo fmt`, `cargo clippy` with no warnings, 130 workspace tests passing, and scripted desktop runs of the padded titlebar (brand centered, circles at the balanced inset), the bars-only Overview with the zero-count legend, and the workbooks header rendering without the repair button when nothing is damaged.
 
+### 2026-12-21: results merged into the workbook, duplicates actually removed
+
+- **AI-produced (correction):** a previous removal script had crashed before writing, leaving the stat tiles, the partial-scan ribbon, and the run-status line in place while reporting them removed. They are now actually deleted; the two evidence bar cards are the Overview's only summary.
+- **AI-produced (information architecture):** the Findings and Links sections are gone. Everything about a workbook now lives in its detail card: status, sheets, coverage, "Issues found here" (severity, rule id, sheet and cell, plain explanation, why it matters - or the honest empty line), "Links" (uses / used by with resolution), and the actions. Rationale: a user working on a file should not hunt through a separate global table to learn what was flagged in the file they have open. Keyboard shortcuts are now 1 and 2, and the segmented control lost its count chips.
+- **AI-produced (titlebar):** window controls reordered to minimize, maximize, close (left to right, matching every mainstream desktop), and the outline around the titlebar band is removed - the band separates from the workspace with a single quiet bottom hairline.
+- **Recorded verification:** `cargo fmt`, `cargo clippy` with no warnings, 130 workspace tests passing, and scripted desktop runs confirming the bars-only Overview, the two-tab segmented control without chips, the workbook detail carrying issues and links inline, and the control order.
+
 ## What the student should be able to explain
 
 - Why workbook bytes are treated as untrusted and how the parser caps and isolation work.

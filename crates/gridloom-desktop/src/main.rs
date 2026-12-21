@@ -31,8 +31,7 @@ use gridloom_core::persistence::RunStatus;
 use gridloom_core::workbook::SourceFormat;
 
 use format::{
-    SCAN_STAGES, SEVERITIES, category_label, confidence_label, dependency_target_kind_label,
-    file_status_label, format_bytes, format_count_usize, format_location, format_timestamp,
+    SCAN_STAGES, SEVERITIES, file_status_label, format_bytes, format_count_usize, format_timestamp,
     resolution_label, scan_stage_index, scan_stage_label, scan_status_label, severity_label,
     source_format_label,
 };
@@ -261,8 +260,6 @@ enum Screen {
 enum Section {
     Overview,
     Workbooks,
-    Findings,
-    Dependencies,
 }
 
 /// Line glyphs drawn with painter primitives in one consistent stroke.
@@ -295,11 +292,9 @@ enum Glyph {
     Wrench,
 }
 
-const SECTIONS: [(Section, Glyph, &str); 4] = [
+const SECTIONS: [(Section, Glyph, &str); 2] = [
     (Section::Overview, Glyph::Overview, "Overview"),
     (Section::Workbooks, Glyph::Workbooks, "Workbooks"),
-    (Section::Findings, Glyph::Findings, "Findings"),
-    (Section::Dependencies, Glyph::Dependencies, "Links"),
 ];
 
 fn arc_points(center: egui::Pos2, radius: f32, start_deg: f32, end_deg: f32) -> Vec<egui::Pos2> {
@@ -700,10 +695,6 @@ fn font_mono(size: f32) -> egui::FontId {
     egui::FontId::monospace(size)
 }
 
-fn font_mono_strong(size: f32) -> egui::FontId {
-    egui::FontId::new(size, egui::FontFamily::Name("mono-strong".into()))
-}
-
 fn apply_fonts(ctx: &egui::Context) {
     let mut defs = egui::FontDefinitions::default();
     let mut add = |name: &str, bytes: &'static [u8]| {
@@ -915,13 +906,9 @@ struct GridLoomApp {
     form_error: Option<String>,
     delete_target: Option<ProjectSummary>,
     delete_error: Option<String>,
-    selected_finding: Option<usize>,
     detail_born: Option<Instant>,
     toasts: Vec<Toast>,
     wb_filter: String,
-    finding_filter: Option<Severity>,
-    finding_search: String,
-    dep_filter: Option<Resolution>,
     show_about: bool,
     show_help: bool,
     view_changed: Instant,
@@ -963,13 +950,9 @@ impl GridLoomApp {
             form_error: None,
             delete_target: None,
             delete_error: None,
-            selected_finding: None,
             detail_born: None,
             toasts: Vec::new(),
             wb_filter: String::new(),
-            finding_filter: None,
-            finding_search: String::new(),
-            dep_filter: None,
             show_about: false,
             show_help: false,
             view_changed: Instant::now(),
@@ -1019,7 +1002,6 @@ impl GridLoomApp {
         self.report = None;
         self.dependency = None;
         self.report_error = None;
-        self.selected_finding = None;
         self.detail_born = None;
     }
 
@@ -1033,7 +1015,6 @@ impl GridLoomApp {
         self.report = None;
         self.dependency = None;
         self.report_error = None;
-        self.selected_finding = None;
         self.detail_born = None;
         let Some(selected) = &self.selected else {
             return;
@@ -1360,9 +1341,7 @@ impl eframe::App for GridLoomApp {
                 for (index, (section, _, _)) in SECTIONS.iter().enumerate() {
                     let key = match index {
                         0 => egui::Key::Num1,
-                        1 => egui::Key::Num2,
-                        2 => egui::Key::Num3,
-                        _ => egui::Key::Num4,
+                        _ => egui::Key::Num2,
                     };
                     if i.key_pressed(key) {
                         return Some(*section);
@@ -1377,11 +1356,7 @@ impl eframe::App for GridLoomApp {
 
         egui::TopBottomPanel::top("titlebar")
             .exact_height(38.0)
-            .frame(
-                egui::Frame::new()
-                    .fill(TITLEBAR)
-                    .stroke(stroke(1.0, STROKE)),
-            )
+            .frame(egui::Frame::new().fill(TITLEBAR))
             .show(ctx, |ui| self.draw_titlebar(ui));
 
         // Resizable library: drag its right edge. Defaults narrower than
@@ -1903,79 +1878,12 @@ fn fact_chips(ui: &mut egui::Ui, items: &[&str]) {
     });
 }
 
-fn stat_tile(
-    ui: &mut egui::Ui,
-    width: f32,
-    label: &str,
-    value: &str,
-    sub: &str,
-    go: Option<Section>,
-) -> bool {
-    let mut tile = egui::Rect::NOTHING;
-    card(ui, egui::Margin::symmetric(14, 12), |ui| {
-        ui.set_width(width);
-        ui.label(egui::RichText::new(label).size(10.5).color(TEXT_DIM));
-        ui.add_space(2.0);
-        ui.label(egui::RichText::new(value).font(font_bold(20.0)).color(TEXT));
-        if sub.is_empty() {
-            ui.add_space(15.0);
-        } else {
-            ui.label(egui::RichText::new(sub).size(10.0).color(TEXT_SOFT));
-        }
-        tile = ui.min_rect();
-    });
-    let Some(target) = go else {
-        return false;
-    };
-    let _ = target;
-    let response = ui.interact(tile, egui::Id::new(("tile", label)), egui::Sense::click());
-    let hover_t =
-        ui.ctx()
-            .animate_bool_with_time(response.id.with("hover"), response.hovered(), 0.12);
-    if hover_t > 0.01 {
-        ui.painter().rect_stroke(
-            tile,
-            10,
-            stroke(1.0, mix(STROKE, ACCENT_BORDER, hover_t)),
-            egui::StrokeKind::Inside,
-        );
-        let icon_rect = egui::Rect::from_center_size(
-            egui::pos2(tile.right() - 14.0, tile.top() + 16.0),
-            egui::vec2(14.0, 14.0),
-        );
-        draw_icon(
-            ui.painter(),
-            icon_rect,
-            Glyph::ChevronRight,
-            ACCENT_INK.gamma_multiply(hover_t),
-            BG_CARD,
-        );
-    }
-    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
-    response.clicked()
-}
-
-/// A status dot that properly advances the cursor.
 fn status_dot(ui: &mut egui::Ui, color: egui::Color32, radius: f32) {
     let (rect, _) = ui.allocate_exact_size(
         egui::vec2(radius * 2.0 + 8.0, radius * 2.0 + 8.0),
         egui::Sense::hover(),
     );
     ui.painter().circle_filled(rect.center(), radius, color);
-}
-
-/// Label above value in the finding detail pane.
-fn detail_section(ui: &mut egui::Ui, label: &str, text: &str) {
-    if text.is_empty() {
-        return;
-    }
-    ui.label(egui::RichText::new(label).size(9.5).color(TEXT_DIM));
-    ui.add_space(1.0);
-    ui.add(
-        egui::Label::new(egui::RichText::new(text).size(11.0).color(TEXT))
-            .wrap_mode(egui::TextWrapMode::Wrap),
-    );
-    ui.add_space(10.0);
 }
 
 fn metric(ui: &mut egui::Ui, label: &str, value: &str) {
@@ -2066,6 +1974,13 @@ impl GridLoomApp {
         let band = ui.max_rect();
         let painter = ui.painter();
         painter.rect_filled(band, 0, TITLEBAR);
+        painter.line_segment(
+            [
+                egui::pos2(band.left(), band.bottom()),
+                egui::pos2(band.right(), band.bottom()),
+            ],
+            stroke(1.0, STROKE),
+        );
 
         let cy = band.center().y;
         let mark = egui::Rect::from_center_size(
@@ -2103,7 +2018,7 @@ impl GridLoomApp {
             self.toggle_maximize(ui);
         }
         let specs = [
-            (Glyph::Minus, false),
+            (Glyph::X, true),
             (
                 if self.titlebar_maximized {
                     Glyph::RestoreSquares
@@ -2112,7 +2027,7 @@ impl GridLoomApp {
                 },
                 false,
             ),
-            (Glyph::X, true),
+            (Glyph::Minus, false),
         ];
         for (index, (glyph, danger)) in specs.iter().enumerate() {
             let cx = controls_right - 13.0 - index as f32 * 30.0;
@@ -2964,18 +2879,11 @@ impl GridLoomApp {
                     .show(ui, |ui| self.draw_overview(ui));
             }
             Section::Workbooks => self.draw_workbooks(ui),
-            Section::Findings => self.draw_findings(ui),
-            Section::Dependencies => self.draw_dependencies(ui),
         }
     }
 
     /// Project sections live here, inside the project, never in a global bar.
     fn segmented(&mut self, ui: &mut egui::Ui) {
-        let workbooks_count = self
-            .report
-            .as_ref()
-            .map(|report| report.files.len() + report.unsupported_files.len());
-        let findings_count = self.report.as_ref().map(|r| r.totals.findings_total);
         egui::Frame::new()
             .fill(BG_SUNK)
             .stroke(stroke(1.0, STROKE))
@@ -2985,11 +2893,6 @@ impl GridLoomApp {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing = egui::vec2(4.0, 0.0);
                     for (section, glyph, label) in SECTIONS {
-                        let count = match section {
-                            Section::Workbooks => workbooks_count,
-                            Section::Findings => findings_count,
-                            _ => None,
-                        };
                         let selected = self.section == section;
                         // Measure with the strong face so the selected label
                         // (painted semibold) always fits its segment.
@@ -2998,21 +2901,7 @@ impl GridLoomApp {
                         let text_g =
                             ui.painter()
                                 .layout_no_wrap(label.to_owned(), font.clone(), base_color);
-                        let badge_w = match count {
-                            Some(c) if c > 0 => {
-                                ui.painter()
-                                    .layout_no_wrap(
-                                        format_count_usize(c),
-                                        egui::FontId::proportional(10.0),
-                                        TEXT,
-                                    )
-                                    .size()
-                                    .x
-                                    + 16.0
-                            }
-                            _ => 0.0,
-                        };
-                        let w = 16.0 + 7.0 + text_g.size().x + badge_w + 24.0;
+                        let w = 16.0 + 7.0 + text_g.size().x + 24.0;
                         let (rect, response) =
                             ui.allocate_exact_size(egui::vec2(w, 30.0), egui::Sense::click());
                         let hover_t = ui.ctx().animate_bool_with_time(
@@ -3075,32 +2964,10 @@ impl GridLoomApp {
                             text_g,
                             color,
                         );
-                        if badge_w > 0.0 {
-                            let c = count.expect("badge count");
-                            let bt = format_count_usize(c);
-                            let bg_font = egui::FontId::proportional(10.0);
-                            let bg_color = if selected { ACCENT_INK } else { TEXT_DIM };
-                            let bg_g =
-                                ui.painter()
-                                    .layout_no_wrap(bt.clone(), bg_font.clone(), bg_color);
-                            let badge = egui::Rect::from_center_size(
-                                egui::pos2(r.right() - badge_w / 2.0 - 6.0, iy),
-                                bg_g.size() + egui::vec2(14.0, 3.0),
-                            );
-                            ui.painter().rect_filled(
-                                badge,
-                                7,
-                                if selected { RAIL_ACTIVE } else { BG_CARD },
-                            );
-                            ui.painter()
-                                .galley(badge.center() - bg_g.size() / 2.0, bg_g, bg_color);
-                        }
                         let clicked = response.clicked();
                         let shortcut = match section {
                             Section::Overview => "1",
                             Section::Workbooks => "2",
-                            Section::Findings => "3",
-                            Section::Dependencies => "4",
                         };
                         response
                             .on_hover_text(format!("{label} ({shortcut})"))
@@ -3283,36 +3150,6 @@ impl GridLoomApp {
             }
             RunStatus::Completed | RunStatus::Partial => {}
         }
-
-        if run.status == RunStatus::Partial {
-            self.state_ribbon(
-                ui,
-                Glyph::Alert,
-                WARNING_TEXT,
-                "Partial scan results",
-                "Some workbooks could not be fully inspected. Counts cover only what was scanned.",
-                Some(("Open workbooks", Btn::Secondary)),
-            );
-            ui.add_space(14.0);
-        }
-
-        ui.horizontal(|ui| {
-            status_dot(ui, run_status_color(run.status), 5.0);
-            ui.label(
-                egui::RichText::new(scan_status_label(run.status))
-                    .color(run_status_color(run.status)),
-            );
-            ui.label(
-                egui::RichText::new(format!(
-                    "run #{} \u{00B7} {}",
-                    run.id,
-                    format_timestamp(run.finished_at.or(Some(run.started_at)))
-                ))
-                .small()
-                .color(TEXT_DIM),
-            );
-        });
-        ui.add_space(12.0);
 
         let report = self.report.clone();
         let error = self.report_error.clone();
@@ -3572,76 +3409,10 @@ impl GridLoomApp {
     }
 
     fn draw_report_body(&mut self, ui: &mut egui::Ui, report: &ScanReport) {
-        let totals = &report.totals;
         let avail = ui.available_width();
-        let gap = 10.0;
-        let per_row = if avail >= 780.0 { 4 } else { 2 };
-        let tile_outer = (avail - gap * (per_row as f32 - 1.0)) / per_row as f32;
-        let tile_w = (tile_outer - 28.0).max(90.0);
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = egui::vec2(gap, gap);
-            if stat_tile(
-                ui,
-                tile_w,
-                "Workbooks",
-                &format_count_usize(totals.candidate_files),
-                "",
-                Some(Section::Workbooks),
-            ) {
-                self.set_section(Section::Workbooks);
-            }
-            if stat_tile(
-                ui,
-                tile_w,
-                "Findings",
-                &format_count_usize(totals.findings_total),
-                "",
-                Some(Section::Findings),
-            ) {
-                self.set_section(Section::Findings);
-            }
-            let formula_sub = if totals.formulas_partial + totals.formulas_unresolved > 0 {
-                format!(
-                    "{} partial \u{00B7} {} unresolved",
-                    format_count_usize(totals.formulas_partial),
-                    format_count_usize(totals.formulas_unresolved)
-                )
-            } else {
-                String::new()
-            };
-            if stat_tile(
-                ui,
-                tile_w,
-                "Formulas",
-                &format_count_usize(totals.formulas_total),
-                &formula_sub,
-                Some(Section::Findings),
-            ) {
-                self.set_section(Section::Findings);
-            }
-            let parsed_sub = if totals.partial_files + totals.failed_files > 0 {
-                format!(
-                    "{} partial \u{00B7} {} failed",
-                    format_count_usize(totals.partial_files),
-                    format_count_usize(totals.failed_files)
-                )
-            } else {
-                String::new()
-            };
-            if stat_tile(
-                ui,
-                tile_w,
-                "Parsed",
-                &format_count_usize(totals.parsed_files),
-                &parsed_sub,
-                Some(Section::Workbooks),
-            ) {
-                self.set_section(Section::Workbooks);
-            }
-        });
         ui.add_space(16.0);
 
-        let counts = &totals.findings_by_severity;
+        let counts = &report.totals.findings_by_severity;
         let sev_entries: Vec<(egui::Color32, usize, &str)> = SEVERITIES
             .iter()
             .map(|s| {
@@ -3676,11 +3447,7 @@ impl GridLoomApp {
             (TEXT_SOFT, report.unsupported_files.len(), "Unsupported"),
         ];
 
-        let sev_action = if totals.findings_total > 0 {
-            Some(("Open findings", Section::Findings))
-        } else {
-            Some(("Open workbooks", Section::Workbooks))
-        };
+        let sev_action = Some(("Open workbooks", Section::Workbooks));
         if avail >= 980.0 {
             let inner = avail - 32.0 * 2.0 - 16.0;
             let w1 = inner * 0.57;
@@ -4448,6 +4215,120 @@ impl GridLoomApp {
                     ui.label(egui::RichText::new(line).size(10.5).color(TEXT_DIM));
                 }
             }
+
+            // The findings that belong to this workbook, in place: the user
+            // reads what was flagged without leaving the file they are on.
+            let file_findings: Vec<&gridloom_core::domain::Finding> = report
+                .findings
+                .iter()
+                .filter(|f| f.relative_path.as_deref() == Some(path.as_str()))
+                .collect();
+            ui.add_space(10.0);
+            ui.label(
+                egui::RichText::new(format!(
+                    "Issues found here ({})",
+                    format_count_usize(file_findings.len())
+                ))
+                .strong()
+                .size(11.0),
+            );
+            ui.add_space(4.0);
+            if file_findings.is_empty() {
+                ui.label(
+                    egui::RichText::new(
+                        "Nothing was flagged in this workbook. That is not proof it is safe.",
+                    )
+                    .size(10.5)
+                    .color(TEXT_DIM),
+                );
+            } else {
+                for finding in &file_findings {
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        status_dot(ui, severity_color(finding.severity), 4.0);
+                        ui.label(
+                            egui::RichText::new(severity_label(finding.severity))
+                                .size(10.5)
+                                .color(severity_color(finding.severity)),
+                        );
+                        ui.label(
+                            egui::RichText::new(&finding.rule_id)
+                                .font(font_mono(9.5))
+                                .color(TEXT_SOFT),
+                        );
+                        if let Some(loc) = &finding.location {
+                            let mut where_text = String::new();
+                            if let Some(sheet) = &loc.sheet {
+                                where_text.push_str(sheet);
+                            }
+                            if let Some(cell) = &loc.cell {
+                                where_text.push_str(&format!(" · {cell}"));
+                            }
+                            if !where_text.is_empty() {
+                                ui.label(
+                                    egui::RichText::new(where_text)
+                                        .font(font_mono(9.5))
+                                        .color(TEXT_SOFT),
+                                );
+                            }
+                        }
+                    });
+                    ui.label(
+                        egui::RichText::new(&finding.explanation)
+                            .size(10.5)
+                            .color(TEXT_DIM),
+                    );
+                    ui.label(
+                        egui::RichText::new(&finding.why_it_matters)
+                            .size(10.0)
+                            .color(TEXT_SOFT)
+                            .italics(),
+                    );
+                }
+            }
+
+            // Outbound and inbound references, one line each: what this file
+            // depends on, and what depends on it.
+            let mut links_out: Vec<&gridloom_core::domain::GraphEdge> = Vec::new();
+            let mut links_in: Vec<&gridloom_core::domain::GraphEdge> = Vec::new();
+            for edge in &report.graph.edges {
+                if edge.source == *path {
+                    links_out.push(edge);
+                }
+                if edge.target == *path {
+                    links_in.push(edge);
+                }
+            }
+            if !links_out.is_empty() || !links_in.is_empty() {
+                ui.add_space(10.0);
+                ui.label(egui::RichText::new("Links").strong().size(11.0));
+                ui.add_space(4.0);
+                for edge in links_out.iter().chain(links_in.iter()).take(12) {
+                    let direction = if edge.source == *path {
+                        "uses"
+                    } else {
+                        "used by"
+                    };
+                    let other = if edge.source == *path {
+                        edge.target.clone()
+                    } else {
+                        edge.source.clone()
+                    };
+                    ui.horizontal(|ui| {
+                        ui.label(egui::RichText::new(direction).size(10.0).color(TEXT_SOFT));
+                        ui.label(
+                            egui::RichText::new(other)
+                                .font(font_mono(9.5))
+                                .color(TEXT_DIM),
+                        );
+                        ui.label(
+                            egui::RichText::new(resolution_label(edge.resolution))
+                                .size(10.0)
+                                .color(resolution_color(edge.resolution)),
+                        );
+                    });
+                }
+            }
             ui.add_space(10.0);
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
@@ -4481,652 +4362,6 @@ impl GridLoomApp {
     }
 
     // Findings ------------------------------------------------------------------
-
-    fn draw_findings(&mut self, ui: &mut egui::Ui) {
-        if !self.report_gate(ui) {
-            return;
-        }
-        let Some(report) = self.report.clone() else {
-            return;
-        };
-
-        let by_severity = &report.totals.findings_by_severity;
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
-            if chip(
-                ui,
-                "All",
-                report.findings.len(),
-                self.finding_filter.is_none(),
-                None,
-            )
-            .clicked()
-            {
-                self.finding_filter = None;
-                self.selected_finding = None;
-                self.detail_born = None;
-            }
-            for severity in SEVERITIES {
-                let count = match severity {
-                    Severity::Critical => by_severity.critical,
-                    Severity::High => by_severity.high,
-                    Severity::Medium => by_severity.medium,
-                    Severity::Low => by_severity.low,
-                    Severity::Info => by_severity.info,
-                };
-                let selected = self.finding_filter == Some(severity);
-                if chip(
-                    ui,
-                    severity_label(severity),
-                    count,
-                    selected,
-                    Some(severity_color(severity)),
-                )
-                .clicked()
-                {
-                    self.finding_filter = if selected { None } else { Some(severity) };
-                    self.selected_finding = None;
-                    self.detail_born = None;
-                }
-            }
-            let w = 240.0f32.min(ui.available_width());
-            let resp = ui.add(
-                egui::TextEdit::singleline(&mut self.finding_search)
-                    .desired_width(w)
-                    .hint_text("Filter findings"),
-            );
-            if resp.changed() {
-                self.selected_finding = None;
-                self.detail_born = None;
-            }
-        });
-        ui.add_space(12.0);
-
-        if report.findings.is_empty() {
-            card(ui, egui::Margin::same(16), |ui| {
-                ui.set_width(ui.available_width());
-                ui.label(
-                    egui::RichText::new("No findings recorded")
-                        .strong()
-                        .size(12.0)
-                        .color(TEXT),
-                );
-                ui.add_space(4.0);
-                ui.label(
-                    egui::RichText::new(
-                        "This scan found nothing to flag. That is not proof the workbooks are safe.",
-                    )
-                    .size(11.0)
-                    .color(TEXT_DIM),
-                );
-                ui.add_space(10.0);
-                if button(ui, "Open workbooks", Btn::Secondary).clicked() {
-                    self.set_section(Section::Workbooks);
-                }
-            });
-            return;
-        }
-
-        let search_lower = self.finding_search.trim().to_lowercase();
-        let indices: Vec<usize> = report
-            .findings
-            .iter()
-            .enumerate()
-            .filter(|(_, finding)| {
-                let severity_ok = self.finding_filter.is_none_or(|f| finding.severity == f);
-                let text = format!(
-                    "{} {} {} {}",
-                    finding.rule_id,
-                    category_label(finding.category),
-                    format_location(finding.location.as_ref()),
-                    finding.explanation
-                )
-                .to_lowercase();
-                severity_ok && (search_lower.is_empty() || text.contains(&search_lower))
-            })
-            .map(|(index, _)| index)
-            .collect();
-
-        let avail = ui.available_width();
-        let detail_finding = self
-            .selected_finding
-            .and_then(|idx| report.findings.get(idx).cloned());
-        let wide_detail = avail >= 1024.0 && detail_finding.is_some();
-
-        if wide_detail {
-            let finding = detail_finding.expect("wide detail finding");
-            let detail_w = 340.0;
-            let table_w = avail - detail_w - 14.0;
-            ui.horizontal_top(|ui| {
-                let h = ui.available_height();
-                ui.allocate_ui_with_layout(
-                    egui::vec2(table_w, h),
-                    egui::Layout::top_down(egui::Align::Min),
-                    |ui| {
-                        self.draw_findings_table(ui, &report, &indices, table_w, h - 4.0);
-                    },
-                );
-                ui.add_space(14.0);
-                let h = ui.available_height();
-                ui.allocate_ui_with_layout(
-                    egui::vec2(detail_w, h),
-                    egui::Layout::top_down(egui::Align::Min),
-                    |ui| {
-                        // Long evidence scrolls inside its pane.
-                        egui::ScrollArea::vertical()
-                            .auto_shrink(false)
-                            .id_salt("finding-detail-pane")
-                            .show(ui, |ui| {
-                                self.draw_finding_detail(ui, &finding);
-                            });
-                    },
-                );
-            });
-        } else if let Some(finding) = &detail_finding {
-            // Stacked layout: the page scrolls so the full detail is reachable.
-            egui::ScrollArea::vertical()
-                .auto_shrink(false)
-                .id_salt("findings-page")
-                .show(ui, |ui| {
-                    self.draw_findings_table(ui, &report, &indices, avail, 300.0);
-                    ui.add_space(12.0);
-                    self.draw_finding_detail(ui, finding);
-                });
-        } else {
-            let h = (ui.available_height() - 4.0).max(160.0);
-            self.draw_findings_table(ui, &report, &indices, avail, h);
-        }
-    }
-
-    fn draw_findings_table(
-        &mut self,
-        ui: &mut egui::Ui,
-        report: &Arc<ScanReport>,
-        indices: &[usize],
-        outer_w: f32,
-        height: f32,
-    ) {
-        card(ui, egui::Margin::symmetric(10, 8), |ui| {
-            ui.set_width(outer_w - 20.0);
-            let width = ui.available_width();
-            let widths = solve_columns(
-                width - 20.0,
-                &[
-                    (104.0, 0.0, true),
-                    (96.0, 1.0, false),
-                    (108.0, 0.0, true),
-                    (120.0, 1.2, false),
-                    (150.0, 2.0, false),
-                ],
-            );
-            table_header(
-                ui,
-                width,
-                &["Severity", "Rule", "Category", "Location", "Explanation"],
-                &widths,
-                &[false, false, false, false, false],
-            );
-            ui.add_space(4.0);
-            egui::ScrollArea::vertical()
-                .auto_shrink(false)
-                .max_height(height.max(120.0))
-                .id_salt("findings-rows")
-                .show_rows(ui, 30.0, indices.len(), |ui, range| {
-                    for row_index in range {
-                        let index = indices[row_index];
-                        let finding = &report.findings[index];
-                        let selected = self.selected_finding == Some(index);
-                        let (rect, response) =
-                            ui.allocate_exact_size(egui::vec2(width, 30.0), egui::Sense::click());
-                        let hover_t = ui.ctx().animate_bool_with_time(
-                            response.id.with(("find-hover", index)),
-                            response.hovered(),
-                            0.10,
-                        );
-                        let sel_t = ui.ctx().animate_bool_with_time(
-                            response.id.with(("find-sel", index)),
-                            selected,
-                            0.12,
-                        );
-                        let press_t = ui.ctx().animate_bool_with_time(
-                            response.id.with(("find-press", index)),
-                            response.is_pointer_button_down_on(),
-                            0.06,
-                        );
-                        let painter = ui.painter();
-                        let fill = mix(
-                            mix(
-                                egui::Color32::TRANSPARENT,
-                                BG_RAISED,
-                                hover_t.max(press_t * 0.5),
-                            ),
-                            ACCENT_SOFT,
-                            sel_t,
-                        );
-                        if fill != egui::Color32::TRANSPARENT {
-                            painter.rect_filled(rect.expand2(egui::vec2(0.0, -1.0)), 5, fill);
-                        }
-                        if response.has_focus() {
-                            painter.rect_stroke(
-                                rect.expand(1.0),
-                                6,
-                                stroke(1.5, FOCUS),
-                                egui::StrokeKind::Outside,
-                            );
-                        }
-                        let cy = rect.center().y;
-                        let font = egui::FontId::proportional(11.5);
-                        let mut x = rect.left() + 10.0;
-                        painter.circle_filled(
-                            egui::pos2(x + 4.0, cy),
-                            4.5,
-                            severity_color(finding.severity),
-                        );
-                        cell_text(
-                            painter,
-                            x + 15.0,
-                            cy,
-                            severity_label(finding.severity),
-                            font.clone(),
-                            severity_color(finding.severity),
-                            widths[0] - 22.0,
-                            false,
-                        );
-                        x += widths[0];
-                        cell_text(
-                            painter,
-                            x,
-                            cy,
-                            &finding.rule_id,
-                            font_mono_strong(12.0),
-                            TEXT,
-                            widths[1] - 12.0,
-                            false,
-                        );
-                        x += widths[1];
-                        cell_text(
-                            painter,
-                            x,
-                            cy,
-                            category_label(finding.category),
-                            font.clone(),
-                            TEXT_DIM,
-                            widths[2] - 12.0,
-                            false,
-                        );
-                        x += widths[2];
-                        cell_text(
-                            painter,
-                            x,
-                            cy,
-                            &format_location(finding.location.as_ref()),
-                            font.clone(),
-                            TEXT_DIM,
-                            widths[3] - 12.0,
-                            false,
-                        );
-                        x += widths[3];
-                        cell_text(
-                            painter,
-                            x,
-                            cy,
-                            &finding.explanation,
-                            font,
-                            TEXT,
-                            widths[4] - 12.0,
-                            false,
-                        );
-                        painter.line_segment(
-                            [
-                                egui::pos2(rect.left() + 10.0, rect.bottom()),
-                                egui::pos2(rect.right() - 10.0, rect.bottom()),
-                            ],
-                            stroke(1.0, STROKE),
-                        );
-                        if response.clicked() {
-                            if selected {
-                                self.selected_finding = None;
-                                self.detail_born = None;
-                            } else {
-                                self.selected_finding = Some(index);
-                                self.detail_born = Some(now());
-                            }
-                        }
-                    }
-                });
-            if indices.is_empty() {
-                ui.add_space(10.0);
-                ui.vertical_centered(|ui| {
-                    ui.label(
-                        egui::RichText::new("No findings match the filter.")
-                            .size(11.0)
-                            .color(TEXT_DIM),
-                    );
-                    if button(ui, "Clear filter", Btn::Quiet).clicked() {
-                        self.finding_filter = None;
-                        self.finding_search.clear();
-                        self.selected_finding = None;
-                        self.detail_born = None;
-                    }
-                });
-                ui.add_space(10.0);
-            }
-        });
-    }
-
-    fn draw_finding_detail(&mut self, ui: &mut egui::Ui, finding: &gridloom_core::domain::Finding) {
-        let born = self.detail_born.unwrap_or_else(now);
-        let t = ease_out(now().duration_since(born).as_secs_f32() / 0.18);
-        egui::Frame::new()
-            .fill(BG_CARD)
-            .stroke(stroke(1.0, ACCENT_BORDER))
-            .corner_radius(10)
-            .inner_margin(egui::Margin::same(16))
-            .show(ui, |ui| {
-                ui.set_opacity(t);
-                ui.add_space((1.0 - t) * 6.0);
-                ui.set_width(ui.available_width());
-                ui.horizontal(|ui| {
-                    egui::Frame::new()
-                        .fill(mix(BG_CARD, severity_color(finding.severity), 0.20))
-                        .corner_radius(6)
-                        .inner_margin(egui::Margin::symmetric(9, 4))
-                        .show(ui, |ui| {
-                            ui.label(
-                                egui::RichText::new(severity_label(finding.severity))
-                                    .strong()
-                                    .size(10.0)
-                                    .color(severity_color(finding.severity)),
-                            );
-                        });
-                    ui.add_space(8.0);
-                    elided_label(
-                        ui,
-                        &finding.rule_id,
-                        font_mono_strong(12.5),
-                        TEXT,
-                        (ui.available_width() - 40.0).max(80.0),
-                    );
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if icon_button(ui, Glyph::X, "Close finding", false, BG_CARD).clicked() {
-                            self.selected_finding = None;
-                            self.detail_born = None;
-                        }
-                    });
-                });
-                ui.add_space(8.0);
-                ui.label(
-                    egui::RichText::new(format!(
-                        "{} \u{00B7} {}",
-                        category_label(finding.category),
-                        confidence_label(finding.confidence)
-                    ))
-                    .small()
-                    .color(TEXT_SOFT),
-                );
-                ui.add_space(2.0);
-                ui.add(
-                    egui::Label::new(
-                        egui::RichText::new(format_location(finding.location.as_ref()))
-                            .small()
-                            .monospace()
-                            .color(TEXT_SOFT),
-                    )
-                    .wrap_mode(egui::TextWrapMode::Wrap),
-                );
-                ui.add_space(12.0);
-                detail_section(ui, "Evidence", &finding.evidence);
-                detail_section(ui, "Explanation", &finding.explanation);
-                detail_section(ui, "Why it matters", &finding.why_it_matters);
-                detail_section(ui, "Recommendation", &finding.recommendation);
-                if !finding.limitations.is_empty() {
-                    detail_section(ui, "Limitations", &finding.limitations.join("; "));
-                }
-            });
-    }
-
-    // Dependencies --------------------------------------------------------------
-
-    fn draw_dependencies(&mut self, ui: &mut egui::Ui) {
-        if !self.report_gate(ui) {
-            return;
-        }
-        let Some(summary) = self.dependency.clone() else {
-            card(ui, egui::Margin::same(16), |ui| {
-                ui.label(
-                    egui::RichText::new("No dependency table is available for this report.")
-                        .color(TEXT_DIM),
-                );
-            });
-            return;
-        };
-
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
-            if chip(
-                ui,
-                "All",
-                summary.rows.len(),
-                self.dep_filter.is_none(),
-                None,
-            )
-            .clicked()
-            {
-                self.dep_filter = None;
-            }
-            for resolution in [
-                Resolution::Resolved,
-                Resolution::Ambiguous,
-                Resolution::Unresolved,
-            ] {
-                let count = summary
-                    .rows
-                    .iter()
-                    .filter(|row| row.resolution == resolution)
-                    .count();
-                let selected = self.dep_filter == Some(resolution);
-                if chip(
-                    ui,
-                    resolution_label(resolution),
-                    count,
-                    selected,
-                    Some(resolution_color(resolution)),
-                )
-                .clicked()
-                {
-                    self.dep_filter = if selected { None } else { Some(resolution) };
-                }
-            }
-        });
-        ui.add_space(8.0);
-        ui.label(
-            egui::RichText::new(format!(
-                "{} rows \u{00B7} {} formula-reference edges{}{}",
-                format_count_usize(summary.rows.len()),
-                format_count_usize(summary.formula_edges_total),
-                if summary.truncated {
-                    " \u{00B7} table truncated"
-                } else {
-                    ""
-                },
-                if summary.graph_truncated {
-                    " \u{00B7} graph truncated"
-                } else {
-                    ""
-                },
-            ))
-            .small()
-            .color(TEXT_DIM),
-        );
-        ui.add_space(10.0);
-
-        let shown: Vec<&gridloom_core::dependencies::DependencyRow> = summary
-            .rows
-            .iter()
-            .filter(|row| self.dep_filter.is_none_or(|f| row.resolution == f))
-            .collect();
-
-        card(ui, egui::Margin::symmetric(10, 8), |ui| {
-            ui.set_width(ui.available_width());
-            let width = ui.available_width();
-            let widths = solve_columns(
-                width - 20.0,
-                &[
-                    (130.0, 1.4, false),
-                    (104.0, 0.0, true),
-                    (118.0, 0.0, true),
-                    (160.0, 2.2, false),
-                    (118.0, 0.0, true),
-                    (52.0, 0.0, true),
-                ],
-            );
-            table_header(
-                ui,
-                width,
-                &[
-                    "Source workbook",
-                    "Source sheet",
-                    "Target kind",
-                    "Target",
-                    "Resolution",
-                    "Refs",
-                ],
-                &widths,
-                &[false, false, false, false, false, true],
-            );
-            ui.add_space(4.0);
-            let max_h = (ui.available_height() - 4.0).max(120.0);
-            egui::ScrollArea::vertical()
-                .auto_shrink(false)
-                .max_height(max_h)
-                .id_salt("dependencies-rows")
-                .show_rows(ui, 30.0, shown.len(), |ui, range| {
-                    for index in range {
-                        let row = shown[index];
-                        let (rect, response) =
-                            ui.allocate_exact_size(egui::vec2(width, 30.0), egui::Sense::hover());
-                        let hover_t = ui.ctx().animate_bool_with_time(
-                            response.id.with(("dep-hover", index)),
-                            response.hovered(),
-                            0.10,
-                        );
-                        let painter = ui.painter();
-                        if hover_t > 0.01 {
-                            painter.rect_filled(
-                                rect.expand2(egui::vec2(0.0, -1.0)),
-                                5,
-                                mix(egui::Color32::TRANSPARENT, BG_RAISED, hover_t),
-                            );
-                        }
-                        let cy = rect.center().y;
-                        let font = egui::FontId::proportional(11.5);
-                        let mut x = rect.left() + 10.0;
-                        cell_text(
-                            painter,
-                            x,
-                            cy,
-                            &row.source_workbook,
-                            font.clone(),
-                            TEXT,
-                            widths[0] - 12.0,
-                            false,
-                        );
-                        x += widths[0];
-                        cell_text(
-                            painter,
-                            x,
-                            cy,
-                            row.source_sheet.as_deref().unwrap_or("-"),
-                            font.clone(),
-                            TEXT_DIM,
-                            widths[1] - 12.0,
-                            false,
-                        );
-                        x += widths[1];
-                        cell_text(
-                            painter,
-                            x,
-                            cy,
-                            dependency_target_kind_label(row.target_kind),
-                            font.clone(),
-                            TEXT_DIM,
-                            widths[2] - 12.0,
-                            false,
-                        );
-                        x += widths[2];
-                        cell_text(
-                            painter,
-                            x,
-                            cy,
-                            &row.target_label,
-                            font.clone(),
-                            TEXT,
-                            widths[3] - 12.0,
-                            false,
-                        );
-                        x += widths[3];
-                        painter.circle_filled(
-                            egui::pos2(x + 4.0, cy),
-                            4.0,
-                            resolution_color(row.resolution),
-                        );
-                        cell_text(
-                            painter,
-                            x + 14.0,
-                            cy,
-                            resolution_label(row.resolution),
-                            font.clone(),
-                            resolution_color(row.resolution),
-                            widths[4] - 20.0,
-                            false,
-                        );
-                        x += widths[4];
-                        cell_text(
-                            painter,
-                            x + widths[5] - 6.0,
-                            cy,
-                            &format_count_usize(row.reference_count),
-                            font,
-                            TEXT,
-                            widths[5] - 12.0,
-                            true,
-                        );
-                        painter.line_segment(
-                            [
-                                egui::pos2(rect.left() + 10.0, rect.bottom()),
-                                egui::pos2(rect.right() - 10.0, rect.bottom()),
-                            ],
-                            stroke(1.0, STROKE),
-                        );
-                        response.on_hover_text(format!(
-                            "{}\n{}",
-                            row.source_workbook, row.target_label
-                        ));
-                    }
-                });
-            if shown.is_empty() {
-                ui.add_space(10.0);
-                ui.vertical_centered(|ui| {
-                    ui.label(
-                        egui::RichText::new(if summary.rows.is_empty() {
-                            "No dependency rows were recorded for this scan."
-                        } else {
-                            "No rows match the filter."
-                        })
-                        .size(11.0)
-                        .color(TEXT_DIM),
-                    );
-                    if self.dep_filter.is_some() && button(ui, "Clear filter", Btn::Quiet).clicked()
-                    {
-                        self.dep_filter = None;
-                    }
-                });
-                ui.add_space(10.0);
-            }
-        });
-    }
-
-    // Settings ------------------------------------------------------------------
 
     fn draw_settings(&mut self, ui: &mut egui::Ui) {
         ui.label(

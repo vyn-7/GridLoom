@@ -3,8 +3,7 @@
 //! workbook content. Untrusted workbook strings are always rendered as literal
 //! text by the egui UI.
 use chrono::{Local, TimeZone};
-use gridloom_core::dependencies::DependencyTargetKind;
-use gridloom_core::domain::{FileStatus, FindingCategory, FindingLocation, Severity};
+use gridloom_core::domain::{FileStatus, Severity};
 use gridloom_core::persistence::RunStatus;
 use gridloom_core::workbook::SourceFormat;
 
@@ -137,58 +136,6 @@ pub fn severity_label(severity: Severity) -> &'static str {
         Severity::Medium => "Medium",
         Severity::Low => "Low",
         Severity::Info => "Info",
-    }
-}
-
-pub fn category_label(category: FindingCategory) -> &'static str {
-    match category {
-        FindingCategory::File => "File",
-        FindingCategory::Sheet => "Sheet",
-        FindingCategory::Formula => "Formula",
-        FindingCategory::Link => "External link",
-        FindingCategory::Vba => "VBA",
-        FindingCategory::Analysis => "Analysis coverage",
-    }
-}
-
-pub fn confidence_label(confidence: gridloom_core::domain::Confidence) -> &'static str {
-    match confidence {
-        gridloom_core::domain::Confidence::Confirmed => "Confirmed",
-        gridloom_core::domain::Confidence::High => "High confidence",
-        gridloom_core::domain::Confidence::Medium => "Medium confidence",
-        gridloom_core::domain::Confidence::Low => "Low confidence",
-    }
-}
-
-pub fn format_location(location: Option<&FindingLocation>) -> String {
-    let Some(location) = location else {
-        return "No specific location recorded".to_string();
-    };
-    let mut parts = Vec::new();
-    if let Some(sheet) = &location.sheet {
-        parts.push(format!("Sheet: {sheet}"));
-    }
-    if let Some(cell) = &location.cell {
-        parts.push(format!("Cell: {cell}"));
-    }
-    if let Some(module) = &location.module {
-        parts.push(format!("Module: {module}"));
-    }
-    if parts.is_empty() {
-        "No specific location recorded".to_string()
-    } else {
-        parts.join(" · ")
-    }
-}
-
-pub fn dependency_target_kind_label(kind: DependencyTargetKind) -> &'static str {
-    match kind {
-        DependencyTargetKind::Sheet => "Sheet",
-        DependencyTargetKind::SheetRange => "3-D sheet range",
-        DependencyTargetKind::DefinedName => "Defined name",
-        DependencyTargetKind::ExternalWorkbook => "External workbook",
-        DependencyTargetKind::Table => "Table",
-        DependencyTargetKind::Unresolved => "Unresolved",
     }
 }
 
