@@ -170,6 +170,11 @@ This file records substantial AI assistance on GridLoom for CS50x disclosure and
 - **AI-produced:** the editor gained find-in-sheet: a Find button in the tab row opens a query box; matching is case-insensitive against both the displayed value and a formula's source text; Enter jumps to the next match after the selection (wrapping), the grid scrolls the match into view, every matching cell carries a quiet amber highlight distinct from the selection, and a "match N of M" counter tracks the position. Escape closes the box and clears highlights.
 - **Recorded verification:** `cargo fmt`, `cargo clippy` with no warnings, 130 workspace tests passing, and a scripted desktop run confirming the find box opens, accepts a query, and the counter/matches state updates.
 
+### 2026-12-21: workbook detail card redesign
+
+- **AI-produced:** the card now reads as a designed summary instead of a log. The header pairs the 14px file name with a soft tone-filled status pill and one quiet fact line. Actions moved above the fold. Sections carry bold headers with counts - Issues (count colored by worst severity, findings as severity-word + mono location + explanation + why-it-matters), Sheets (chips with formula counts and hidden state), Scan notes (coverage sentences stripped of rule-code prefixes and project-wide file counts), Connections (a colored all-found/N-not-found verdict then the list). The copy-limitation sentence left the card: it is disclosed where the copy is actually made (editor toolbar and save flow). Defined names and macro modules folded into one quiet inventory line.
+- **Recorded verification:** `cargo fmt`, `cargo clippy` with no warnings, 130 workspace tests passing, and a live run of the workbooks section with the card open.
+
 ## What the student should be able to explain
 
 - Why workbook bytes are treated as untrusted and how the parser caps and isolation work.

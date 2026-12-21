@@ -1599,15 +1599,14 @@ fn build_workbook_detail(report: &ScanReport, path: &str) -> Option<WorkbookDeta
         let coverage: Vec<String> = file
             .coverage
             .iter()
-            .map(|note| match note.count {
-                Some(count) => format!(
-                    "{}: {} ({} file{})",
-                    note.code,
-                    note.message,
-                    format_count_usize(count),
-                    if count == 1 { "" } else { "s" }
-                ),
-                None => format!("{}: {}", note.code, note.message),
+            .map(|note| {
+                // Plain sentences only: the rule code and the project-wide
+                // file count belong to the report, not to this file's card.
+                let mut text = note.message.trim().to_string();
+                if let Some(stripped) = text.strip_suffix('.') {
+                    text = stripped.to_string();
+                }
+                text
             })
             .collect();
         let repairable =
@@ -2807,6 +2806,11 @@ impl GridLoomApp {
                 .selected
                 .map(|(r, c)| format!("{}{}", column_letter(c), r + 1))
                 .unwrap_or_else(|| "\u{2013}".to_string());
+            ui.label(
+                egui::RichText::new("fx")
+                    .font(font_italic(11.0))
+                    .color(TEXT_SOFT),
+            );
             egui::Frame::new()
                 .fill(BG_SUNK)
                 .stroke(stroke(1.0, STROKE_STRONG))
@@ -2928,21 +2932,26 @@ impl GridLoomApp {
             .show(ui, |ui| {
                 let header_h = 20.0;
                 let row_w = 40.0;
-                // Column headers
+                // Column headers: the selected cell's column lights up.
+                let sel_col = selected.map(|(_, c)| c);
                 ui.horizontal(|ui| {
                     ui.allocate_exact_size(egui::vec2(row_w, header_h), egui::Sense::hover());
                     for c in 0..cols {
                         let label = column_letter(c);
+                        let active = sel_col == Some(c);
                         let (rect, _) = ui.allocate_exact_size(
                             egui::vec2(cell_w, header_h),
                             egui::Sense::hover(),
                         );
+                        if active {
+                            ui.painter().rect_filled(rect, 4, ACCENT_SOFT);
+                        }
                         ui.painter().text(
                             rect.center(),
                             egui::Align2::CENTER_CENTER,
                             label,
                             egui::FontId::proportional(10.0),
-                            TEXT_SOFT,
+                            if active { ACCENT_INK } else { TEXT_SOFT },
                         );
                     }
                 });
@@ -2956,12 +2965,16 @@ impl GridLoomApp {
                                     egui::vec2(row_w, cell_h),
                                     egui::Sense::hover(),
                                 );
+                                let row_active = selected.map(|(sr, _)| sr) == Some(r);
+                                if row_active {
+                                    ui.painter().rect_filled(head_rect, 4, ACCENT_SOFT);
+                                }
                                 ui.painter().text(
                                     head_rect.center(),
                                     egui::Align2::CENTER_CENTER,
                                     format!("{}", r + 1),
                                     egui::FontId::proportional(10.0),
-                                    TEXT_SOFT,
+                                    if row_active { ACCENT_INK } else { TEXT_SOFT },
                                 );
                                 for c in 0..cols {
                                     let (rect, response) = ui.allocate_exact_size(
@@ -4727,55 +4740,72 @@ impl GridLoomApp {
             return;
         };
         ui.add_space(10.0);
-        card(ui, egui::Margin::same(12), |ui| {
+        card(ui, egui::Margin::same(14), |ui| {
             ui.set_width(ui.available_width());
+
+            // Header: name, then one quiet fact line. The state pill carries
+            // the tone; the facts stay out of its way.
             ui.horizontal(|ui| {
-                ui.label(
-                    egui::RichText::new(
-                        detail
-                            .relative_path
-                            .rsplit('/')
-                            .next()
-                            .unwrap_or(&detail.relative_path),
-                    )
-                    .strong()
-                    .size(13.0)
-                    .color(TEXT),
-                );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.vertical(|ui| {
+                    ui.label(
+                        egui::RichText::new(
+                            detail
+                                .relative_path
+                                .rsplit('/')
+                                .next()
+                                .unwrap_or(&detail.relative_path),
+                        )
+                        .strong()
+                        .size(14.0)
+                        .color(TEXT),
+                    );
+                    ui.add_space(3.0);
+                    ui.horizontal(|ui| {
+                        // State pill: soft tone fill, tone text.
+                        let pill_fill = detail.status_color.gamma_multiply(0.18);
+                        let pill = egui::Frame::new()
+                            .fill(pill_fill)
+                            .corner_radius(7)
+                            .inner_margin(egui::Margin::symmetric(8, 2))
+                            .show(ui, |ui| {
+                                ui.label(
+                                    egui::RichText::new(detail.status_label)
+                                        .strong()
+                                        .size(10.5)
+                                        .color(detail.status_color),
+                                );
+                            });
+                        let _ = pill;
+                        ui.label(
+                            egui::RichText::new(detail.format_label)
+                                .size(10.5)
+                                .color(TEXT_DIM),
+                        );
+                        ui.label(
+                            egui::RichText::new(format_bytes(detail.size_bytes))
+                                .size(10.5)
+                                .color(TEXT_DIM),
+                        );
+                        if let Some(modified) =
+                            detail.modified_unix.map(|v| format_timestamp(Some(v)))
+                        {
+                            ui.label(
+                                egui::RichText::new(format!("modified {}", modified))
+                                    .size(10.5)
+                                    .color(TEXT_DIM),
+                            );
+                        }
+                    });
+                });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
                     if button(ui, "Close", Btn::Quiet).clicked() {
                         self.selected_workbook = None;
                     }
                 });
             });
-            ui.add_space(6.0);
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing.y = 4.0;
-                status_dot(ui, detail.status_color, 4.0);
-                ui.label(
-                    egui::RichText::new(detail.status_label)
-                        .size(11.0)
-                        .color(detail.status_color),
-                );
-                ui.label(
-                    egui::RichText::new(format!("· {}", detail.format_label))
-                        .size(11.0)
-                        .color(TEXT_DIM),
-                );
-                ui.label(
-                    egui::RichText::new(format!("· {}", format_bytes(detail.size_bytes)))
-                        .size(11.0)
-                        .color(TEXT_DIM),
-                );
-                if let Some(modified) = detail.modified_unix.map(|v| format_timestamp(Some(v))) {
-                    ui.label(
-                        egui::RichText::new(format!("· modified {}", modified))
-                            .size(11.0)
-                            .color(TEXT_DIM),
-                    );
-                }
-            });
-            ui.add_space(8.0);
+
+            // Actions live here, above the fold, where the eye lands first.
+            ui.add_space(10.0);
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
                 if detail.editable {
@@ -4790,32 +4820,21 @@ impl GridLoomApp {
                 if detail.repairable
                     && button_icon(ui, "Repair a copy", Btn::Secondary, Glyph::Wrench, 0.0)
                         .clicked()
-                    {
-                        self.repair_workbook_copy_flow(project.id, &path);
-                    }
+                {
+                    self.repair_workbook_copy_flow(project.id, &path);
+                }
                 if button_icon(ui, "Open with…", Btn::Secondary, Glyph::Folder, 0.0).clicked() {
                     let has_macros = detail.vba_modules.unwrap_or(0) > 0;
                     if detail.repairable || has_macros {
                         self.open_external_confirm = Some((project.id, path.clone()));
-                    } else if let Err(message) =
-                        self.open_external_file(project.id, &path)
-                    {
+                    } else if let Err(message) = self.open_external_file(project.id, &path) {
                         self.push_toast(message, Tone::Error);
                     }
                 }
-                if detail.editable && detail.repairable {
-                    ui.label(
-                        egui::RichText::new(
-                            "Copies keep values and formulas; styles, charts, and macros are not carried over.",
-                        )
-            .italics()
-                        .size(10.0)
-                        .color(TEXT_SOFT),
-                    );
-                }
             });
+
             if let Some((title, message)) = &detail.error {
-                ui.add_space(6.0);
+                ui.add_space(10.0);
                 egui::Frame::new()
                     .fill(DANGER_BG)
                     .stroke(stroke(1.0, DANGER))
@@ -4831,78 +4850,49 @@ impl GridLoomApp {
                         ui.label(egui::RichText::new(message).size(11.0).color(TEXT_DIM));
                     });
             }
-            if !detail.sheets.is_empty() {
-                ui.add_space(8.0);
-                ui.label(egui::RichText::new("Sheets").strong().size(11.0));
-                ui.add_space(4.0);
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
-                    for (name, vis, formulas) in &detail.sheets {
-                        let label = if *formulas > 0 {
-                            format!("{} · {} formulas", name, format_count_usize(*formulas))
-                        } else {
-                            name.clone()
-                        };
-                        let response = chip(ui, &label, 0, false, None);
-                        let _ = response;
-                        if vis != "visible" {
-                            ui.label(
-                                egui::RichText::new(format!("({})", vis))
-                                    .size(9.5)
-                                    .color(TEXT_SOFT),
-                            );
-                        }
-                    }
-                });
-            }
-            if detail.defined_names > 0 {
-                ui.label(
-                    egui::RichText::new(format!(
-                        "· {} defined name{}",
-                        format_count_usize(detail.defined_names),
-                        if detail.defined_names == 1 { "" } else { "s" }
-                    ))
-                    .size(10.5)
-                    .color(TEXT_DIM),
-                );
-            }
-            if let Some(modules) = detail.vba_modules {
-                ui.label(
-                    egui::RichText::new(format!(
-                        "· {} VBA module{}",
-                        format_count_usize(modules),
-                        if modules == 1 { "" } else { "s" }
-                    ))
-                    .size(10.5)
-                    .color(TEXT_DIM),
-                );
-            }
-            if !detail.coverage.is_empty() {
-                ui.add_space(8.0);
-                ui.label(egui::RichText::new("Coverage").strong().size(11.0));
-                ui.add_space(4.0);
-                for line in &detail.coverage {
-                    ui.label(egui::RichText::new(line).size(10.5).color(TEXT_DIM));
-                }
-            }
 
-            // The findings that belong to this workbook, in place: the user
-            // reads what was flagged without leaving the file they are on.
+            // Issues: the part the user came for. Count in the header, one
+            // compact block per finding - severity, where, what, so what.
             let file_findings: Vec<&gridloom_core::domain::Finding> = report
                 .findings
                 .iter()
                 .filter(|f| f.relative_path.as_deref() == Some(path.as_str()))
                 .collect();
-            ui.add_space(10.0);
-            ui.label(
-                egui::RichText::new(format!(
-                    "Issues found here ({})",
-                    format_count_usize(file_findings.len())
-                ))
-                .strong()
-                .size(11.0),
-            );
-            ui.add_space(4.0);
+            ui.add_space(14.0);
+            let issue_count = file_findings.len();
+            let worst = file_findings
+                .iter()
+                .map(|f| f.severity)
+                .max_by_key(|s| match s {
+                    gridloom_core::domain::Severity::Critical => 5,
+                    gridloom_core::domain::Severity::High => 4,
+                    gridloom_core::domain::Severity::Medium => 3,
+                    gridloom_core::domain::Severity::Low => 2,
+                    gridloom_core::domain::Severity::Info => 1,
+                });
+            ui.horizontal(|ui| {
+                ui.label(
+                    egui::RichText::new("Issues")
+                        .strong()
+                        .size(11.5)
+                        .color(TEXT),
+                );
+                ui.label(
+                    egui::RichText::new(if issue_count == 0 {
+                        "none".to_string()
+                    } else {
+                        format_count_usize(issue_count)
+                    })
+                    .strong()
+                    .size(11.5)
+                    .color(match (issue_count, worst) {
+                        (0, _) => ACCENT_INK,
+                        (_, Some(sev)) => severity_color(sev),
+                        _ => TEXT,
+                    }),
+                );
+            });
+            ui.add_space(6.0);
             if file_findings.is_empty() {
                 ui.label(
                     egui::RichText::new(
@@ -4913,8 +4903,6 @@ impl GridLoomApp {
                 );
             } else {
                 for finding in &file_findings {
-                    ui.add_space(6.0);
-                    // One line a normal user can act on: where, what, why.
                     let mut where_text = String::new();
                     if let Some(loc) = &finding.location {
                         if let Some(sheet) = &loc.sheet {
@@ -4924,15 +4912,28 @@ impl GridLoomApp {
                             where_text.push_str(&format!("!{cell}"));
                         }
                     }
-                    let headline = if where_text.is_empty() {
-                        finding.explanation.clone()
-                    } else {
-                        format!("{} - {}", where_text, finding.explanation)
-                    };
+                    ui.add_space(6.0);
                     ui.horizontal(|ui| {
-                        status_dot(ui, severity_color(finding.severity), 4.0);
-                        ui.label(egui::RichText::new(headline).size(11.0).color(TEXT));
+                        status_dot(ui, severity_color(finding.severity), 5.0);
+                        ui.label(
+                            egui::RichText::new(severity_label(finding.severity))
+                                .strong()
+                                .size(10.5)
+                                .color(severity_color(finding.severity)),
+                        );
+                        if !where_text.is_empty() {
+                            ui.label(
+                                egui::RichText::new(where_text)
+                                    .font(font_mono(10.0))
+                                    .color(TEXT),
+                            );
+                        }
                     });
+                    ui.label(
+                        egui::RichText::new(&finding.explanation)
+                            .size(11.0)
+                            .color(TEXT),
+                    );
                     if finding.explanation != finding.why_it_matters {
                         ui.label(
                             egui::RichText::new(&finding.why_it_matters)
@@ -4943,8 +4944,94 @@ impl GridLoomApp {
                 }
             }
 
-            // Outbound and inbound references, one line each: what this file
-            // depends on, and what depends on it.
+            // Sheets: chips with formula counts; hidden sheets say so.
+            if !detail.sheets.is_empty() {
+                ui.add_space(14.0);
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new("Sheets")
+                            .strong()
+                            .size(11.5)
+                            .color(TEXT),
+                    );
+                    ui.label(
+                        egui::RichText::new(format_count_usize(detail.sheets.len()))
+                            .strong()
+                            .size(11.5)
+                            .color(ACCENT_INK),
+                    );
+                });
+                ui.add_space(6.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+                    for (name, vis, formulas) in &detail.sheets {
+                        let mut label = name.clone();
+                        if *formulas > 0 {
+                            label.push_str(&format!(
+                                " · {} formulas",
+                                format_count_usize(*formulas)
+                            ));
+                        }
+                        if vis != "visible" {
+                            label.push_str(&format!(" · {vis}"));
+                        }
+                        chip(ui, &label, 0, false, None);
+                    }
+                });
+            }
+
+            // Extra inventory facts fold into one quiet line.
+            let mut extras: Vec<String> = Vec::new();
+            if detail.defined_names > 0 {
+                extras.push(format!(
+                    "{} defined name{}",
+                    format_count_usize(detail.defined_names),
+                    if detail.defined_names == 1 { "" } else { "s" }
+                ));
+            }
+            if let Some(modules) = detail.vba_modules.filter(|m| *m > 0) {
+                extras.push(format!(
+                    "{} macro module{}",
+                    format_count_usize(modules),
+                    if modules == 1 { "" } else { "s" }
+                ));
+            }
+            if !extras.is_empty() {
+                ui.add_space(6.0);
+                ui.label(
+                    egui::RichText::new(extras.join(" · "))
+                        .size(10.5)
+                        .color(TEXT_DIM),
+                );
+            }
+
+            // Scan notes: the coverage sentences, minus the rule-code jargon.
+            if !detail.coverage.is_empty() {
+                ui.add_space(14.0);
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new("Scan notes")
+                            .strong()
+                            .size(11.5)
+                            .color(TEXT),
+                    );
+                    ui.label(
+                        egui::RichText::new(format_count_usize(detail.coverage.len()))
+                            .strong()
+                            .size(11.5)
+                            .color(WARNING_TEXT),
+                    );
+                });
+                ui.add_space(6.0);
+                for line in &detail.coverage {
+                    ui.horizontal(|ui| {
+                        status_dot(ui, WARNING_TEXT, 4.0);
+                        ui.label(egui::RichText::new(line).size(10.5).color(TEXT_DIM));
+                    });
+                }
+            }
+
+            // Connections: a one-line verdict first, then the file list.
             let mut links_out: Vec<&gridloom_core::domain::GraphEdge> = Vec::new();
             let mut links_in: Vec<&gridloom_core::domain::GraphEdge> = Vec::new();
             for edge in &report.graph.edges {
@@ -4956,17 +5043,49 @@ impl GridLoomApp {
                 }
             }
             if !links_out.is_empty() || !links_in.is_empty() {
-                ui.add_space(10.0);
-                ui.label(egui::RichText::new("Connections").strong().size(11.0));
-                ui.add_space(2.0);
-                ui.label(
-                    egui::RichText::new(
-                        "Files this workbook points at, or files that point at it. NOT FOUND means a formula looks for something that is not there.",
-                    )
-                    .size(10.5)
-                    .color(TEXT_DIM),
-                );
-                ui.add_space(4.0);
+                let total = links_out.len() + links_in.len();
+                let unresolved = links_out
+                    .iter()
+                    .chain(links_in.iter())
+                    .filter(|e| e.resolution == gridloom_core::domain::Resolution::Unresolved)
+                    .count();
+                ui.add_space(14.0);
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new("Connections")
+                            .strong()
+                            .size(11.5)
+                            .color(TEXT),
+                    );
+                    ui.label(
+                        egui::RichText::new(format_count_usize(total))
+                            .strong()
+                            .size(11.5)
+                            .color(if unresolved > 0 {
+                                DANGER_TEXT
+                            } else {
+                                ACCENT_INK
+                            }),
+                    );
+                    ui.label(
+                        egui::RichText::new(if unresolved > 0 {
+                            format!(
+                                "{} of {} point at files that were not found",
+                                format_count_usize(unresolved),
+                                format_count_usize(total)
+                            )
+                        } else {
+                            "all found".to_string()
+                        })
+                        .size(10.5)
+                        .color(if unresolved > 0 {
+                            DANGER_TEXT
+                        } else {
+                            TEXT_DIM
+                        }),
+                    );
+                });
+                ui.add_space(6.0);
                 for edge in links_out.iter().chain(links_in.iter()).take(12) {
                     let (direction, other) = if edge.source == *path {
                         ("Points at", edge.target.clone())
@@ -4975,9 +5094,7 @@ impl GridLoomApp {
                     };
                     let state = match edge.resolution {
                         gridloom_core::domain::Resolution::Resolved => "found",
-                        gridloom_core::domain::Resolution::Ambiguous => {
-                            "found, more than one match"
-                        }
+                        gridloom_core::domain::Resolution::Ambiguous => "more than one match",
                         gridloom_core::domain::Resolution::Unresolved => "NOT FOUND",
                     };
                     ui.horizontal(|ui| {
@@ -4991,11 +5108,8 @@ impl GridLoomApp {
                     });
                 }
             }
-            ui.add_space(4.0);
         });
     }
-
-    // Findings ------------------------------------------------------------------
 
     fn draw_settings(&mut self, ui: &mut egui::Ui) {
         ui.label(
