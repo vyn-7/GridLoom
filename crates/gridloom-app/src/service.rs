@@ -331,6 +331,17 @@ impl AppState {
             .map_err(|e| AppError::new("read_failed", e.to_string()))
     }
 
+    /// Canonical project root, used for copy-destination containment checks.
+    fn project_root(&self, project_id: i64) -> Result<PathBuf, AppError> {
+        let summary = self.get_project(project_id)?;
+        validate_root_path(&summary.root_path).map_err(|_| {
+            AppError::new(
+                "invalid_root",
+                "The project folder is no longer accessible. Restore the folder or create a new project.",
+            )
+        })
+    }
+
     /// Save an edited grid as a NEW `.xlsx` file at `destination`. The
     /// source workbook is never modified; an existing destination needs
     /// `overwrite = true` (the UI asks for confirmation first).
@@ -343,7 +354,8 @@ impl AppState {
         overwrite: bool,
     ) -> Result<PathBuf, AppError> {
         let source = self.resolve_project_file(project_id, relative_path)?;
-        let dest = validate_copy_destination(&source, destination, overwrite)?;
+        let project_root = self.project_root(project_id)?;
+        let dest = validate_copy_destination(&source, &project_root, destination, overwrite)?;
         write_workbook_copy(grid, &dest, overwrite).map_err(map_edit_error)?;
         Ok(dest)
     }
@@ -359,7 +371,8 @@ impl AppState {
         overwrite: bool,
     ) -> Result<RepairReport, AppError> {
         let source = self.resolve_project_file(project_id, relative_path)?;
-        let dest = validate_copy_destination(&source, destination, overwrite)?;
+        let project_root = self.project_root(project_id)?;
+        let dest = validate_copy_destination(&source, &project_root, destination, overwrite)?;
         core_repair(&source, &dest, &self.limits.analysis, overwrite).map_err(map_repair_error)
     }
 
@@ -568,6 +581,7 @@ fn run_scan_worker(
 /// Returns the destination with a canonical parent directory.
 fn validate_copy_destination(
     source: &Path,
+    project_root: &Path,
     destination: &Path,
     overwrite: bool,
 ) -> Result<PathBuf, AppError> {
@@ -607,6 +621,20 @@ fn validate_copy_destination(
             "destination_exists",
             "That file already exists. Choose a different name or confirm replacing it.",
         ));
+    }
+    // The project's source folder is read-only territory: a copy landing
+    // beside the sources would pollute future scans and edge toward
+    // modifying the corpus. Only the source file itself is compared above.
+    if let Ok(root) = fs::canonicalize(project_root) {
+        let inside_root = dest.starts_with(&root)
+            || fs::canonicalize(&dest)
+                .map(|c| c.starts_with(&root))
+                .unwrap_or(false);
+        if inside_root {
+            return Err(invalid(
+                "Choose a folder outside the project. The project folder is never written.",
+            ));
+        }
     }
     Ok(dest)
 }

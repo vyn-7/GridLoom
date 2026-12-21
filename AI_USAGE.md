@@ -115,6 +115,15 @@ This file records substantial AI assistance on GridLoom for CS50x disclosure and
 - **AI-produced:** input placeholder text was raised back to the secondary ink color after an earlier pass made it too faint, and the batch-repair action moved from inside the workbooks table into the section header row, where it cannot disturb the table header or rows.
 - **Recorded verification:** `cargo fmt`, `cargo clippy` with no warnings, 130 workspace tests passing, and a scripted desktop run confirming the padded titlebar, working round-control hover, and the workbooks header rendering without the button when no damaged files exist.
 
+### 2026-12-21: duplicate-summary removal, hover-state fixes, titlebar hardening
+
+- **AI-produced:** the Overview now has one summary. The partial-scan ribbon, the run-status line, and the four clickable stat tiles were removed because the two evidence bar cards below already carry the same counts with their own actions. Severity legends keep zero-count severities visible ("Critical 0" dimmed) so absence reads as a counted state, never a missing row.
+- **AI-produced (hover collisions):** the library row hover state no longer includes pixels owned by the delete control (one pointer, one highlight), the hover fill is inset 3px from the sidebar edges so it cannot touch the panel border, the row tooltip is registered every frame instead of only on click frames, and sidebar text dropped a step (name 11.5, path and meta 9.5 mono/proportional) with line positions kept collision-free inside the 56px row.
+- **AI-produced (titlebar):** the band is an exact 38px with content placed by explicit rects (flow layout inside the panel clipped the 26px controls; the brand, drag region and three circle controls are positioned absolutely). Controls sit 8px from the right edge, matching the vertical padding family. The wordmark colors "Grid" in accent green. The titlebar no longer repeats the project or section name shown in the workspace.
+- **AI-produced (navigation):** double-clicking an editable workbooks row opens the live editor directly; the row tooltip says so.
+- **AI-produced (copy destination guard, SECURITY.md trigger):** save-copy and repair-copy destinations are rejected when they resolve inside the project root - a stray repaired copy had been written into the fixture corpus during testing and polluted the scan counts, which is exactly the "project folder is never written" defect. The two repair choices stay: a fresh named copy, or replacing a previously created repaired copy after the overwrite confirmation. Overwriting the source workbook itself is not offered; the security contract forbids modifying sources.
+- **Recorded verification:** `cargo fmt`, `cargo clippy` with no warnings, 130 workspace tests passing, and scripted desktop runs of the padded titlebar (brand centered, circles at the balanced inset), the bars-only Overview with the zero-count legend, and the workbooks header rendering without the repair button when nothing is damaged.
+
 ## What the student should be able to explain
 
 - Why workbook bytes are treated as untrusted and how the parser caps and isolation work.

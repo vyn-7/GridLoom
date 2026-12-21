@@ -844,6 +844,7 @@ struct WbRow {
     sheets: String,
     formulas: String,
     size: String,
+    editable: bool,
 }
 
 /// Display-ready workbook facts for the detail panel, copied out of the
@@ -1375,11 +1376,11 @@ impl eframe::App for GridLoomApp {
         }
 
         egui::TopBottomPanel::top("titlebar")
+            .exact_height(38.0)
             .frame(
                 egui::Frame::new()
                     .fill(TITLEBAR)
-                    .stroke(stroke(1.0, STROKE))
-                    .inner_margin(egui::Margin::symmetric(14, 9)),
+                    .stroke(stroke(1.0, STROKE)),
             )
             .show(ctx, |ui| self.draw_titlebar(ui));
 
@@ -1691,8 +1692,8 @@ fn button_impl(
 /// One window-control button in the custom titlebar (34x30, hover fill,
 /// danger fill for close). Compact on purpose: three controls plus the inset
 /// stay well inside the window edge.
-fn titlebar_button(ui: &mut egui::Ui, glyph: Glyph, danger: bool) -> bool {
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(30.0, 30.0), egui::Sense::click());
+fn titlebar_button_at(ui: &mut egui::Ui, rect: egui::Rect, glyph: Glyph, danger: bool) -> bool {
+    let response = ui.allocate_rect(rect, egui::Sense::click());
     let hover_t =
         ui.ctx()
             .animate_bool_with_time(response.id.with("hover"), response.hovered(), 0.10);
@@ -1710,14 +1711,14 @@ fn titlebar_button(ui: &mut egui::Ui, glyph: Glyph, danger: bool) -> bool {
         } else {
             mix(egui::Color32::TRANSPARENT, BG_RAISED, t)
         };
-        painter.circle_filled(rect.center(), 15.0, fill);
+        painter.circle_filled(rect.center(), 13.0, fill);
     }
     let color = if danger && t > 0.4 {
         egui::Color32::WHITE
     } else {
         mix(TEXT_DIM, TEXT, t)
     };
-    draw_icon(painter, rect.shrink(8.0), glyph, color, TITLEBAR);
+    draw_icon(painter, rect.shrink(7.0), glyph, color, TITLEBAR);
     if response.has_focus() {
         painter.circle_stroke(rect.center(), 13.5, stroke(2.0, FOCUS));
     }
@@ -2060,58 +2061,75 @@ impl GridLoomApp {
     /// Borderless-window titlebar: brand, current context, a drag region,
     /// and window controls, all in the app theme.
     fn draw_titlebar(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 8.0;
-            let (rect, _) = ui.allocate_exact_size(egui::vec2(22.0, 22.0), egui::Sense::hover());
-            draw_workbook_mark(ui.painter(), rect);
-            ui.label(
-                egui::RichText::new("GridLoom")
-                    .font(font_bold(13.0))
-                    .color(RAIL_TEXT),
-            );
-            ui.separator();
-            let context = match self.screen {
-                Screen::Editor => self
-                    .editor
-                    .as_ref()
-                    .map(|e| e.file_name.clone())
-                    .unwrap_or_else(|| "Editor".to_string()),
-                Screen::Settings => "Settings".to_string(),
-                Screen::Workspace => self
-                    .selected
-                    .as_ref()
-                    .map(|p| p.name.clone())
-                    .unwrap_or_else(|| "No project open".to_string()),
-            };
-            elided_label(ui, &context, font_proportional(12.0), TEXT_DIM, 240.0);
-            // Drag region fills the remaining width; double-click toggles
-            // maximize, matching native titlebar behaviour.
-            let drag_w = (ui.available_width() - 30.0 * 3.0 - 12.0 - 24.0).max(24.0);
-            let (drag_rect, resp) =
-                ui.allocate_exact_size(egui::vec2(drag_w, 30.0), egui::Sense::click_and_drag());
-            let _ = drag_rect;
-            if resp.drag_started() {
-                ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+        // Absolute placement inside the band: flow layout inside panels
+        // clipped the controls, so every element gets an explicit rect.
+        let band = ui.max_rect();
+        let painter = ui.painter();
+        painter.rect_filled(band, 0, TITLEBAR);
+
+        let cy = band.center().y;
+        let mark = egui::Rect::from_center_size(
+            egui::pos2(band.left() + 18.0, cy),
+            egui::vec2(20.0, 20.0),
+        );
+        draw_workbook_mark(painter, mark);
+        let brand = font_bold(12.5);
+        let grid_g = painter.layout_no_wrap("Grid".to_string(), brand.clone(), ACCENT_INK);
+        let loom_g = painter.layout_no_wrap("Loom".to_string(), brand.clone(), RAIL_TEXT);
+        let brand_x = mark.right() + 6.0;
+        painter.galley(
+            egui::pos2(brand_x, cy - grid_g.size().y / 2.0),
+            grid_g.clone(),
+            ACCENT_INK,
+        );
+        painter.galley(
+            egui::pos2(brand_x + grid_g.size().x, cy - loom_g.size().y / 2.0),
+            loom_g.clone(),
+            RAIL_TEXT,
+        );
+
+        // Window controls: three 26px circles, 4px apart, 8px from the right
+        // edge - the same inset family as the vertical padding.
+        let controls_right = band.right() - 8.0;
+        let drag_rect = egui::Rect::from_min_max(
+            egui::pos2(band.left(), band.top()),
+            egui::pos2(controls_right - 3.0 * 26.0 - 2.0 * 4.0, band.bottom()),
+        );
+        let drag_resp = ui.allocate_rect(drag_rect, egui::Sense::click_and_drag());
+        if drag_resp.drag_started() {
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+        }
+        if drag_resp.double_clicked() {
+            self.toggle_maximize(ui);
+        }
+        let specs = [
+            (Glyph::Minus, false),
+            (
+                if self.titlebar_maximized {
+                    Glyph::RestoreSquares
+                } else {
+                    Glyph::Square
+                },
+                false,
+            ),
+            (Glyph::X, true),
+        ];
+        for (index, (glyph, danger)) in specs.iter().enumerate() {
+            let cx = controls_right - 13.0 - index as f32 * 30.0;
+            let rect = egui::Rect::from_center_size(egui::pos2(cx, cy), egui::vec2(26.0, 26.0));
+            if titlebar_button_at(ui, rect, *glyph, *danger) {
+                match *glyph {
+                    Glyph::Minus => {
+                        ui.ctx()
+                            .send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+                    }
+                    Glyph::X => {
+                        ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                    }
+                    _ => self.toggle_maximize(ui),
+                }
             }
-            if resp.double_clicked() {
-                self.toggle_maximize(ui);
-            }
-            if titlebar_button(ui, Glyph::Minus, false) {
-                ui.ctx()
-                    .send_viewport_cmd(egui::ViewportCommand::Minimized(true));
-            }
-            let max_glyph = if self.titlebar_maximized {
-                Glyph::RestoreSquares
-            } else {
-                Glyph::Square
-            };
-            if titlebar_button(ui, max_glyph, false) {
-                self.toggle_maximize(ui);
-            }
-            if titlebar_button(ui, Glyph::X, true) {
-                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
-            }
-        });
+        }
     }
 
     /// Window managers ignore maximize hints for borderless windows, so the
@@ -2297,10 +2315,7 @@ impl GridLoomApp {
     fn project_row(&mut self, ui: &mut egui::Ui, project: &ProjectSummary, is_open: bool) {
         let width = ui.available_width();
         let (rect, response) =
-            ui.allocate_exact_size(egui::vec2(width, 58.0), egui::Sense::click());
-        let hover_t =
-            ui.ctx()
-                .animate_bool_with_time(response.id.with("hover"), response.hovered(), 0.12);
+            ui.allocate_exact_size(egui::vec2(width, 56.0), egui::Sense::click());
         let sel_t = ui
             .ctx()
             .animate_bool_with_time(response.id.with("sel"), is_open, 0.15);
@@ -2315,7 +2330,7 @@ impl GridLoomApp {
         let mut delete_hover = false;
         let mut delete_focus = false;
         let mut delete_clicked = false;
-        if hover_t > 0.05 || is_open {
+        if is_open || response.hovered() {
             let del_rect = egui::Rect::from_center_size(
                 egui::pos2(rect.right() - 17.0, rect.center().y),
                 egui::vec2(26.0, 26.0),
@@ -2327,6 +2342,12 @@ impl GridLoomApp {
             delete_clicked = dresp.clicked();
             delete_resp = Some(dresp);
         }
+        // Row hover ignores pixels owned by the delete control: one pointer,
+        // one hover state, no stacked highlights.
+        let row_hover = response.hovered() && !delete_hover;
+        let hover_t = ui
+            .ctx()
+            .animate_bool_with_time(response.id.with("hover"), row_hover, 0.12);
         let painter = ui.painter();
         let fill = mix(
             mix(RAIL, RAIL_HOVER, hover_t.max(press_t * 0.6)),
@@ -2334,7 +2355,11 @@ impl GridLoomApp {
             sel_t,
         );
         if hover_t > 0.01 || sel_t > 0.01 || press_t > 0.01 {
-            painter.rect_filled(rect.shrink(1.2 * press_t), 8, fill);
+            painter.rect_filled(
+                rect.shrink2(egui::vec2(3.0, 0.0)).shrink(1.2 * press_t),
+                8,
+                fill,
+            );
         }
         if sel_t > 0.01 {
             painter.rect_stroke(
@@ -2375,19 +2400,19 @@ impl GridLoomApp {
         let name_g = elided(
             painter,
             &project.name,
-            font_strong(12.5),
+            font_strong(11.5),
             RAIL_TEXT,
             avail_text,
         );
-        painter.galley(egui::pos2(text_x, rect.top() + 8.0), name_g, RAIL_TEXT);
+        painter.galley(egui::pos2(text_x, rect.top() + 7.0), name_g, RAIL_TEXT);
         let path_g = elided(
             painter,
             &project.root_path,
-            egui::FontId::monospace(10.5),
+            egui::FontId::monospace(9.5),
             TEXT_SOFT,
             avail_text,
         );
-        painter.galley(egui::pos2(text_x, rect.top() + 25.0), path_g, TEXT_SOFT);
+        painter.galley(egui::pos2(text_x, rect.top() + 24.0), path_g, TEXT_SOFT);
 
         let meta = if scanning {
             "Scanning".to_string()
@@ -2398,11 +2423,11 @@ impl GridLoomApp {
         let meta_g = elided(
             painter,
             &meta,
-            egui::FontId::proportional(10.5),
+            egui::FontId::proportional(9.5),
             meta_color,
             avail_text,
         );
-        painter.galley(egui::pos2(text_x, rect.top() + 41.0), meta_g, meta_color);
+        painter.galley(egui::pos2(text_x, rect.top() + 40.0), meta_g, meta_color);
 
         if let Some(dresp) = delete_resp {
             if delete_hover {
@@ -2432,14 +2457,12 @@ impl GridLoomApp {
             self.delete_error = None;
             return;
         }
+        let response = response.on_hover_text(format!("{}\n{}", project.name, project.root_path));
         if response.clicked() {
             let id = project.id;
-            response.on_hover_text(format!("{}\n{}", project.name, project.root_path));
             if self.screen != Screen::Workspace || !is_open {
                 self.open_project(id);
             }
-        } else {
-            response.on_hover_text(format!("{}\n{}", project.name, project.root_path));
         }
     }
 
@@ -3762,9 +3785,6 @@ impl GridLoomApp {
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
                     for (color, count, label) in entries {
-                        if *count == 0 {
-                            continue;
-                        }
                         status_dot(ui, *color, 4.0);
                         ui.label(
                             egui::RichText::new(format!(
@@ -3773,7 +3793,11 @@ impl GridLoomApp {
                                 format_count_usize(*count)
                             ))
                             .size(10.5)
-                            .color(TEXT_DIM),
+                            .color(if *count == 0 {
+                                TEXT_SOFT
+                            } else {
+                                TEXT_DIM
+                            }),
                         );
                         ui.add_space(12.0);
                     }
@@ -3868,6 +3892,7 @@ impl GridLoomApp {
         let Some(report) = self.report.clone() else {
             return;
         };
+        let project_id = self.selected.as_ref().map(|p| p.id);
 
         let mut rows: Vec<WbRow> = report
             .files
@@ -3875,6 +3900,12 @@ impl GridLoomApp {
             .map(|file| {
                 let workbook = file.workbook.as_ref();
                 WbRow {
+                    editable: matches!(file.status, FileStatus::Parsed | FileStatus::Partial)
+                        && matches!(
+                            file.format,
+                            gridloom_core::workbook::SourceFormat::Xlsx
+                                | gridloom_core::workbook::SourceFormat::Xlsm
+                        ),
                     path: file.relative_path.clone(),
                     format: source_format_label(file.format).to_string(),
                     status: file_status_label(file.status),
@@ -3891,6 +3922,7 @@ impl GridLoomApp {
             .collect();
         for unsupported in &report.unsupported_files {
             rows.push(WbRow {
+                editable: false,
                 path: unsupported.relative_path.clone(),
                 format: if unsupported.extension.is_empty() {
                     "unknown".to_string()
@@ -4108,8 +4140,17 @@ impl GridLoomApp {
                             ],
                             stroke(1.0, STROKE),
                         );
-                        let response = response.on_hover_text(row.path.clone());
-                        if response.clicked() {
+                        let response = response.on_hover_text(format!(
+                            "{}\nDouble-click to open in the editor",
+                            row.path
+                        ));
+                        if response.double_clicked()
+                            && row.editable
+                            && let Some(id) = project_id
+                        {
+                            self.selected_workbook = Some(row.path.clone());
+                            self.open_selected_workbook_editor(id, &row.path.clone());
+                        } else if response.clicked() {
                             let same = self.selected_workbook.as_deref() == Some(row.path.as_str());
                             self.selected_workbook =
                                 if same { None } else { Some(row.path.clone()) };
