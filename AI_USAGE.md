@@ -75,6 +75,11 @@ This file records substantial AI assistance on GridLoom for CS50x disclosure and
 - **Review fixes during the session:** an initial keyboard shortcut guarded with `ctx.memory` inside `ctx.input` self-deadlocked (egui `input()` takes a write lock); split into separate reads. A two-column overview experiment built on `allocate_ui`/`new_child` clipped its own content and was reverted to a single stacked column with wrapped rows.
 - **Recorded verification:** `cargo fmt`, `cargo clippy` with no warnings, 122 workspace tests passing, and a scripted desktop click-through covering the top bar tabs, number-key navigation, tile click navigation, merged severity and file-outcome bars staying inside the window, and the collision fix.
 
+### 2026-12-21: flow gating, guided pulse callouts, compact type
+
+- **AI-produced:** the app now reads as a flow: with no project open, the Overview, Workbooks, Findings, and Dependencies tabs are dimmed, ignore clicks and number keys, and say "Open a project first" on hover, while a pulsing "click here" ring points at the Projects tab (and the first-project button on the hero). The Guide dialog grew to four six-step pages with a "Where to click" line and a Show me button that re-arms the pulse ring for twelve seconds. Every text size dropped one step (body 13 to 12.5px, page titles 17 to 15px, hero 21 to 17px, tile numerals 20 to 16px, buttons 13 to 12.5px) per the author's compactness request; `DESIGN.md` typography and the flow/motion contracts were updated to match.
+- **Recorded verification:** `cargo fmt`, `cargo clippy` with no warnings, 122 workspace tests passing, and a scripted desktop check of the dimmed blocked tabs, the pulse ring pixels around the Projects tab, and the compact type scale.
+
 ## What the student should be able to explain
 
 - Why workbook bytes are treated as untrusted and how the parser caps and isolation work.

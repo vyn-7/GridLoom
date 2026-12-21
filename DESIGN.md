@@ -90,17 +90,17 @@ Status and severity tones use bright dots and matching text on dark surfaces, al
 
 ## 4. Typography, spacing, and shape
 
-Font: the egui system sans, with monospace reserved for paths, rule IDs, hashes, and code-like values. Minimum text size is 10.5px (tile sublines only); body copy is 13px. Headings use weight 700; actions use weight 600.
+Font: the egui system sans, with monospace reserved for paths, rule IDs, hashes, and code-like values. Minimum text size is 10px (tile sublines only); body copy is 12.5px. Headings use weight 700; actions use weight 600.
 
 | Role | Size | Weight | Use |
 |---|---|---|---|
-| `caption` | 11px | 400 | Tile labels, table headers, metadata |
-| `small` | 12px | 400 | Supporting facts, status lines, table cells |
-| `body` | 13px | 400 | Standard copy and button labels |
-| `section` | 13.5px | 700 | Panel and card titles |
-| `title` | 17px | 700 | Page titles |
-| `hero` | 21px | 700 | First-launch headline |
-| `metric` | 20px | 700 | Stat tile numerals |
+| `caption` | 10.5px | 400 | Tile labels, table headers, metadata |
+| `small` | 11.5px | 400 | Supporting facts, status lines, table cells |
+| `body` | 12.5px | 400 | Standard copy and button labels |
+| `section` | 12.5px | 700 | Panel and card titles |
+| `title` | 15px | 700 | Page titles |
+| `hero` | 17px | 700 | First-launch headline |
+| `metric` | 16px | 700 | Stat tile numerals |
 
 Spacing scale: 4, 6, 8, 10, 12, 16px. Cards use 12px padding (10px in table cards) and 8 to 10px gaps between sections. Controls are 28px tall and chips 24px tall: a compact desktop density, user-directed; table rows are 22px.
 
@@ -115,7 +115,7 @@ Motion explains state change; it never performs fake activity.
 - Duration: 120ms for hover and press color changes, 180ms for selected navigation and panel entrance fades, 240ms for progress width and stage transitions, 900ms for the single live-scan pulse.
 - Easing: `ease-out` for entrances and width changes, `ease-in-out` for the live-scan pulse.
 - Startup loading: the first ~1.1s of launch draws the workbook mark revealing bottom-up with a scale-in, then a gentle breathing pulse while a wordmark, a short caption, and one indeterminate track show; the shell appears at ~1.8s. The loading view is a real state gate, not a fake progress bar.
-- Allowed loops: only the startup loading animation, the indeterminate scan indicator, and the active scan stage pulse, and only while the app is opening or a scan is actually running. Nothing idles on static pages.
+- Allowed loops: only the startup loading animation, the indeterminate scan indicator, and the active scan stage pulse, and only while the app is opening or a scan is actually running. One exception: the "click here" guidance ring pulses around the Projects tab and the first-project button while no project is open, or during an active guided tour step; it is a pointer, not decoration, and stops the moment a project opens or the tour ends. Nothing idles on static pages.
 - No animated counters, no parallax, no infinite ambient motion on onboarding, no marquee text.
 - egui animations run through `animate_bool_with_time` and are gated by their state (hover, selection, live scan). egui does not currently gate on the OS reduced-motion preference; this upstream limitation is recorded in `README.md`, not hidden.
 
@@ -133,7 +133,9 @@ Motion explains state change; it never performs fake activity.
 - Inputs: egui `TextEdit` with a visible label beside or above it and hint text when empty; read-only paths render as monospace text. Disabled states are real.
 - Tables and lists: hairline separators, 22px rows, painter-drawn headers sharing the row x offsets, status dots with text labels, explicit filtered-empty rows.
 
-## 7. Low-text page patterns
+## 7. Flow and low-text page patterns
+
+The app is a flow, not a free-for-all: while no project is open, the Overview, Workbooks, Findings, and Dependencies tabs stay dim, ignore clicks and number keys, and explain themselves on hover ("Open a project first to use …"). Projects and Settings stay available, and a pulsing "click here" ring points at the Projects tab until a project opens. A guided tour can re-arm the ring for twelve seconds from any Guide page's Show me button.
 
 - **Top command bar:** 46px rail-colored bar with the workbook mark, the wordmark, six view tabs (glyph, label, live count badge, keyboard shortcut via tooltip), and Guide and About on the right. No left sidebar; content uses the full window width.
 - **Page header:** title plus at most one short subtitle sentence. Actions sit on the right; a page has one primary action.

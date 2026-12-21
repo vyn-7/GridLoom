@@ -422,6 +422,8 @@ struct GridLoomApp {
     loading_started: Option<Instant>,
     show_about: bool,
     guide_page: Option<usize>,
+    flow_started: Instant,
+    tour_until: Option<Instant>,
 }
 
 impl GridLoomApp {
@@ -451,6 +453,8 @@ impl GridLoomApp {
             loading_started: Some(Instant::now()),
             show_about: false,
             guide_page: None,
+            flow_started: Instant::now(),
+            tour_until: None,
         }
     }
 
@@ -726,7 +730,11 @@ impl eframe::App for GridLoomApp {
                         4 => egui::Key::Num5,
                         _ => egui::Key::Num6,
                     };
-                    if i.key_pressed(key) {
+                    let blocked = matches!(
+                        view,
+                        View::Overview | View::Workbooks | View::Findings | View::Dependencies
+                    ) && self.selected.is_none();
+                    if i.key_pressed(key) && !blocked {
                         return Some(view);
                     }
                 }
@@ -816,7 +824,7 @@ impl GridLoomApp {
             ui.label(
                 egui::RichText::new("GridLoom")
                     .strong()
-                    .size(15.0)
+                    .size(14.0)
                     .color(RAIL_TEXT),
             );
             // Hairline separator between the brand and the tabs.
@@ -838,16 +846,39 @@ impl GridLoomApp {
                 .report
                 .as_ref()
                 .map(|report| report.files.len() + report.unsupported_files.len());
+            let mut projects_tab = egui::Rect::NOTHING;
             for (view, icon, label) in NAV_ITEMS.into_iter() {
                 let count = match view {
                     View::Findings => findings_count,
                     View::Workbooks => workbooks_count,
                     _ => None,
                 };
-                if self.nav_tab(ui, icon, label, self.view == view, count.filter(|c| *c > 0)) {
+                let blocked = matches!(
+                    view,
+                    View::Overview | View::Workbooks | View::Findings | View::Dependencies
+                ) && self.selected.is_none();
+                let (clicked, tab_rect) = self.nav_tab(
+                    ui,
+                    icon,
+                    label,
+                    self.view == view,
+                    count.filter(|c| *c > 0),
+                    blocked,
+                );
+                if view == View::Projects {
+                    projects_tab = tab_rect;
+                }
+                if clicked {
                     self.view = view;
                 }
                 ui.add_space(2.0);
+            }
+            // Where-to-click guidance: pulse the Projects tab while no project
+            // is open, or while a guided tour step asks for it.
+            let touring = self.tour_until.is_some_and(|until| now() < until);
+            if self.selected.is_none() || touring {
+                let elapsed = now().duration_since(self.flow_started).as_secs_f32();
+                pulse_ring(ui, projects_tab, "open or create a project", elapsed);
             }
 
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -861,7 +892,9 @@ impl GridLoomApp {
         });
     }
 
-    /// Animated top-bar tab: hover and selection ease over ~150ms.
+    /// Animated top-bar tab: hover and selection ease over ~150ms. Blocked
+    /// tabs (no project open) stay dim, ignore clicks, and explain themselves
+    /// on hover so the app reads as a flow, not a free-for-all.
     fn nav_tab(
         &mut self,
         ui: &mut egui::Ui,
@@ -869,26 +902,30 @@ impl GridLoomApp {
         label: &str,
         selected: bool,
         count: Option<usize>,
-    ) -> bool {
+        blocked: bool,
+    ) -> (bool, egui::Rect) {
         let id = ui.id().with(("tab", label));
         // Measure the label first so the tab sizes to icon, text, and badge.
         let text_color_base = mix(RAIL_MUTED, RAIL_TEXT, 0.0);
         let galley = ui.painter().layout_no_wrap(
             label.to_owned(),
-            egui::FontId::proportional(13.0),
+            egui::FontId::proportional(12.5),
             text_color_base,
         );
         let badge_w = if count.is_some() { 8.0 + 24.0 } else { 0.0 };
         let width = 8.0 + 16.0 + 6.0 + galley.size().x + badge_w;
         let (rect, response) =
             ui.allocate_exact_size(egui::vec2(width, 46.0), egui::Sense::click());
-        let hover = response.hovered() || response.has_focus();
+        let hover = (response.hovered() || response.has_focus()) && !blocked;
         let hover_t = ui
             .ctx()
             .animate_bool_with_time(id.with("hover"), hover, 0.10);
-        let sel_t = ui
-            .ctx()
-            .animate_bool_with_time(id.with("sel"), selected, 0.15);
+        let sel_t = if blocked {
+            0.0
+        } else {
+            ui.ctx()
+                .animate_bool_with_time(id.with("sel"), selected, 0.15)
+        };
 
         // Selected tabs get a green fill; hovered ones a raised ink. The
         // underline is the second, non-color signal.
@@ -897,7 +934,7 @@ impl GridLoomApp {
             let bg = mix(RAIL, target, hover_t.max(sel_t));
             ui.painter().rect_filled(rect, 6, bg);
         }
-        if selected {
+        if selected && !blocked {
             ui.painter().rect_filled(
                 egui::Rect::from_min_size(
                     egui::pos2(rect.left() + 10.0, rect.bottom() - 2.0),
@@ -909,10 +946,15 @@ impl GridLoomApp {
         }
 
         // Icon, text, and badge share the measured row from the top of the tab.
-        let text_color = mix(RAIL_MUTED, RAIL_TEXT, sel_t.max(hover_t * 0.6));
+        let base = if blocked { TEXT_SOFT } else { RAIL_MUTED };
+        let text_color = if blocked {
+            mix(RAIL_TEXT, base, 0.55)
+        } else {
+            mix(RAIL_MUTED, RAIL_TEXT, sel_t.max(hover_t * 0.6))
+        };
         let galley = ui.painter().layout_no_wrap(
             label.to_owned(),
-            egui::FontId::proportional(13.0),
+            egui::FontId::proportional(12.5),
             text_color,
         );
         let row = rect;
@@ -921,14 +963,18 @@ impl GridLoomApp {
             egui::pos2(row.left() + 8.0, rect.center().y),
             egui::vec2(16.0, 16.0),
         );
-        let icon_color = mix(RAIL_MUTED, RAIL_TEXT, sel_t.max(hover_t * 0.5));
+        let icon_color = if blocked {
+            mix(RAIL_MUTED, TEXT_SOFT, 0.5)
+        } else {
+            mix(RAIL_MUTED, RAIL_TEXT, sel_t.max(hover_t * 0.5))
+        };
         draw_icon(ui.painter(), icon_rect, icon, icon_color);
         ui.painter().galley(
             egui::pos2(row.left() + 22.0, rect.center().y - galley.size().y / 2.0),
             galley,
             text_color,
         );
-        if let Some(count) = count {
+        if let Some(count) = count.filter(|_| !blocked) {
             let text = format_count_usize(count);
             let g = ui
                 .painter()
@@ -949,7 +995,15 @@ impl GridLoomApp {
                 egui::StrokeKind::Outside,
             );
         }
-        response.on_hover_text(format!("Open {}", label)).clicked()
+        let hover_text = if blocked {
+            format!("Open a project first to use {}", label)
+        } else {
+            format!("Open {}", label)
+        };
+        (
+            !blocked && response.on_hover_text(hover_text).clicked(),
+            rect,
+        )
     }
 }
 
@@ -991,7 +1045,7 @@ fn button_impl(
     };
     let galley =
         ui.painter()
-            .layout_no_wrap(label.to_owned(), egui::FontId::proportional(13.0), color);
+            .layout_no_wrap(label.to_owned(), egui::FontId::proportional(12.5), color);
     let pad = egui::vec2(12.0, 5.0);
     let size = egui::vec2(
         (galley.size().x + pad.x * 2.0).max(min_width),
@@ -1040,7 +1094,7 @@ fn button_impl(
             rect.center(),
             egui::Align2::CENTER_CENTER,
             label,
-            egui::FontId::proportional(13.0),
+            egui::FontId::proportional(12.5),
             text_color,
         );
         if response.has_focus() {
@@ -1065,7 +1119,7 @@ fn chip(ui: &mut egui::Ui, label: &str, count: usize, selected: bool) -> egui::R
     };
     let galley = ui.painter().layout_no_wrap(
         text.clone(),
-        egui::FontId::proportional(12.0),
+        egui::FontId::proportional(11.5),
         if selected { ACCENT_INK } else { TEXT_DIM },
     );
     let size = egui::vec2(galley.size().x + 20.0, 24.0);
@@ -1086,7 +1140,7 @@ fn chip(ui: &mut egui::Ui, label: &str, count: usize, selected: bool) -> egui::R
         rect.center(),
         egui::Align2::CENTER_CENTER,
         text,
-        egui::FontId::proportional(12.0),
+        egui::FontId::proportional(11.5),
         if selected { ACCENT_INK } else { TEXT_DIM },
     );
     response
@@ -1094,7 +1148,7 @@ fn chip(ui: &mut egui::Ui, label: &str, count: usize, selected: bool) -> egui::R
 
 fn page_header(ui: &mut egui::Ui, title: &str, actions: impl FnOnce(&mut egui::Ui)) {
     ui.horizontal(|ui| {
-        ui.label(egui::RichText::new(title).strong().size(17.0).color(TEXT));
+        ui.label(egui::RichText::new(title).strong().size(15.0).color(TEXT));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), actions);
     });
     ui.add_space(6.0);
@@ -1120,11 +1174,11 @@ fn stat_tile(
     let mut tile = egui::Rect::NOTHING;
     card(ui, egui::Margin::symmetric(12, 9), |ui| {
         ui.set_width(width);
-        ui.label(egui::RichText::new(value).strong().size(20.0).color(TEXT));
+        ui.label(egui::RichText::new(value).strong().size(16.0).color(TEXT));
         if !sub.is_empty() {
             ui.label(egui::RichText::new(sub).size(10.5).color(TEXT_SOFT));
         }
-        ui.label(egui::RichText::new(label).size(11.0).color(TEXT_DIM));
+        ui.label(egui::RichText::new(label).size(10.5).color(TEXT_DIM));
         tile = ui.min_rect();
     });
     if go.is_none() {
@@ -1137,6 +1191,51 @@ fn stat_tile(
     }
     let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
     response.clicked()
+}
+
+/// A pulsing "click here" ring around a widget, shown only while the flow
+/// needs the user's attention (no project open, or an active guided step).
+/// It repaints itself until it stops being drawn.
+fn pulse_ring(ui: &mut egui::Ui, rect: egui::Rect, label: &str, elapsed: f32) {
+    let phase = (elapsed * 2.6).sin();
+    let grow = 5.0 + phase * 3.0;
+    let ring = rect.expand(grow);
+    let alpha = ((phase + 1.0) / 2.0).mul_add(0.55, 0.35);
+    ui.painter().rect_stroke(
+        ring,
+        10,
+        stroke(2.0, ACCENT_INK.gamma_multiply(alpha)),
+        egui::StrokeKind::Outside,
+    );
+    // Label pill under the ring (above if it would leave the window).
+    let galley = ui.painter().layout_no_wrap(
+        format!("Click here · {}", label),
+        egui::FontId::proportional(11.0),
+        egui::Color32::WHITE,
+    );
+    let pill_w = galley.size().x + 20.0;
+    let pill_h = galley.size().y + 10.0;
+    let below = ring.bottom() + 34.0 < ui.available_height() + 30.0;
+    let pill = egui::Rect::from_center_size(
+        egui::pos2(
+            rect.center()
+                .x
+                .clamp(pill_w / 2.0 + 4.0, ui.available_width() - pill_w / 2.0),
+            if below {
+                ring.bottom() + pill_h
+            } else {
+                ring.top() - pill_h
+            },
+        ),
+        egui::vec2(pill_w, pill_h),
+    );
+    ui.painter().rect_filled(pill, pill_h / 2.0, ACCENT);
+    ui.painter().galley(
+        pill.center() - galley.size() / 2.0,
+        galley,
+        egui::Color32::WHITE,
+    );
+    ui.ctx().request_repaint_after(Duration::from_millis(33));
 }
 
 /// A status dot that properly advances the cursor, so a following label never
@@ -1155,10 +1254,10 @@ fn detail_line(ui: &mut egui::Ui, label: &str, text: &str) {
             ui.label(
                 egui::RichText::new(format!("{label}:"))
                     .strong()
-                    .size(12.0)
+                    .size(11.5)
                     .color(TEXT_DIM),
             );
-            ui.label(egui::RichText::new(text).size(12.5).color(TEXT));
+            ui.label(egui::RichText::new(text).size(12.0).color(TEXT));
         });
     }
 }
@@ -1216,7 +1315,7 @@ impl GridLoomApp {
                     .unwrap_or(STROKE_STRONG);
                 status_dot(ui, dot_color, 4.0);
                 ui.vertical(|ui| {
-                    ui.label(egui::RichText::new(&project.name).strong().size(14.0));
+                    ui.label(egui::RichText::new(&project.name).strong().size(13.5));
                     ui.label(
                         egui::RichText::new(&project.root_path)
                             .small()
@@ -1253,7 +1352,7 @@ impl GridLoomApp {
             .inner_margin(egui::Margin::same(14))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.label(egui::RichText::new("New project").strong().size(14.0));
+                ui.label(egui::RichText::new("New project").strong().size(13.5));
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     ui.label(egui::RichText::new("Name").color(TEXT_DIM));
@@ -1331,13 +1430,13 @@ impl GridLoomApp {
             ui.label(
                 egui::RichText::new("Inspect workbooks without running them.")
                     .strong()
-                    .size(21.0)
+                    .size(17.0)
                     .color(TEXT),
             );
             ui.add_space(4.0);
             ui.label(
                 egui::RichText::new("A local reviewer for Excel workbook structure.")
-                    .size(13.0)
+                    .size(12.5)
                     .color(TEXT_DIM),
             );
             ui.add_space(22.0);
@@ -1356,16 +1455,23 @@ impl GridLoomApp {
                         center,
                         egui::Align2::CENTER_CENTER,
                         format!("{}", index + 1),
-                        egui::FontId::proportional(11.0),
+                        egui::FontId::proportional(10.5),
                         egui::Color32::WHITE,
                     );
                     ui.add_space(26.0);
-                    ui.label(egui::RichText::new(step).size(13.0).color(TEXT));
+                    ui.label(egui::RichText::new(step).size(12.5).color(TEXT));
                 });
                 ui.add_space(4.0);
             }
             ui.add_space(20.0);
-            if button_sized(ui, "Add your first project", Btn::Primary, 220.0).clicked() {
+            let cta = button_sized(ui, "Add your first project", Btn::Primary, 220.0);
+            pulse_ring(
+                ui,
+                cta.rect,
+                "start here",
+                now().duration_since(self.flow_started).as_secs_f32(),
+            );
+            if cta.clicked() {
                 self.open_create_form();
             }
             ui.add_space(10.0);
@@ -1595,7 +1701,7 @@ impl GridLoomApp {
                 ui.label(
                     egui::RichText::new(scan_stage_label(&active.stage))
                         .strong()
-                        .size(14.0)
+                        .size(13.5)
                         .color(TEXT),
                 );
                 if !determinate {
@@ -1668,7 +1774,7 @@ impl GridLoomApp {
                     }
                     ui.add_space(14.0);
                     let mut label = egui::RichText::new(stage.label)
-                        .size(11.5)
+                        .size(11.0)
                         .color(if index <= current { TEXT } else { TEXT_SOFT });
                     if index == current {
                         label = label.strong();
@@ -1771,7 +1877,7 @@ impl GridLoomApp {
         self.draw_files_card(ui, report);
         ui.add_space(10.0);
         card(ui, egui::Margin::same(12), |ui| {
-            ui.label(egui::RichText::new("Scan limits").strong().size(13.0));
+            ui.label(egui::RichText::new("Scan limits").strong().size(12.5));
             ui.add_space(4.0);
             ui.label(
                 egui::RichText::new(limits_sentence(&self.state.app_info()))
@@ -1791,7 +1897,7 @@ impl GridLoomApp {
                 ui.label(
                     egui::RichText::new("Findings by severity")
                         .strong()
-                        .size(13.5),
+                        .size(12.5),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if totals.findings_total > 0 {
@@ -1848,7 +1954,7 @@ impl GridLoomApp {
                     egui::pos2(bar_left + 8.0, bar_top + bar_height / 2.0),
                     egui::Align2::LEFT_CENTER,
                     "0 findings",
-                    egui::FontId::proportional(11.0),
+                    egui::FontId::proportional(10.5),
                     TEXT_DIM,
                 );
             }
@@ -1862,7 +1968,7 @@ impl GridLoomApp {
                         egui::RichText::new(
                             "No findings were recorded. A missing finding is not proof of safety.",
                         )
-                        .size(11.5)
+                        .size(11.0)
                         .color(TEXT_DIM),
                     );
                     return;
@@ -1885,7 +1991,7 @@ impl GridLoomApp {
                             severity_label(severity),
                             format_count_usize(count)
                         ))
-                        .size(11.5)
+                        .size(11.0)
                         .color(TEXT_DIM),
                     );
                     ui.add_space(14.0);
@@ -1922,7 +2028,7 @@ impl GridLoomApp {
         card(ui, egui::Margin::same(12), |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
-                ui.label(egui::RichText::new("File outcomes").strong().size(13.5));
+                ui.label(egui::RichText::new("File outcomes").strong().size(12.5));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if button(ui, "Open workbooks", Btn::Secondary).clicked() {
                         self.view = View::Workbooks;
@@ -1964,7 +2070,7 @@ impl GridLoomApp {
                     egui::pos2(bar_left + 8.0, bar_top + bar_height / 2.0),
                     egui::Align2::LEFT_CENTER,
                     "0 workbooks",
-                    egui::FontId::proportional(11.0),
+                    egui::FontId::proportional(10.5),
                     TEXT_DIM,
                 );
             }
@@ -1974,7 +2080,7 @@ impl GridLoomApp {
                 if total == 0 {
                     ui.label(
                         egui::RichText::new("No workbooks were found in this folder.")
-                            .size(11.5)
+                            .size(11.0)
                             .color(TEXT_DIM),
                     );
                     return;
@@ -1986,7 +2092,7 @@ impl GridLoomApp {
                     status_dot(ui, color, 4.0);
                     ui.label(
                         egui::RichText::new(format!("{} {}", label, format_count_usize(count)))
-                            .size(11.5)
+                            .size(11.0)
                             .color(TEXT_DIM),
                     );
                     ui.add_space(14.0);
@@ -2005,7 +2111,7 @@ impl GridLoomApp {
             ui.label(
                 egui::RichText::new(&project.name)
                     .strong()
-                    .size(13.0)
+                    .size(12.5)
                     .color(TEXT_DIM),
             );
             ui.label(egui::RichText::new("·").color(TEXT_SOFT));
@@ -2166,7 +2272,7 @@ impl GridLoomApp {
                             egui::pos2(x, cy),
                             egui::Align2::LEFT_CENTER,
                             &row.path,
-                            egui::FontId::proportional(12.5),
+                            egui::FontId::proportional(12.0),
                             TEXT,
                         );
                         x += path_w;
@@ -2174,7 +2280,7 @@ impl GridLoomApp {
                             egui::pos2(x, cy),
                             egui::Align2::LEFT_CENTER,
                             &row.format,
-                            egui::FontId::proportional(12.5),
+                            egui::FontId::proportional(12.0),
                             TEXT_DIM,
                         );
                         x += fmt_w;
@@ -2183,7 +2289,7 @@ impl GridLoomApp {
                             egui::pos2(x + 14.0, cy),
                             egui::Align2::LEFT_CENTER,
                             row.status,
-                            egui::FontId::proportional(12.5),
+                            egui::FontId::proportional(12.0),
                             row.status_color,
                         );
                         x += status_w;
@@ -2196,7 +2302,7 @@ impl GridLoomApp {
                                 egui::pos2(x, cy),
                                 egui::Align2::LEFT_CENTER,
                                 value,
-                                egui::FontId::proportional(12.5),
+                                egui::FontId::proportional(12.0),
                                 TEXT,
                             );
                             x += w;
@@ -2352,7 +2458,7 @@ impl GridLoomApp {
                             egui::pos2(x + 16.0, cy),
                             egui::Align2::LEFT_CENTER,
                             severity_label(finding.severity),
-                            egui::FontId::proportional(12.5),
+                            egui::FontId::proportional(12.0),
                             severity_color(finding.severity),
                         );
                         x += sev_w;
@@ -2360,7 +2466,7 @@ impl GridLoomApp {
                             egui::pos2(x, cy),
                             egui::Align2::LEFT_CENTER,
                             &finding.rule_id,
-                            egui::FontId::proportional(12.5),
+                            egui::FontId::proportional(12.0),
                             TEXT,
                         );
                         x += rule_w;
@@ -2368,7 +2474,7 @@ impl GridLoomApp {
                             egui::pos2(x, cy),
                             egui::Align2::LEFT_CENTER,
                             category_label(finding.category),
-                            egui::FontId::proportional(12.5),
+                            egui::FontId::proportional(12.0),
                             TEXT_DIM,
                         );
                         x += cat_w;
@@ -2380,7 +2486,7 @@ impl GridLoomApp {
                             egui::pos2(x, cy),
                             egui::Align2::LEFT_CENTER,
                             format_location(finding.location.as_ref()),
-                            egui::FontId::proportional(12.5),
+                            egui::FontId::proportional(12.0),
                             TEXT_DIM,
                         );
                         x += loc_w;
@@ -2392,7 +2498,7 @@ impl GridLoomApp {
                             egui::pos2(x, cy),
                             egui::Align2::LEFT_CENTER,
                             &finding.explanation,
-                            egui::FontId::proportional(12.5),
+                            egui::FontId::proportional(12.0),
                             TEXT,
                         );
                         let _ = loc_rect;
@@ -2433,7 +2539,7 @@ impl GridLoomApp {
                         ui.label(
                             egui::RichText::new(&finding.rule_id)
                                 .strong()
-                                .size(13.5)
+                                .size(12.5)
                                 .color(TEXT),
                         );
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -2582,7 +2688,7 @@ impl GridLoomApp {
                                 egui::pos2(x, cy),
                                 egui::Align2::LEFT_CENTER,
                                 value,
-                                egui::FontId::proportional(12.5),
+                                egui::FontId::proportional(12.0),
                                 color,
                             );
                             x += w;
@@ -2596,7 +2702,7 @@ impl GridLoomApp {
                             egui::pos2(x + 14.0, cy),
                             egui::Align2::LEFT_CENTER,
                             resolution_label(row.resolution),
-                            egui::FontId::proportional(12.5),
+                            egui::FontId::proportional(12.0),
                             resolution_color(row.resolution),
                         );
                         x += res_w;
@@ -2604,7 +2710,7 @@ impl GridLoomApp {
                             egui::pos2(x, cy),
                             egui::Align2::LEFT_CENTER,
                             format_count_usize(row.reference_count),
-                            egui::FontId::proportional(12.5),
+                            egui::FontId::proportional(12.0),
                             TEXT,
                         );
                         painter.line_segment(
@@ -2634,7 +2740,7 @@ impl GridLoomApp {
         let info = self.state.app_info();
         card(ui, egui::Margin::same(12), |ui| {
             ui.set_width(ui.available_width());
-            ui.label(egui::RichText::new("Storage").strong().size(13.5));
+            ui.label(egui::RichText::new("Storage").strong().size(12.5));
             ui.add_space(4.0);
             egui::Grid::new("settings-storage")
                 .num_columns(2)
@@ -2654,7 +2760,7 @@ impl GridLoomApp {
                     ui.label(egui::RichText::new("Database").small().color(TEXT_DIM));
                     ui.label(
                         egui::RichText::new(&info.database_path)
-                            .size(12.5)
+                            .size(12.0)
                             .monospace()
                             .color(TEXT),
                     );
@@ -2668,7 +2774,7 @@ impl GridLoomApp {
 
         card(ui, egui::Margin::same(12), |ui| {
             ui.set_width(ui.available_width());
-            ui.label(egui::RichText::new("Privacy").strong().size(13.5));
+            ui.label(egui::RichText::new("Privacy").strong().size(12.5));
             ui.add_space(4.0);
             for line in [
                 "Reads workbook structure only: raw formulas, cell values, and VBA are never stored or displayed.",
@@ -2682,7 +2788,7 @@ impl GridLoomApp {
                         TEXT_SOFT,
                     );
                     ui.add_space(10.0);
-                    ui.label(egui::RichText::new(line).size(12.5).color(TEXT_DIM));
+                    ui.label(egui::RichText::new(line).size(12.0).color(TEXT_DIM));
                 });
             }
             ui.add_space(4.0);
@@ -2704,7 +2810,7 @@ impl GridLoomApp {
                 ui.label(
                     egui::RichText::new("Danger zone")
                         .strong()
-                        .size(13.5)
+                        .size(12.5)
                         .color(DANGER_TEXT),
                 );
                 ui.add_space(2.0);
@@ -2755,7 +2861,7 @@ impl GridLoomApp {
                 ui.label(
                     egui::RichText::new("Delete project")
                         .strong()
-                        .size(16.0)
+                        .size(14.5)
                         .color(TEXT),
                 );
                 ui.add_space(4.0);
@@ -2764,7 +2870,7 @@ impl GridLoomApp {
                         "Delete {} and its stored scan history?",
                         target.name
                     ))
-                    .size(13.0),
+                    .size(12.5),
                 );
                 ui.label(
                     egui::RichText::new(
@@ -2823,14 +2929,14 @@ impl GridLoomApp {
             ui.label(
                 egui::RichText::new("GridLoom")
                     .strong()
-                    .size(20.0)
+                    .size(16.0)
                     .color(TEXT),
             );
             ui.add_space(6.0);
             let dots = ".".repeat(1 + (total * 2.2) as usize % 3);
             ui.label(
                 egui::RichText::new(format!("Opening your workbooks{dots}"))
-                    .size(12.5)
+                    .size(12.0)
                     .color(TEXT_DIM),
             );
             ui.add_space(10.0);
@@ -2871,12 +2977,12 @@ impl GridLoomApp {
                     ui.label(
                         egui::RichText::new("GridLoom")
                             .strong()
-                            .size(17.0)
+                            .size(15.0)
                             .color(TEXT),
                     );
                     ui.label(
                         egui::RichText::new(format!("Version {}", self.state.app_info().version))
-                            .size(12.0)
+                            .size(11.5)
                             .color(TEXT_DIM),
                     );
                     ui.add_space(8.0);
@@ -2885,7 +2991,7 @@ impl GridLoomApp {
                             "Local inspection of Excel workbook structure. Files are only read; \
                              nothing is executed and nothing leaves this machine.",
                         )
-                        .size(12.0)
+                        .size(11.5)
                         .color(TEXT_DIM),
                     );
                 });
@@ -2905,46 +3011,58 @@ impl GridLoomApp {
         let Some(page) = self.guide_page else {
             return;
         };
-        const PAGES: [(&str, &str, [&str; 4]); 4] = [
+        const PAGES: [(&str, &str, [&str; 6], &str); 4] = [
             (
                 "Open a project",
-                "Pick a folder of .xlsx or .xlsm workbooks and name the project.",
+                "A project is a folder of workbooks you want to review together.",
                 [
-                    "Choose a folder on Projects. Scan reads it read-only.",
-                    "Every file inside is indexed by relative path.",
-                    "Nothing is modified, executed, or uploaded.",
-                    "Return here any time from the sidebar.",
+                    "Go to the Projects tab (or press 1).",
+                    "Press the green New project button, top right.",
+                    "Type a name so you recognise it later.",
+                    "Press Choose folder and pick a folder of .xlsx or .xlsm files.",
+                    "Press Create project: the overview opens with your folder path.",
+                    "Scans read the folder read-only; files are never modified.",
                 ],
+                "Projects tab",
             ),
             (
                 "Run a scan",
-                "One scan runs at a time; you can cancel it.",
+                "The scan walks the folder and builds the report, one file at a time.",
                 [
-                    "Press Run scan on the overview.",
-                    "Stages: discover, parse, formulas, graph, report.",
-                    "Progress shows the file being read right now.",
-                    "Cancel stops the scan; finished work is kept.",
+                    "On the overview press the green Run scan button, top right.",
+                    "Stages run in order: discover, inspect, finalize, save.",
+                    "The progress card shows the current stage and file.",
+                    "Press Cancel scan to stop; finished work is kept.",
+                    "A partial ribbon appears if some files could not be read.",
+                    "One scan runs at a time per window.",
                 ],
+                "Run scan button",
             ),
             (
                 "Read findings",
-                "Findings describe structure, never values.",
+                "Findings are structural review hints, not verdicts.",
                 [
-                    "Filter by severity chip or search text.",
-                    "Select a row for location and recommendation.",
-                    "Confidence is explicit: confirmed means parsed.",
-                    "No finding is not proof that a workbook is safe.",
+                    "Open the Findings tab (or press 4).",
+                    "Severity chips filter the list; the box searches rule and text.",
+                    "Click a row: the detail card opens below with location and advice.",
+                    "Confidence shows how the finding was derived: confirmed means parsed.",
+                    "The severity bar on the overview shows the mix at a glance.",
+                    "A missing finding is not proof that a workbook is safe.",
                 ],
+                "Findings tab",
             ),
             (
                 "Sharing and safety",
-                "Everything stays on this machine.",
+                "Everything stays on this machine, always.",
                 [
-                    "Reports are stored in the local app data folder.",
-                    "Re-run a scan after changing workbook files.",
-                    "Cell values are not collected by default.",
-                    "The UI never launches office apps or commands.",
+                    "Results are stored in the local encrypted database.",
+                    "Re-run a scan after changing workbook files; Refresh reloads.",
+                    "Raw cell values and VBA source are never stored or shown.",
+                    "No network access exists anywhere in the app.",
+                    "Deleting a project removes its history, never your files.",
+                    "Dependencies shows which workbooks reference which.",
                 ],
+                "Settings tab",
             ),
         ];
         #[derive(PartialEq)]
@@ -2958,29 +3076,42 @@ impl GridLoomApp {
         let response = egui::Modal::new(egui::Id::new("guide-modal"))
             .backdrop_color(modal_scrim())
             .show(ctx, |ui| {
-                ui.set_width(420.0);
-                let (title, intro, bullets) = &PAGES[page.min(PAGES.len() - 1)];
+                ui.set_width(440.0);
+                let (title, intro, bullets, where_to) = &PAGES[page.min(PAGES.len() - 1)];
                 ui.label(
                     egui::RichText::new(format!("Guide · {}", title))
                         .strong()
-                        .size(15.0)
+                        .size(13.5)
                         .color(TEXT),
                 );
                 ui.add_space(2.0);
-                ui.label(egui::RichText::new(*intro).size(12.5).color(TEXT_DIM));
+                ui.label(egui::RichText::new(*intro).size(11.5).color(TEXT_DIM));
                 ui.add_space(8.0);
-                for bullet in bullets {
+                for (step, bullet) in bullets.iter().enumerate() {
                     ui.horizontal(|ui| {
                         ui.painter().circle_filled(
-                            ui.cursor().left_top() + egui::vec2(4.0, 9.0),
-                            3.0,
+                            ui.cursor().left_top() + egui::vec2(4.0, 8.0),
+                            2.5,
                             ACCENT_INK,
                         );
-                        ui.add_space(12.0);
-                        ui.label(egui::RichText::new(*bullet).size(12.5).color(TEXT));
+                        ui.add_space(11.0);
+                        ui.label(egui::RichText::new(*bullet).size(11.5).color(TEXT));
+                        let _ = step;
                     });
                     ui.add_space(4.0);
                 }
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new(format!("Where to click: {}", where_to))
+                            .size(11.0)
+                            .color(ACCENT_INK),
+                    );
+                    if button(ui, "Show me", Btn::Secondary).clicked() {
+                        self.tour_until = Some(now() + Duration::from_secs(12));
+                        self.view = View::Projects;
+                    }
+                });
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
                     for (index, _) in PAGES.iter().enumerate() {
@@ -3053,7 +3184,7 @@ impl GridLoomApp {
                                 );
                                 ui.add_space(10.0);
                                 ui.label(
-                                    egui::RichText::new(&toast.message).size(12.5).color(TEXT),
+                                    egui::RichText::new(&toast.message).size(12.0).color(TEXT),
                                 );
                             })
                         })
@@ -3075,7 +3206,7 @@ impl GridLoomApp {
 
 fn metric(ui: &mut egui::Ui, label: &str, value: &str) {
     ui.label(egui::RichText::new(label).small().color(TEXT_DIM));
-    ui.label(egui::RichText::new(value).size(12.5).color(TEXT));
+    ui.label(egui::RichText::new(value).size(12.0).color(TEXT));
     ui.end_row();
 }
 
@@ -3092,7 +3223,7 @@ fn table_header(ui: &mut egui::Ui, width: f32, columns: &[(&str, f32)]) {
             egui::pos2(x, rect.center().y),
             egui::Align2::LEFT_CENTER,
             *label,
-            egui::FontId::proportional(11.0),
+            egui::FontId::proportional(10.5),
             TEXT_DIM,
         );
         x += w;
