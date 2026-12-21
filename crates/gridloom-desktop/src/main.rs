@@ -768,6 +768,38 @@ fn apply_fonts(ctx: &egui::Context) {
     ctx.set_fonts(defs);
 }
 
+/// Hand a file to the operating system's default spreadsheet application.
+/// The handler is spawned directly (no shell string), and the app does not
+/// wait on it: what the OS does with the file afterwards is the user's own
+/// action, outside the app's boundary.
+fn open_with_default_app(path: &std::path::Path) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    let mut command = {
+        let mut c = std::process::Command::new("xdg-open");
+        c.arg(path);
+        c
+    };
+    #[cfg(target_os = "macos")]
+    let mut command = {
+        let mut c = std::process::Command::new("open");
+        c.arg(path);
+        c
+    };
+    #[cfg(target_os = "windows")]
+    let mut command = {
+        let mut c = std::process::Command::new("explorer");
+        c.arg(path);
+        c
+    };
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+    return Err("This platform has no default-app handler wired up.".to_string());
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    match command.spawn() {
+        Ok(_) => Ok(()),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
 /// The default window size: a fixed 1024x700, capped to fit well inside the
 /// actual desktop even when the display scale makes logical points larger
 /// than physical pixels. The app always opens meaningfully smaller than the
@@ -921,6 +953,8 @@ struct GridLoomApp {
     batch_repair_folder: Option<std::path::PathBuf>,
     /// Damaged relative paths queued for that batch repair.
     batch_repair_paths: Vec<String>,
+    /// Workbook pending a user-confirmed open in the system default app.
+    open_external_confirm: Option<(i64, String)>,
     selected_workbook: Option<String>,
     editor: Option<EditorState>,
     overwrite_confirm: Option<OverwriteConfirm>,
@@ -959,6 +993,7 @@ impl GridLoomApp {
             pre_maximize_pos: None,
             batch_repair_folder: None,
             batch_repair_paths: Vec::new(),
+            open_external_confirm: None,
             selected_workbook: None,
             editor: None,
             overwrite_confirm: None,
@@ -1409,6 +1444,7 @@ impl eframe::App for GridLoomApp {
 
         self.draw_create_modal(ctx);
         self.draw_delete_modal(ctx);
+        self.draw_open_external_modal(ctx);
         self.draw_about_modal(ctx);
         self.draw_help_modal(ctx);
         self.draw_overwrite_modal(ctx);
@@ -2107,7 +2143,9 @@ impl GridLoomApp {
         );
         ui.add_space(6.0);
 
-        let list_h = (ui.available_height() - 122.0).max(120.0);
+        // The footer below measures 4 + 12 + three 32px rows + spacing:
+        // reserve 132 so About is never clipped, at any window height.
+        let list_h = (ui.available_height() - 132.0).max(120.0);
         egui::ScrollArea::vertical()
             .auto_shrink(false)
             .max_height(list_h)
@@ -2225,8 +2263,14 @@ impl GridLoomApp {
 
     fn project_row(&mut self, ui: &mut egui::Ui, project: &ProjectSummary, is_open: bool) {
         let width = ui.available_width();
-        let (rect, response) =
-            ui.allocate_exact_size(egui::vec2(width, 56.0), egui::Sense::click());
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 56.0), egui::Sense::hover());
+        // Explicit id: the conditional delete button below must not shift the
+        // auto-id sequence, or hover and selection states swap between rows.
+        let response = ui.interact(
+            rect,
+            egui::Id::new(("project-row", project.id)),
+            egui::Sense::click(),
+        );
         let sel_t = ui
             .ctx()
             .animate_bool_with_time(response.id.with("sel"), is_open, 0.15);
@@ -2246,7 +2290,11 @@ impl GridLoomApp {
                 egui::pos2(rect.right() - 17.0, rect.center().y),
                 egui::vec2(26.0, 26.0),
             );
-            let dresp = ui.allocate_rect(del_rect, egui::Sense::click());
+            let dresp = ui.interact(
+                del_rect,
+                egui::Id::new(("project-del", project.id)),
+                egui::Sense::click(),
+            );
             delete_rect = dresp.rect;
             delete_hover = dresp.hovered() || dresp.has_focus();
             delete_focus = dresp.has_focus();
@@ -3656,7 +3704,22 @@ impl GridLoomApp {
             return;
         };
         let project_id = self.selected.as_ref().map(|p| p.id);
+        // The section scrolls as one page: table plus the expanded detail
+        // never fall off the bottom of the window, whatever the height.
+        egui::ScrollArea::vertical()
+            .auto_shrink(false)
+            .id_salt("workbooks-scroll")
+            .show(ui, |ui| {
+                self.draw_workbooks_inner(ui, &report, project_id);
+            });
+    }
 
+    fn draw_workbooks_inner(
+        &mut self,
+        ui: &mut egui::Ui,
+        report: &gridloom_core::domain::ScanReport,
+        project_id: Option<i64>,
+    ) {
         let mut rows: Vec<WbRow> = report
             .files
             .iter()
@@ -3970,6 +4033,82 @@ impl GridLoomApp {
                 self.screen = Screen::Editor;
             }
             Err(error) => self.push_toast(error.message, Tone::Error),
+        }
+    }
+
+    /// Hand an existing workbook file to the operating system's default
+    /// spreadsheet application. The user initiates it, the OS handles it,
+    /// and the app spawns the handler directly with no shell in between.
+    /// Returns Err(message) when the file cannot be resolved or launched.
+    fn open_external_file(&mut self, project_id: i64, relative_path: &str) -> Result<(), String> {
+        let path = self
+            .state
+            .workbook_path(project_id, relative_path)
+            .map_err(|error| error.message)?;
+        let result = open_with_default_app(&path);
+        match result {
+            Ok(()) => {
+                self.push_toast(
+                    format!("Opened {} in the default spreadsheet app.", relative_path),
+                    Tone::Ok,
+                );
+                Ok(())
+            }
+            Err(message) => Err(format!(
+                "Could not open {} with the default app: {}",
+                relative_path, message
+            )),
+        }
+    }
+
+    fn draw_open_external_modal(&mut self, ctx: &egui::Context) {
+        let Some((project_id, path)) = self.open_external_confirm.clone() else {
+            return;
+        };
+        #[derive(PartialEq)]
+        enum Action {
+            None,
+            Cancel,
+            Open,
+        }
+        let mut action = Action::None;
+        let response = egui::Modal::new(egui::Id::new("open-external-modal"))
+            .backdrop_color(modal_scrim())
+            .show(ctx, |ui| {
+                ui.set_width(380.0);
+                ui.label(
+                    egui::RichText::new("Open this file in Excel?")
+                        .strong()
+                        .size(13.0)
+                        .color(TEXT),
+                );
+                ui.add_space(4.0);
+                ui.label(
+                    egui::RichText::new(format!(
+                        "{} is damaged or contains macros. Excel may run its macros or try to recover it, and if you save there, the source file changes. GridLoom never does that itself. Continue?",
+                        path
+                    ))
+                    .size(11.0)
+                    .color(TEXT_DIM),
+                );
+                ui.add_space(10.0);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if button(ui, "Open anyway", Btn::Primary).clicked() {
+                        action = Action::Open;
+                    }
+                    ui.add_space(8.0);
+                    if button(ui, "Cancel", Btn::Secondary).clicked() {
+                        action = Action::Cancel;
+                    }
+                });
+            });
+        if action == Action::Open
+            && let Err(message) = self.open_external_file(project_id, &path)
+        {
+            self.push_toast(message, Tone::Error);
+        }
+        if action != Action::None || response.should_close() {
+            self.open_external_confirm = None;
         }
     }
 
@@ -4328,6 +4467,16 @@ impl GridLoomApp {
                     {
                         self.repair_workbook_copy_flow(project.id, &path);
                     }
+                if button_icon(ui, "Open in Excel", Btn::Secondary, Glyph::Folder, 0.0).clicked() {
+                    let has_macros = detail.vba_modules.unwrap_or(0) > 0;
+                    if detail.repairable || has_macros {
+                        self.open_external_confirm = Some((project.id, path.clone()));
+                    } else if let Err(message) =
+                        self.open_external_file(project.id, &path)
+                    {
+                        self.push_toast(message, Tone::Error);
+                    }
+                }
                 if detail.editable && detail.repairable {
                     ui.label(
                         egui::RichText::new(

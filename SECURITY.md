@@ -4,7 +4,7 @@ This file is the security contract for GridLoom. It replaces the earlier specifi
 
 ## 1. Non-negotiable product invariants
 
-1. **Never execute workbook content.** No VBA, macros, formulas, scripts, embedded objects, or external connections are run or evaluated. No office application is launched.
+1. **Never execute workbook content.** No VBA, macros, formulas, scripts, embedded objects, or external connections are run or evaluated by the scanner or the app. The app itself never launches an office application; a user-initiated **Open in Excel** hands the existing file to the operating system's default handler, spawned directly with no shell. What the OS or Excel does with the file afterwards is the user's own action outside the app boundary, and the UI warns before opening damaged or macro-bearing files.
 2. **Never modify source workbooks.** Source files are opened read-only and fingerprinted before and after inspection. Any write attempted against a project's source folder is a defect.
 3. **No network access from the scanning engine or UI.** No telemetry, crash uploads, remote models, URL fetching, update checks, cloud sync, or external link checking.
 4. **No generic shell or filesystem bridge.** The desktop UI invokes a fixed set of named actions in `gridloom-app`. There is no arbitrary command, path read, path write, or shell execution callable from the view layer.

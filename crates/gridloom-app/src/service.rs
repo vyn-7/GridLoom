@@ -331,6 +331,13 @@ impl AppState {
             .map_err(|e| AppError::new("read_failed", e.to_string()))
     }
 
+    /// Absolute path of a workbook inside a project, for user-initiated
+    /// "open with the default app" actions. Read-only resolution with the
+    /// same traversal rejection as every other file access.
+    pub fn workbook_path(&self, project_id: i64, relative_path: &str) -> Result<PathBuf, AppError> {
+        self.resolve_project_file(project_id, relative_path)
+    }
+
     /// Canonical project root, used for copy-destination containment checks.
     fn project_root(&self, project_id: i64) -> Result<PathBuf, AppError> {
         let summary = self.get_project(project_id)?;
