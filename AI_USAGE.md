@@ -180,6 +180,11 @@ This file records substantial AI assistance on GridLoom for CS50x disclosure and
 - **AI-produced:** the editor grid finally looks like a worksheet: every cell paints a card fill and a 0.5px hairline (before this, sparse data floated on a blank void and read as "no grid"), row and column headers get a sunk fill with the selected row and column highlighted in accent, and the selected cell's address plus live range statistics render in a monospace status bar under the grid - Sum, Avg, and Numeric count over the selected range, with formula cells counting through their cached values. Ranges extend by drag or Shift-click; the anchor stays on plain click.
 - **Recorded verification:** `cargo fmt`, `cargo clippy` with no warnings, 130 workspace tests passing, and a scripted desktop run confirming the grid fills and hairlines render and the status bar draws under the grid.
 
+### 2026-12-21: undo/redo, auto column widths, full sheet canvas
+
+- **AI-produced:** the editor takes a grid snapshot before every mutation (cell edits, formula-bar commits, sheet add/rename/remove) and replays it on Ctrl+Z / Ctrl+Y (Shift swaps the direction), capped at 50 steps and covered by two unit tests. Columns auto-size to their content between 64 and 220 pixels so text is readable without resize handles, and every sheet draws a minimum 40x16 cell canvas around its data so a two-row sheet still looks like a worksheet instead of a few floating marks. After Enter in the formula bar or an in-cell editor, focus is surrendered back to the grid - the Excel behavior - so undo, redo, and navigation keys work immediately.
+- **Recorded verification:** `cargo fmt`, `cargo clippy` with no warnings, 132 workspace tests passing (including the two new undo/redo tests), and a live run confirming the full 40x16 canvas renders.
+
 ## What the student should be able to explain
 
 - Why workbook bytes are treated as untrusted and how the parser caps and isolation work.

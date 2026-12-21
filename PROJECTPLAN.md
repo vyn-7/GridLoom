@@ -42,6 +42,13 @@ the editor edits copies; the source folder is never written.
 - [x] Window handling: compact default size, WM-native maximize (respects
       the desktop panel), restore to the same compact size, no UI under the
       OS bottom bar.
+- [x] **Editor: undo/redo, auto column widths, full sheet canvas.** Every
+      mutation (cell edits, formula-bar commits, sheet add/rename/remove)
+      snapshots the grid first: Ctrl+Z restores, Ctrl+Y or Ctrl+Shift+Z
+      reapplies (50 steps, unit tested). Columns size to their content
+      (clamped 64-220px) and every sheet renders a minimum 40x16 cell
+      canvas around its data, so a small sheet still reads as a worksheet.
+      After Enter, focus returns to the grid the way Excel does it.
 - [x] **Editor: worksheet canvas and range statistics.** Every cell now
       paints a fill and a hairline (the grid reads as a grid even when the
       cells are empty), the selected cell's column letter and row number

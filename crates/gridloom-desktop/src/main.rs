@@ -934,6 +934,9 @@ struct EditorState {
     rename_buffer: String,
     /// Sheet pending removal confirmation (only asked when it has rows).
     remove_sheet_confirm: Option<usize>,
+    /// Undo/redo: grid snapshots taken before each mutation.
+    undo_stack: Vec<WorkbookGrid>,
+    redo_stack: Vec<WorkbookGrid>,
     /// Find in sheet: open state, query, matches, and a pending jump.
     find_open: bool,
     find_buffer: String,
@@ -943,6 +946,41 @@ struct EditorState {
 }
 
 impl EditorState {
+    /// Snapshot the grid before a mutation so Ctrl+Z can restore it.
+    fn begin_mutation(&mut self) {
+        self.undo_stack.push(self.grid.clone());
+        if self.undo_stack.len() > 50 {
+            self.undo_stack.remove(0);
+        }
+        self.redo_stack.clear();
+    }
+
+    /// Ctrl+Z: restore the last snapshot.
+    fn undo(&mut self) {
+        if let Some(previous) = self.undo_stack.pop() {
+            self.redo_stack.push(self.grid.clone());
+            self.grid = previous;
+            self.sheet = self.sheet.min(self.grid.sheets.len().saturating_sub(1));
+            self.selected = None;
+            self.range_end = None;
+            self.cell_edit = None;
+            self.dirty = true;
+        }
+    }
+
+    /// Ctrl+Y: reapply the last undone state.
+    fn redo(&mut self) {
+        if let Some(next) = self.redo_stack.pop() {
+            self.undo_stack.push(self.grid.clone());
+            self.grid = next;
+            self.sheet = self.sheet.min(self.grid.sheets.len().saturating_sub(1));
+            self.selected = None;
+            self.range_end = None;
+            self.cell_edit = None;
+            self.dirty = true;
+        }
+    }
+
     /// Recompute matches for the query over the current sheet and jump to
     /// the next one after the selection, wrapping. Matching covers both the
     /// displayed value and a formula's source text, case-insensitive.
@@ -2722,6 +2760,7 @@ impl GridLoomApp {
                         }
                         if let Some(editor) = self.editor.as_mut() {
                             if commit && message.is_none() {
+                                editor.begin_mutation();
                                 editor.grid.sheets[index].name = name;
                                 editor.dirty = true;
                             }
@@ -2752,6 +2791,7 @@ impl GridLoomApp {
                         if let Some(editor) = self.editor.as_mut() {
                             editor.remove_sheet_confirm = None;
                             if armed || sheet.rows.is_empty() {
+                                editor.begin_mutation();
                                 editor.grid.sheets.remove(index);
                                 editor.sheet = index.saturating_sub(1);
                                 editor.selected = None;
@@ -2778,6 +2818,7 @@ impl GridLoomApp {
                     n += 1;
                     name = format!("Sheet{n}");
                 }
+                editor.begin_mutation();
                 editor.grid.sheets.push(egui_grid_sheet(&name));
                 editor.sheet = editor.grid.sheets.len() - 1;
                 editor.selected = None;
@@ -2854,6 +2895,7 @@ impl GridLoomApp {
             {
                 let current = editor.grid.sheets[editor.sheet].cell(r, c).edit_text();
                 if editor.formula_buffer.trim() != current.trim() {
+                    editor.begin_mutation();
                     let value =
                         gridloom_core::edit::GridValue::parse_edit_text(&editor.formula_buffer);
                     let sheet = &mut editor.grid.sheets[editor.sheet];
@@ -2862,6 +2904,9 @@ impl GridLoomApp {
                     editor.dirty = true;
                     editor.selected = Some((r, c));
                     editor.formula_buffer = editor.grid.sheets[editor.sheet].cell(r, c).edit_text();
+                    // Excel returns focus to the grid after Enter, so undo,
+                    // redo, and navigation keys work right away.
+                    buffer_response.surrender_focus();
                 }
             }
             let _ = buffer_response;
@@ -2883,10 +2928,36 @@ impl GridLoomApp {
             editor.cell_edit_focus_pending = false;
         }
 
+        // Undo/redo while no text field holds focus.
+        let text_focus = ui.memory(|m| m.focused().is_some());
+        if !text_focus {
+            let z_action = ui.input(|i| {
+                if i.modifiers.ctrl && i.key_pressed(egui::Key::Z) {
+                    Some(i.modifiers.shift)
+                } else {
+                    None
+                }
+            });
+            if let Some(shift) = z_action
+                && let Some(editor) = self.editor.as_mut()
+            {
+                if shift {
+                    editor.redo();
+                } else {
+                    editor.undo();
+                }
+            }
+        }
+        if !text_focus
+            && ui.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::Y))
+            && let Some(editor) = self.editor.as_mut()
+        {
+            editor.redo();
+        }
+
         // Keyboard grid navigation, Excel-style: arrows move the selection,
         // Enter commits and steps down, Escape discards the buffer. Only
         // while no text field holds focus.
-        let text_focus = ui.memory(|m| m.focused().is_some());
         if !text_focus && let Some((r, c)) = state.selected {
             let move_sel = ui.input(|i| {
                 if i.key_pressed(egui::Key::ArrowDown) {
@@ -2916,6 +2987,7 @@ impl GridLoomApp {
             && let Some((r, c)) = state.selected
             && let Some(editor) = self.editor.as_mut()
         {
+            editor.begin_mutation();
             let value = gridloom_core::edit::GridValue::parse_edit_text(&editor.formula_buffer);
             let sheet = &mut editor.grid.sheets[editor.sheet];
             sheet.ensure(r, c);
@@ -2933,12 +3005,39 @@ impl GridLoomApp {
             editor.formula_buffer = editor.grid.sheets[editor.sheet].cell(r, c).edit_text();
         }
 
-        // Grid.
+        // Grid. Sheets always show a full worksheet canvas: a minimum extent
+        // of empty cells around the data, the way a spreadsheet reads.
+        const MIN_ROWS: usize = 40;
+        const MIN_COLS: usize = 16;
         let sheet = &state.grid.sheets[state.sheet.min(state.grid.sheets.len().saturating_sub(1))];
-        let rows = sheet.rows.len();
-        let cols = sheet.rows.iter().map(|r| r.len()).max().unwrap_or(0).max(1);
-        let cell_w = 96.0;
+        let rows = sheet.rows.len().max(MIN_ROWS);
+        let cols = sheet
+            .rows
+            .iter()
+            .map(|r| r.len())
+            .max()
+            .unwrap_or(0)
+            .max(1)
+            .max(MIN_COLS);
         let cell_h = 22.0;
+        // Column widths follow their content: readable without a resize
+        // handle, clamped so one long cell cannot swallow the sheet.
+        let widths: Vec<f32> = (0..cols)
+            .map(|c| {
+                let longest = (0..sheet.rows.len())
+                    .filter_map(|r| sheet.rows.get(r).and_then(|row| row.get(c)))
+                    .map(|v| {
+                        if matches!(v, gridloom_core::edit::GridValue::Empty) {
+                            0
+                        } else {
+                            v.value_text().len()
+                        }
+                    })
+                    .max()
+                    .unwrap_or(0);
+                (longest as f32 * 6.2 + 22.0).clamp(64.0, 220.0)
+            })
+            .collect();
         let selected = state.selected;
         egui::ScrollArea::both()
             .auto_shrink(false)
@@ -2950,11 +3049,11 @@ impl GridLoomApp {
                 let sel_col = selected.map(|(_, c)| c);
                 ui.horizontal(|ui| {
                     ui.allocate_exact_size(egui::vec2(row_w, header_h), egui::Sense::hover());
-                    for c in 0..cols {
+                    for (c, width) in widths.iter().enumerate() {
                         let label = column_letter(c);
                         let active = sel_col == Some(c);
                         let (rect, _) = ui.allocate_exact_size(
-                            egui::vec2(cell_w, header_h),
+                            egui::vec2(*width, header_h),
                             egui::Sense::hover(),
                         );
                         if active {
@@ -2995,7 +3094,7 @@ impl GridLoomApp {
                                     // Drag extends a range; click sets the
                                     // anchor; shift-click extends it.
                                     let (rect, response) = ui.allocate_exact_size(
-                                        egui::vec2(cell_w, cell_h),
+                                        egui::vec2(widths[c], cell_h),
                                         egui::Sense::click_and_drag(),
                                     );
                                     let in_range = range_rect(selected, state.range_end)
@@ -3077,6 +3176,7 @@ impl GridLoomApp {
                                                 gridloom_core::edit::GridValue::parse_edit_text(
                                                     &buffer,
                                                 );
+                                            editor.begin_mutation();
                                             let sheet_mut = &mut editor.grid.sheets[editor.sheet];
                                             sheet_mut.ensure(r, c);
                                             sheet_mut.rows[r][c] = parsed;
@@ -3088,6 +3188,7 @@ impl GridLoomApp {
                                                 sheet_mut.cell(next_row, c).edit_text();
                                             editor.cell_edit = None;
                                             editor.cell_edit_focus_pending = false;
+                                            edit_response.surrender_focus();
                                         } else if let Some(editor) = self.editor.as_mut() {
                                             editor.cell_edit_buffer = buffer;
                                             editor.cell_edit_focus_pending = false;
@@ -4592,6 +4693,8 @@ impl GridLoomApp {
                     renaming_sheet: None,
                     rename_buffer: String::new(),
                     remove_sheet_confirm: None,
+                    undo_stack: Vec::new(),
+                    redo_stack: Vec::new(),
                     find_open: false,
                     find_buffer: String::new(),
                     find_matches: Vec::new(),
@@ -4686,6 +4789,7 @@ impl GridLoomApp {
             && let Some(editor) = self.editor.as_mut()
         {
             editor.remove_sheet_confirm = None;
+            editor.begin_mutation();
             editor.grid.sheets.remove(index);
             editor.sheet = index.saturating_sub(1);
             editor.selected = None;
@@ -5086,18 +5190,32 @@ impl GridLoomApp {
                 ui.add_space(6.0);
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+                    // One row per sheet, aligned columns: name, then facts.
                     for (name, vis, formulas) in &detail.sheets {
-                        let mut label = name.clone();
-                        if *formulas > 0 {
-                            label.push_str(&format!(
-                                " · {} formulas",
-                                format_count_usize(*formulas)
-                            ));
-                        }
-                        if vis != "visible" {
-                            label.push_str(&format!(" · {vis}"));
-                        }
-                        chip(ui, &label, 0, false, None);
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new(name).size(11.0).color(TEXT));
+                            ui.add_space(8.0);
+                            if *formulas > 0 {
+                                ui.label(
+                                    egui::RichText::new(format!(
+                                        "{} formula{}",
+                                        format_count_usize(*formulas),
+                                        if *formulas == 1 { "" } else { "s" }
+                                    ))
+                                    .size(10.5)
+                                    .color(TEXT_DIM),
+                                );
+                            } else {
+                                ui.label(
+                                    egui::RichText::new("no formulas")
+                                        .size(10.5)
+                                        .color(TEXT_SOFT),
+                                );
+                            }
+                            if vis != "visible" {
+                                ui.label(egui::RichText::new(vis).size(10.5).color(WARNING_TEXT));
+                            }
+                        });
                     }
                 });
             }
@@ -5918,4 +6036,96 @@ fn main() -> eframe::Result<()> {
             Ok(Box::new(app))
         })
     })
+}
+
+#[cfg(test)]
+mod editor_undo_tests {
+    use super::*;
+
+    #[test]
+    fn undo_restores_the_grid_before_the_mutation() {
+        let mut state = EditorState {
+            project_id: 1,
+            relative_path: "t.xlsx".into(),
+            file_name: "t.xlsx".into(),
+            is_xlsm: false,
+            grid: WorkbookGrid {
+                sheets: vec![egui_grid_sheet("Sheet1")],
+                truncated: false,
+            },
+            sheet: 0,
+            selected: None,
+            formula_buffer: String::new(),
+            formula_focus: false,
+            show_formulas: false,
+            dirty: false,
+            saved_copy_name: None,
+            cell_edit: None,
+            range_end: None,
+            undo_stack: Vec::new(),
+            redo_stack: Vec::new(),
+            cell_edit_buffer: String::new(),
+            cell_edit_focus_pending: false,
+            renaming_sheet: None,
+            rename_buffer: String::new(),
+            remove_sheet_confirm: None,
+            find_open: false,
+            find_buffer: String::new(),
+            find_matches: Vec::new(),
+            find_focus_pending: false,
+            find_scroll_pending: false,
+        };
+        state.begin_mutation();
+        state.grid.sheets[0].ensure(0, 0);
+        state.grid.sheets[0].rows[0][0] = gridloom_core::edit::GridValue::parse_edit_text("999");
+        state.undo();
+        assert!(matches!(
+            state.grid.sheets[0].cell(0, 0),
+            gridloom_core::edit::GridValue::Empty
+        ));
+        assert!(state.dirty);
+        state.redo();
+        assert_eq!(
+            state.grid.sheets[0].cell(0, 0).edit_text(),
+            "999".to_string()
+        );
+    }
+
+    #[test]
+    fn undo_of_nothing_is_a_no_op() {
+        let mut state = EditorState {
+            project_id: 1,
+            relative_path: "t.xlsx".into(),
+            file_name: "t.xlsx".into(),
+            is_xlsm: false,
+            grid: WorkbookGrid {
+                sheets: vec![egui_grid_sheet("Sheet1")],
+                truncated: false,
+            },
+            sheet: 0,
+            selected: None,
+            formula_buffer: String::new(),
+            formula_focus: false,
+            show_formulas: false,
+            dirty: false,
+            saved_copy_name: None,
+            cell_edit: None,
+            range_end: None,
+            undo_stack: Vec::new(),
+            redo_stack: Vec::new(),
+            cell_edit_buffer: String::new(),
+            cell_edit_focus_pending: false,
+            renaming_sheet: None,
+            rename_buffer: String::new(),
+            remove_sheet_confirm: None,
+            find_open: false,
+            find_buffer: String::new(),
+            find_matches: Vec::new(),
+            find_focus_pending: false,
+            find_scroll_pending: false,
+        };
+        state.undo();
+        state.redo();
+        assert_eq!(state.grid.sheets.len(), 1);
+    }
 }
