@@ -80,7 +80,7 @@ interaction contract is in [DESIGN.md](DESIGN.md).
   database, so this protects against casual copying rather than a compromised
   user account.
 - **Native desktop UI** built with Rust and eframe/egui, including keyboard
-  focus, accessible controls, first-run guidance, live scan progress, safe
+  focus, accessible controls, a first-run panel with on-demand help, live scan progress, safe
   cancellation, path and severity filters, and explicit empty, partial,
   failure, and unsupported states.
 

@@ -1,185 +1,156 @@
 # GridLoom Design System
 
-This file is the visual and interaction contract for the GridLoom desktop app. It applies to every page, dialog, state, and future surface. The companion rules live in `SECURITY.md` (safety and privacy) and `AI_USAGE.md` (authorship disclosure).
+This file is the visual and interaction contract for the GridLoom desktop app. It applies to every screen, dialog, state, and future surface. Companion rules live in `SECURITY.md` (safety and privacy) and `AI_USAGE.md` (authorship disclosure). Product context lives in `PRODUCT.md`.
 
 ## 1. Design read
 
-GridLoom is a working instrument for people who inherit folders of business-critical spreadsheets. The interface should feel calm, exact, and inspectable: a dark ink workspace with green accent highlights where the workbook mark, status dots, and honest state panels do most of the explaining. Information density is medium: show the signal as numbers, bars, and buttons; let the user open the evidence.
+Reading this as: a desktop Operate tool for one person inheriting a folder of business-critical spreadsheets, built as a calm instrument in the workbook-green identity, dial ENERGY 2 / RHYTHM 2 / MOTION 2.
 
-Dials:
+The interface is a master-detail shell, not a tabbed site:
 
-| Dial | Setting | Meaning |
-|---|---|---|
-| Visual ambition | 7/10 | Brand-led shell, workbook mark, purposeful data visuals |
-| Text density | 4/10 | Short labels, numbers, visual states; long copy only inside evidence details |
-| Motion | 3/10 | Short state transitions and one live-scan indicator, never decorative loops |
-| Ornament | 2/10 | Hairline borders, flat panels, no glows, gradients, or left stripes |
-| Radius | Subtle | 8px panels, 6px controls and chips; no pill-everything |
-| Theme | Fixed dark | Deep ink workspace, green accent highlights; no theme toggle |
+- **Project library (left, 264px).** Brand, New project, project search, the project list, and a quiet footer (Settings, How it works, About). This is the only global navigation. Multiple projects are managed here: search filters by name or path, each row shows scan status and finding count, and deletion lives on the row.
+- **Workspace (main).** Exists only inside an open project. A header (project name, path, status, Refresh, Run scan) and a **segmented control** (Overview, Workbooks, Findings, Dependencies) that belongs to the project, not the app. There is no global tab bar and no blocked or dimmed navigation: sections that need a project simply do not exist until one is open.
+- **Launch flow.** No splash delay and no welcome gate. Launch opens the most recently used project on its Overview. With no projects on disk, the workspace shows the first-run panel (findings of the flow in one visual, one primary action). Onboarding is taught by empty states in context, never by a tour that points at controls or narrates clicks. Help is user-opened from the library footer.
+
+Why each choice, in one line:
+
+- Sidebar library: managing several folders is the recurring job, so it stays visible while evidence is read.
+- Segmented control inside the project: the four sections are one project's views, not four apps.
+- No launch animation: the app is opened daily; delay reads as slowness, not polish.
+- Help dialog on demand: guidance the user asks for beats guidance imposed at them.
 
 ## 2. Identity from `assets/icon.svg`
 
-The app icon is a rounded Excel-green tile holding a white workbook sheet with a folded corner and a green spreadsheet table. That mark supplies the whole palette and visual vocabulary.
+The app icon is a rounded Excel-green tile holding a white workbook sheet with a folded corner and a green spreadsheet table. That mark supplies the palette and the one recurring motif: **the sheet and its segmented rows**.
 
-- **Dark ink:** the workspace. `#10141A` canvas, `#161C24` panels, `#0B0E13` inset areas and tracks, `#1B222C` hover.
-- **Workbook green:** the single accent. `#2E7D4F` fills and active states, `#266A43` hover, `#1B2B20` selected surfaces, `#2E5538` accent borders, `#7CCF9B` accent text on dark.
-- **Rail:** near-black `#0C0F14` with `#1F623D` selected item and `#EDF2F7` text.
-- **Status tones** keep the tinted-background plus dark-ink pairs defined in section 3.
+- **Dark ink workspace.** Canvas `#10141A`, panels `#161C24`, sunken tracks `#0B0E13`, library rail `#0A0D12` (one step darker than canvas so the shell has depth without shadows).
+- **Workbook green, the single accent.** `#2E7D4F` fills, `#266A43` hover, `#1B2B20` selected surfaces, `#2E5538` accent borders, `#7CCF9B` accent text on dark. Green appears at the key moment only: primary action, selection, resolved/completed state.
+- **Status tones** are bright dots plus matching text on dark, listed in section 3. Never color alone.
 
-Logo usage:
+Logo usage: 28px in the library brand row, 72px on the first-run panel, 48px in About, rasterized `assets/icon.png` for the window icon. Never recolored, rotated, or given a glow.
 
-- Sidebar brand row: 28px mark drawn with painter primitives next to the wordmark.
-- Onboarding hero: 64px mark.
-- Window and taskbar icon: rasterized from `assets/icon.png` (512px, generated from the same geometry as the SVG).
-- Never recolor, rotate, add glow, or place the icon on a busy photograph.
+Motifs (each carries information, none is decoration):
 
-Motifs:
-
-- **Segmented strip:** a single horizontal bar showing real proportions (file outcomes, severity mix), always paired with labels and counts.
-- **Thread rail:** connected stage nodes for scan progress, drawn with 2px lines and filled nodes for completed or active states.
-- **Workbook mark in empty states:** the 28px to 64px workbook tile, not emoji or stock illustrations.
-- **Status dots:** small colored dots beside statuses, always paired with a text label.
+- **Segmented strip:** one bar showing real proportions (severity mix, file outcomes), segments separated by 3px gaps, always with a dot, label, and count legend.
+- **Stage rail:** connected nodes for the four scan stages; done, current, and upcoming are three shapes, not three colors.
+- **Sheet illustration in empty states:** a drawn workbook sheet with table rows, sized to the state. It says "workbook" in the product's own vocabulary.
+- **Status dot plus label:** dot, word, and count travel together everywhere.
 
 ## 3. Color tokens
 
-All text and meaningful indicator colors meet WCAG AA contrast on their stated surfaces. Ratios below were checked with the antislop contrast script.
+All text meets WCAG AA on its stated surface. Body text is never below 4.5:1.
 
-| Token | Value | Use | Contrast check |
-|---|---|---|---|
-| `canvas` | `#10141A` | Workspace background | `#E6ECF3` on canvas 15.5:1 |
-| `surface` | `#161C24` | Panels, dialogs, inputs | `#E6ECF3` on surface 14.4:1 |
-| `surface-alt` | `#1B222C` | Hover fill, raised rows | decorative |
-| `surface-sunken` | `#0B0E13` | Tracks, dividers, bar tracks | decorative |
-| `border` | `#2A3340` | Hairline panel and row borders | decorative |
-| `border-strong` | `#3B4655` | Input and secondary button borders | decorative |
-| `ink` | `#E6ECF3` | Headings and body text | 14.4:1 on surface |
-| `ink-muted` | `#8FA3B8` | Secondary copy and captions | 6.6:1 on surface, 7.1:1 on canvas |
-| `ink-soft` | `#7C8EA2` | Disabled-adjacent labels, non-critical metadata | 5.1:1 on surface |
-| `rail` | `#0C0F14` | Navigation rail | text `#EDF2F7` on rail >15:1 |
-| `rail-raised` | `#151A22` | Rail hover and brand tile backing | decorative |
-| `rail-active` | `#1F623D` | Selected navigation item | `#EDF2F7` 6.5:1 |
-| `rail-ink` | `#EDF2F7` | Rail primary text | >15:1 on rail |
-| `rail-muted` | `#8FA3B8` | Rail secondary text | 6.6:1 on rail |
-| `accent` | `#2E7D4F` | Primary button fill, active accents, bar green | `#FFFFFF` on accent 5.0:1 |
-| `accent-hover` | `#266A43` | Primary hover | `#FFFFFF` >5:1 |
-| `accent-ink` | `#7CCF9B` | Accent text on dark surfaces and on accent-soft | 9.2:1 on surface, 8.0:1 on `#1B2B20` |
-| `accent-soft` | `#1B2B20` | Selected row, active chip, success ribbon | `#7CCF9B` 8.0:1 |
-| `accent-border` | `#2E5538` | Accent panel borders | decorative |
-| `running` | `#7EB3E8` | Running status and in-process indicators | >6:1 on surface |
-| `focus` | `#6FBFE0` | Focus outline on dark surfaces | >3:1 against surface |
-| `danger` | `#C73840` | Destructive button fill | `#FFFFFF` 5.2:1 |
-| `danger-text` | `#FFB3B6` | Error text on dark | 10.2:1 on `#2B1416` |
-| `danger-bg` | `#2B1416` | Error ribbon | `#FFB3B6` 10.2:1 |
-| `warning-text` | `#FFE08B` | Warning text | 12.2:1 on `#2B220E` |
-| `warning-bg` | `#2B220E` | Partial or caution ribbon | `#FFE08B` 12.2:1 |
-| `ok-text` | `#7CCF9B` | Success text | 8.0:1 on `#1B2B20` |
-| `ok-bg` | `#1B2B20` | Completed or resolved ribbon | `#7CCF9B` 8.0:1 |
+| Token | Value | Use |
+|---|---|---|
+| `canvas` | `#10141A` | Workspace background |
+| `surface` | `#161C24` | Panels, dialogs, inputs |
+| `surface-raised` | `#1B222C` | Hover fill, selected segment, floating toast fill |
+| `surface-sunken` | `#0B0E13` | Tracks, segmented control trough, table headers |
+| `border` | `#2A3340` | Hairline panel and row borders |
+| `border-strong` | `#3B4655` | Input and secondary button borders |
+| `ink` | `#E6ECF3` | Headings and body text (14.4:1 on surface) |
+| `ink-muted` | `#8FA3B8` | Secondary copy and captions (6.6:1 on surface) |
+| `ink-soft` | `#7C8EA2` | Metadata, paths (5.1:1 on surface) |
+| `rail` | `#0A0D12` | Library sidebar |
+| `rail-hover` | `#151C25` | Library row hover |
+| `accent` | `#2E7D4F` | Primary fill, active accents (white text 5.0:1) |
+| `accent-hover` | `#266A43` | Primary hover |
+| `accent-ink` | `#7CCF9B` | Accent text on dark (9.2:1 on surface) |
+| `accent-soft` | `#1B2B20` | Selected row, selected chip (accent-ink 8.0:1) |
+| `accent-border` | `#2E5538` | Accent panel borders |
+| `running` | `#7EB3E8` | Running state (>6:1 on surface) |
+| `focus` | `#6FBFE0` | 2px focus ring on every control |
+| `danger` | `#C73840` | Destructive fill (white text 5.2:1) |
+| `danger-text` / `danger-bg` | `#FFB3B6` / `#2B1416` | Error text on error ribbon (10.2:1) |
+| `warning-text` / `warning-bg` | `#FFE08B` / `#2B220E` | Partial scan ribbon (12.2:1) |
 
-Status and severity tones use bright dots and matching text on dark surfaces, always paired with a text label. The severity bar and legend use the same tones:
+Severity and status tones (dot plus text, always paired): critical `#F2666B`, high `#F78D3A`, medium `#E3B34D`, low and running `#7EB3E8`, info and pending `#8FA3B8`, completed and resolved `#7CCF9B`, partial and ambiguous `#E3B34D`, failed and unresolved `#F2666B`.
 
-- `critical`: bright red `#F2666B`
-- `high`: orange `#F78D3A`
-- `medium`: ochre `#E3B34D`
-- `low`: steel blue `#7EB3E8`
-- `info`: slate `#8FA3B8`
-- `running`: steel blue `#7EB3E8`
-- `completed`, `parsed`, `resolved`: green `#7CCF9B`
-- `partial`, `ambiguous`: ochre `#E3B34D`
-- `failed`, `unresolved`: bright red `#F2666B`
-- `cancelled`, `unsupported`, `skipped`, `pending`: slate `#8FA3B8`
+## 4. Typography, spacing, shape
 
-## 4. Typography, spacing, and shape
-
-Font: the egui system sans, with monospace reserved for paths, rule IDs, hashes, and code-like values. Minimum text size is 10px (tile sublines only); body copy is 12.5px. Headings use weight 700; actions use weight 600.
+Font: the egui system sans; monospace only for paths, rule IDs, and locations (data, not costume). Sentence case everywhere. No tracked-out uppercase labels.
 
 | Role | Size | Weight | Use |
 |---|---|---|---|
-| `caption` | 10.5px | 400 | Tile labels, table headers, metadata |
-| `small` | 11.5px | 400 | Supporting facts, status lines, table cells |
-| `body` | 12.5px | 400 | Standard copy and button labels |
-| `section` | 12.5px | 700 | Panel and card titles |
-| `title` | 15px | 700 | Page titles |
-| `hero` | 17px | 700 | First-launch headline |
-| `metric` | 16px | 700 | Stat tile numerals |
+| `caption` | 10.5px | 400 | Table headers, meta lines |
+| `small` | 11.5px | 400 | Supporting facts, table cells, chips |
+| `body` | 12.5px | 400 | Copy, controls |
+| `section` | 13px | 700 | Card titles |
+| `title` | 18px | 700 | Project name, page headings |
+| `first-run` | 22px | 700 | First-run headline only |
+| `metric` | 20px | 700 | Stat numerals |
 
-Spacing scale: 4, 6, 8, 10, 12, 16px. Cards use 12px padding (10px in table cards) and 8 to 10px gaps between sections. Controls are 28px tall and chips 24px tall: a compact desktop density, user-directed; table rows are 22px.
+Spacing scale: 4, 8, 12, 16, 20, 24px. More space above a heading than below it. Content padding 24px; card padding 16px (table cards 8px vertical); section gaps 16px; control rows on a 4px rhythm. Buttons 32px tall (30px segmented and chip rows), 12px horizontal padding, icon 16px with 6px gap when present. Table rows 30px.
 
-Radii: 8px for cards and panels, 6px for buttons, inputs, and filter chips, full-round only for status dots.
+Radii: 10px panels and cards, 8px rows, 7px controls and chips, full-round only for status dots. **No pill-everything.**
 
-Shadows: none. Panels sit flat on the canvas; the modal scrim, not a shadow, separates dialogs. No glows, inner shadows, or colored shadows.
+Elevation: panels sit flat. A shadow exists only on elements that float above the page (toasts, dialogs): offset `[0, 6]`, blur 18, black at ~35%. No glows, no gradients, no left-edge stripes, no background grid. The spreadsheet grid appears only as content (the sheet illustration and the mark's table), where it is the subject, not texture.
+
+**Text fit rule:** every single-line text that can exceed its container (project names, paths, table cells, current file during scan) is elided to its column width with an ellipsis, and the full value is available by hover tooltip. Columns share one width solver between header and rows, so headers and cells align at every window width, including the 920px minimum.
 
 ## 5. Motion
 
-Motion explains state change; it never performs fake activity.
+Motion explains state change; it never performs fake activity and never loops on a static page. All entrances are ease-out from an already-visible state (never scale 0, never ease-in).
 
-- Duration: 120ms for hover and press color changes, 180ms for selected navigation and panel entrance fades, 240ms for progress width and stage transitions, 900ms for the single live-scan pulse.
-- Easing: `ease-out` for entrances and width changes, `ease-in-out` for the live-scan pulse.
-- Startup loading: the first ~1.1s of launch draws the workbook mark revealing bottom-up with a scale-in, then a gentle breathing pulse while a wordmark, a short caption, and one indeterminate track show; the shell appears at ~1.8s. The loading view is a real state gate, not a fake progress bar.
-- Allowed loops: only the startup loading animation, the indeterminate scan indicator, and the active scan stage pulse, and only while the app is opening or a scan is actually running. One exception: the "click here" guidance ring pulses around the Projects tab and the first-project button while no project is open, or during an active guided tour step; it is a pointer, not decoration, and stops the moment a project opens or the tour ends. Nothing idles on static pages.
-- No animated counters, no parallax, no infinite ambient motion on onboarding, no marquee text.
-- egui animations run through `animate_bool_with_time` and are gated by their state (hover, selection, live scan). egui does not currently gate on the OS reduced-motion preference; this upstream limitation is recorded in `README.md`, not hidden.
+| Element | Motion | Duration |
+|---|---|---|
+| Button hover, press | Fill eases; pressed state scales the rect to 0.97 about its center | 100ms / 60ms |
+| Library rows, segments, chips | Hover and selection fills ease; selection is fill plus border plus text weight | 150ms |
+| Screen and section change | Content fades in rising 8px (opacity plus offset, simultaneous) | 220ms |
+| Finding detail | Same 180ms fade-rise when a selection is made; cleared selections vanish with the state | 180ms |
+| Toasts | Enter from bottom-right with 16px rise and fade; exit 200ms to the same edge; a hairline countdown shows remaining life; click or the close button dismisses with the exit motion | 280ms in, 200ms out |
+| Scan progress | Bar width eases to the real count; the active stage node pulses only while a scan runs | 220ms ease |
+| Dialogs | egui Modal fade | framework |
+
+Allowed loops: the indeterminate scan indicator and the active stage pulse, only while a scan is actually running. Nothing pulses to attract attention. egui does not gate on the OS reduced-motion preference in this build; that limitation is recorded in `README.md`, not hidden.
+
+Keyboard-initiated changes (number keys, Escape) get no entrance animation beyond the selection fill, because they are used too often to tolerate delay.
 
 ## 6. Component contracts
 
-- `Button`: egui custom button with `primary`, `secondary`, `quiet`, and `danger` variants plus quiet-danger for row-level delete. Height 28px, 12px horizontal padding, 6px radius, animated hover and pressed fills, visible 2px focus ring, disabled fill with readable text. Label from text; Enter and Space activate a focused button.
-- `NavTab`: horizontal tab on the top command bar with a drawn glyph, label, optional live count badge, selected fill (`rail-active`), hover fill (`rail-raised`), an animated accent underline under the selected tab, and a focus ring. Selection is fill plus underline, never color alone. Number keys 1-6 switch views and are ignored while a text field or dialog holds focus.
-- `Panel`: flat white surface, 1px `border` stroke, 8px radius, 12px padding, no shadow. Used for grouped content, never as a wall of identical tiles. In-card tables and lists scroll inside a capped height (320px) so everything below stays on screen; no page content may exceed the window, and wrapped rows (legend, tiles) are the fallback for narrow widths.
-- `Ribbon`: tinted state band for partial scans and failures: pale tone background, tone border, short heading and body, no left border stripe.
-- `Chip`: 24px toggleable filter with a real count; selected state uses `accent-soft` fill, `accent-border` stroke, and `accent-ink` text.
-- `StatTile`: white tile with a 20px numeral, optional 10.5px qualifier line, and an 11px label. Numbers come from real scan totals only.
-- `MixBar`: one horizontal bar with segments sized by real counts; zero-count severities are omitted, an adjacent dot-label-count legend follows, and an all-zero scan shows an explicit zero track with the safety note.
-- `ThreadSteps`: horizontal stage rail with filled nodes for completed or active stages, hollow nodes for upcoming ones, and a text label per stage.
-- `Modal`: dark scrim (`#0E1622` at 190 alpha), centered surface, Escape closes, destructive dialog forwards focus to Cancel.
-- Inputs: egui `TextEdit` with a visible label beside or above it and hint text when empty; read-only paths render as monospace text. Disabled states are real.
-- Tables and lists: hairline separators, 22px rows, painter-drawn headers sharing the row x offsets, status dots with text labels, explicit filtered-empty rows.
+- `Button`: primary, secondary, quiet, danger, quiet-danger, each with optional 16px line icon. 32px tall, 7px radius, hover fill, 0.97 press scale, 2px focus ring, readable disabled state. Enter and Space activate.
+- `IconButton`: 28px quiet square for row delete and dialog close. Icon color rises to the danger tone on hover for destructive actions. Always has a tooltip.
+- `LibraryRow`: 58px row, status dot, name (strong, elided), path (mono, elided), meta line (status, time, findings count). Selected is fill plus border; hover is fill. Delete appears on hover or selection. The whole row is one click target; single click opens.
+- `SegmentedControl`: sunken trough, 30px segments with icon, label, and live count badge where the count is decision-relevant (Workbooks, Findings). Selected segment is raised fill plus accent border plus full-strength text. Number keys 1 to 4 switch sections when no text field or dialog has focus.
+- `Panel`: flat surface, 1px border, 10px radius, 16px padding. Grouped content only, never a wall of identical tiles. Tables sit in panels and scroll internally to the remaining window height; page content never exceeds the window.
+- `StatTile`: label, 20px numeral, one qualifier line. Silent until hovered (border warms, chevron appears); tiles that navigate say so by cursor and chevron.
+- `MixBar`: segments with 3px gaps sized by real counts; zero-count entries are omitted and the legend follows with dot, label, count. An all-zero scan shows the empty track and the honesty sentence.
+- `StageRail`: four equal columns; node, connector, and centered label per stage. Done nodes carry a check, the current node pulses (scan running only), upcoming nodes are hollow.
+- `Chip`: toggleable filter with a real count and a severity or resolution dot. Selected is accent-soft fill, accent border, accent-ink text.
+- `Toast`: floating card, status icon in a filled disc, wrapped message, close button, countdown hairline. Maximum four stacked; oldest exits first.
+- `Modal`: scrim, centered surface, Escape closes, focus starts in the first field, destructive dialogs focus Cancel. One primary action per dialog.
+- `Table`: header row on the sunken fill, 30px rows, hairline separators, hover fill, numeric columns right-aligned, every text cell elided to its column. Filtered-empty rows are explicit and offer to clear the filter.
+- `Ribbon`: tinted state band (partial, failed, cancelled) with an icon, one title line, one sentence, and the one action that resolves it. No left stripe.
 
-## 7. Flow and low-text page patterns
+## 7. Page patterns
 
-The app is a flow, not a free-for-all. First launch shows a welcome screen: the workbook mark reveals with the headline and two choices, "Take the guided tour" or "Skip to projects". The tour is a floating card that walks through the real UI while it happens: each step names where to click, pulses a ring around that exact element, and auto-advances when the element is clicked (Projects tab, then New project, then Create project, then Run scan, then Findings). The Overview is not a tab at all: it opens with its project, so the flow is linear. Until a project opens the top bar shows only Projects and Settings; the Workbooks, Findings, and Dependencies tabs appear once a project is open, and a pulsing "click here" ring points at the Projects tab while the folder is still empty.
+- **First run (no projects):** library shows the empty list line. Workspace centers a 560px column: mark, one headline, one sentence, a three-stage flow rail (folder, scan, report) drawn as icon badges on a connector line, one primary action ("Add your first project"), one quiet action ("How scanning works"), one privacy line. No numbered steps, no click instructions.
+- **Create project:** modal dialog, name field focused, folder picker with the chosen path in a sunken readout, inline validation error, Cancel and Create project. Success opens the new project's Overview and confirms with a toast.
+- **Overview, never scanned:** one panel with the sheet illustration, "No scans yet for {name}", the read-only assurance in one line, primary "Run first scan", and three quiet fact chips (Read-only, Local only, Structure only). The empty state is the onboarding.
+- **Overview, scanned:** ribbons first when partial or failed; four stat tiles; severity and file-outcome bars side by side (stacked under 980px); scan limits collapse to one caption line. The header keeps the one primary action (Run scan / Scan again).
+- **Scanning:** progress panel with stage title, count or spinner, eased bar, current file (mono, elided), stage rail, Cancel. Switching sections during a scan is allowed; progress lives in the header status.
+- **Workbooks / Findings / Dependencies:** count line and search on one toolbar row; filter chips where filters exist; table in a panel. Findings use master-detail: the table keeps 340px on its right for the selected finding's detail (evidence, explanation, why it matters, recommendation, limitations) when the window is wide enough, stacked below otherwise. No scan results yet renders the same honest empty panel as Overview with a Run scan action, not a dead table.
+- **Settings:** storage facts (version, size, status, database path elided with tooltip), three short privacy lines with check icons, scan limits. Project deletion is not repeated here; it lives on the library row where the project is.
+- **How it works:** a short dialog with four icon rows (add a folder, run a scan, read findings, check links), each one line, opened from the library footer and first run. It teaches the model, not the mouse.
 
-- **Top command bar:** 46px rail-colored bar with the workbook mark, the wordmark, the view tabs (glyph, label, live count badge, keyboard shortcut via tooltip), and Guide and About on the right. No left sidebar; content uses the full window width. The Overview is not a tab: opening a project lands on its overview.
-- **Page header:** title plus at most one short subtitle sentence. Actions sit on the right; a page has one primary action.
-- **Overview:** visual report. Header carries the project name, path, Refresh, and Run scan. A completed scan shows a status dot line, five stat tiles (workbooks, parsed, findings, formulas, graph edges), a partial ribbon when applicable, and one severity bar card whose header holds the next-step button. Long explanations live behind finding details.
-- **Scan progress:** one compact card: stage title with live count, determinate bar only when files seen is above zero, current relative path in monospace, the four-stage thread rail, and Cancel. Cancel turns into a disabled state while cancellation is requested.
-- **Projects:** first run shows the compact hero (workbook mark, headline, three numbered steps, one CTA). With projects, rows carry a status dot, name, monospace path, meta line, and Open and Delete actions. Create project opens an inline panel.
-- **Workbooks:** header with a path filter field, a count line, and a virtualized table (path, format, status dot, sheets, formulas, size). An explicit filtered-empty row when nothing matches.
-- **Findings:** severity chips with counts plus a text filter, then a virtualized table (severity dot, rule, category, location, explanation) and a detail card with evidence, explanation, why it matters, recommendation, and limitations. Confidence label is part of the detail meta line.
-- **Dependencies:** resolution chips with counts, a count and truncation line, and a virtualized table (source workbook, sheet, target kind, target, resolution dot, refs). An explicit filtered-empty row.
-- **Settings / Privacy:** storage facts (version, size, status, database path), three short privacy lines with dots plus the limits sentence, and a danger zone with confirmed deletion.
-- **Dialogs in the current shell:** delete confirmation with Escape close and accessible button roles, About (mark, version, local-only line, Close), and a four-page Guide with Back, Next, Finish, and page dots reachable from the rail. Any future dialog keeps one primary action and minimal copy. CSV preview dialogs are not yet part of the egui shell.
+## 8. Accessibility and copy rules
 
-## 8. Onboarding and empty states
+- Every interactive control is keyboard reachable with a visible 2px focus ring, a role, a label, and an honest enabled state. Enter and Space activate; Escape closes dialogs; number keys switch sections inside a project.
+- Icon-only controls carry tooltips. Status is never color alone: dot, word, and count travel together.
+- Body text meets WCAG AA on its surface; placeholder text is never the only label.
+- Sentence case. Short verb labels: "Run scan", "Scan again", "New project", "Choose folder". No exclamation marks, no hype, no em dash characters anywhere in UI copy, documentation, or code comments.
+- Numbers come from real state only. Parallel truths stay parallel: findings are structural hints with confidence and limitations, never verdicts. Never call a scan safe, healthy, or clean.
+- Say what happened and what to do next: "No scan results yet" plus the Run scan action, "No workbooks match the filter" plus Clear filter.
+- Workbook-derived strings render as literal text, never markup.
 
-First launch (no projects on disk): the compact hero with the workbook mark, the headline "Inspect workbooks without running them", one subline, three numbered steps, the "Add your first project" CTA, and the local-only note. The inline create panel appears in place; creating a project opens its Overview. The four-page Guide dialog from the rail replaces the unported wizard; the hero and the privacy card carry its essential content. Do not reintroduce decorative steps without real content.
+## 9. Hard "never" list for future UI work
 
-Overview with no runs yet: a single card ("No scans yet") with the one-line read-only assurance. The header Run scan button is the primary action.
-
-## 9. Accessibility and copy rules
-
-- Contract:
-  - Every interactive control is keyboard reachable with visible focus and has a role, label, and enabled state.
-  - Enter and Space activate buttons; Escape closes dialogs.
-  - Icon-only controls are avoided; where unavoidable they need an accessible label and tooltip.
-  - Status never relies on color alone: labels, counts, and shapes always accompany tone colors.
-  - Body text meets WCAG AA contrast on its surface. Placeholder text is not the only label.
-  - Text wraps or elides with full evidence available in details; paths use word wrap.
-  - Modals are FocusScopes and do not hide the window title or close path.
-- Copy rules:
-  - No em dash characters anywhere in UI copy, documentation, or code comments.
-  - Sentence case for labels and headings. Short verbs for actions: "Run scan", "Open findings", "Add project".
-  - Numbers and counts are rendered from real state. Never show invented counts, invented percentages, or fake progress.
-  - Say what happened and what to do next: "No stored report yet" with "Go to overview", not "Something went wrong".
-  - Do not call a scan safe, healthy, clean, or certified. A missing finding is not proof of safety.
-  - Do not use exclamation marks, hype, or anthropomorphic assistant language.
-  - Workbook-derived strings are rendered as literal text, never interpreted as markup.
-
-## 10. Hard "never" list for future UI work
-
+- No global tab bar, blocked or dimmed navigation, click-coach tours, pulsing "click here" rings, "where to click" copy, or artificial launch delays.
 - No raw formula text, cell values, VBA source, or absolute report paths shown or stored by default.
 - No command that executes workbook content or opens workbook targets.
-- No network calls, update checks, telemetry, or remote assets in the scanning engine or UI.
-- No fake progress, invented percentages, fake sample findings, or decorative data in a real project.
-- No generic marketing dashboard layout, identical card grid, gradient buttons, glows, left-stripe callouts, or giant numbers without context.
-- No dead controls, placeholder navigation items, or "coming soon" tabs. Every visible control works.
-- No marketing or CS50x claims outside `AI_USAGE.md`. Product documentation describes only what the code does.
-- Any change to the UI boundary, exports, persistence, or workbook parsing must be reviewed against `SECURITY.md`.
+- No network calls, update checks, telemetry, or remote assets.
+- No fake progress, invented percentages, sample findings, or decorative data.
+- No gradient buttons, glows, left-stripe callouts, pill-everything, or hero-metric templates.
+- No dead controls or "coming soon" navigation. Every visible control works.
+- No marketing or CS50x claims outside `AI_USAGE.md`.
+- Any change to the UI boundary, exports, persistence, or workbook parsing is reviewed against `SECURITY.md`.
