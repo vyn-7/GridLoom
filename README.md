@@ -6,9 +6,9 @@
 
 <p align="center">
   <img alt="platform" src="https://img.shields.io/badge/platform-Linux%20%7C%20Windows%20%7C%20macOS-informational">
-  <img alt="tests" src="https://img.shields.io/badge/tests-124%20passing-success">
+  <img alt="tests" src="https://img.shields.io/badge/tests-122%20passing-success">
   <img alt="rust" src="https://img.shields.io/badge/Rust-1.100-orange?logo=rust">
-  <img alt="ui" src="https://img.shields.io/badge/UI-Slint%201.19-blue">
+  <img alt="ui" src="https://img.shields.io/badge/UI-egui%200.33-blue">
   <img alt="license" src="https://img.shields.io/badge/license-proprietary-red">
   <img alt="status" src="https://img.shields.io/badge/status-CS50x%20final%20project-8a63d2">
 </p>
@@ -71,17 +71,18 @@ interaction contract is in [DESIGN.md](DESIGN.md).
   explicit `resolved` / `ambiguous` / `unresolved` classification.
 - **Evidence-backed findings** with rule IDs, rule versions, plain-language
   explanations, confidence, limitations, and suggested manual follow-up.
-- **Dependency views**: a bounded graph overview and a complete table
-  alternative with filtering and sorting.
+- **Dependency table** with resolution filters, counts, and an explicit
+  truncation notice when the bounded graph is capped.
 - **CSV findings export** with an in-app preview, manifest, RFC 4180 quoting,
   and spreadsheet formula-injection defusal.
 - **Local encrypted storage.** The SQLCipher database and key file are stored
   in the platform application-data directory. The key file sits beside the
   database, so this protects against casual copying rather than a compromised
   user account.
-- **Native desktop UI** built with Rust and Slint, including keyboard focus,
-  accessible controls, first-run setup, a Guide tutorial, honest progress, safe
-  cancellation, and explicit empty, partial, failure, and unsupported states.
+- **Native desktop UI** built with Rust and eframe/egui, including keyboard
+  focus, accessible controls, first-run guidance, live scan progress, safe
+  cancellation, path and severity filters, and explicit empty, partial,
+  failure, and unsupported states.
 
 ## Architecture
 
@@ -89,7 +90,7 @@ interaction contract is in [DESIGN.md](DESIGN.md).
 |---|---|
 | `gridloom-core` | Analysis engine, privacy-scoped domain model, persistence, exports. No UI dependencies. |
 | `gridloom-app` | Toolkit-agnostic application layer: validated actions, scan workers, events, and state. |
-| `gridloom-desktop` | Native Slint desktop shell and presenter. |
+| `gridloom-desktop` | Native eframe/egui desktop shell and presenter. |
 
 Dependencies point downward only: `gridloom-desktop` depends on
 `gridloom-app` and `gridloom-core`; `gridloom-app` depends on `gridloom-core`.
@@ -157,10 +158,11 @@ and saved root path; it never deletes or changes source workbooks.
 - Verified runtime platform: Linux (`x86_64-unknown-linux-gnu`).
 - Supported workbook formats: `.xlsx` and `.xlsm`. Other spreadsheet formats
   are inventoried as unsupported and are not parsed.
-- The dependency graph layout is bounded to 120 nodes and 400 edges; the table
-  view remains the complete alternative within the stored row cap.
+- The dependency graph is bounded by scan limits; truncation is surfaced in the
+  UI totals, and the table view is the complete alternative within the stored
+  row cap.
 - Mobile shells for Android and iOS are planned for later; only the
   toolkit-independent core and application layers are candidates for reuse.
-- OS-level reduced-motion reporting is not provided to Slint by the Linux winit
-  backend in the current build; animations are short and state-driven, and the
-  indeterminate scan indicator only runs while a scan is active.
+- egui animations do not currently gate on the OS reduced-motion preference in
+  this build; animations are short and state-driven, and the indeterminate scan
+  indicator only runs while a scan is active.

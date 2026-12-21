@@ -12,6 +12,7 @@ gridloom-core = { path = "../gridloom-core" }
 chrono = { version = "0.4.46", default-features = false, features = ["clock", "std"] }
 eframe = "0.33.3"
 egui = "0.33.3"
+image = { version = "0.25", default-features = false, features = ["png"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 rfd = { version = "0.18.0", default-features = false, features = ["gtk3"] }

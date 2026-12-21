@@ -1593,6 +1593,7 @@ dependencies = [
  "egui",
  "gridloom-app",
  "gridloom-core",
+ "image",
  "rfd",
 ]
 
