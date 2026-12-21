@@ -109,6 +109,12 @@ This file records substantial AI assistance on GridLoom for CS50x disclosure and
 - **AI-produced:** the workbooks section now shows a "Repair N damaged files" action whenever a scan recorded damaged `.xlsx`/`.xlsm` packages. It opens one folder picker and rebuilds a repaired copy for each, using unique names so existing files are never overwritten, then reports the count of repaired and unrebuildable copies in a toast. Originals stay byte-identical; the service path reuses the existing traversal rejection and destination validation.
 - **Security note (`SECURITY.md` trigger "desktop UI boundary callbacks, presenter state"):** the batch repair adds presenter state (`batch_repair_folder`, `batch_repair_paths`), uses the standard file-dialog callback, and writes only new files into the user-chosen folder. No overwrite paths, no network or shell capability; the repair tests in `gridloom-core` and the service-layer tests cover the write path.
 
+### 2026-12-21: titlebar padding, round window controls, hint color
+
+- **AI-produced:** the titlebar now pads its content 14px from the sides and 9px from the top/bottom (the panel sizes itself from content plus margin, so the padding cannot be clipped), and the minimize/maximize/close controls are 30px circles with round hover and press fills, 4px gaps, and a red close on hover. Window-control icons render at full size inside the circles.
+- **AI-produced:** input placeholder text was raised back to the secondary ink color after an earlier pass made it too faint, and the batch-repair action moved from inside the workbooks table into the section header row, where it cannot disturb the table header or rows.
+- **Recorded verification:** `cargo fmt`, `cargo clippy` with no warnings, 130 workspace tests passing, and a scripted desktop run confirming the padded titlebar, working round-control hover, and the workbooks header rendering without the button when no damaged files exist.
+
 ## What the student should be able to explain
 
 - Why workbook bytes are treated as untrusted and how the parser caps and isolation work.

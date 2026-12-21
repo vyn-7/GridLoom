@@ -816,8 +816,9 @@ fn apply_theme(ctx: &egui::Context) {
     v.widgets.active.bg_fill = BG_RAISED;
     v.widgets.active.fg_stroke = stroke(1.0, TEXT);
     v.widgets.open.bg_fill = ACCENT_SOFT;
-    // Hints and placeholder text read one step dimmer than secondary copy.
-    v.weak_text_color = Some(mix(TEXT_DIM, BG_CARD, 0.35));
+    // Placeholder text sits between body copy and the background: muted but
+    // clearly readable as placeholder, not faded into the panel.
+    v.weak_text_color = Some(TEXT_DIM);
     style.spacing.item_spacing = egui::vec2(8.0, 6.0);
     style.spacing.button_padding = egui::vec2(12.0, 5.0);
     style.animation_time = 0.12;
@@ -1374,12 +1375,11 @@ impl eframe::App for GridLoomApp {
         }
 
         egui::TopBottomPanel::top("titlebar")
-            .exact_height(40.0)
             .frame(
                 egui::Frame::new()
                     .fill(TITLEBAR)
                     .stroke(stroke(1.0, STROKE))
-                    .inner_margin(egui::Margin::symmetric(12, 0)),
+                    .inner_margin(egui::Margin::symmetric(14, 9)),
             )
             .show(ctx, |ui| self.draw_titlebar(ui));
 
@@ -1692,7 +1692,7 @@ fn button_impl(
 /// danger fill for close). Compact on purpose: three controls plus the inset
 /// stay well inside the window edge.
 fn titlebar_button(ui: &mut egui::Ui, glyph: Glyph, danger: bool) -> bool {
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(34.0, 30.0), egui::Sense::click());
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(30.0, 30.0), egui::Sense::click());
     let hover_t =
         ui.ctx()
             .animate_bool_with_time(response.id.with("hover"), response.hovered(), 0.10);
@@ -1702,27 +1702,24 @@ fn titlebar_button(ui: &mut egui::Ui, glyph: Glyph, danger: bool) -> bool {
         0.06,
     );
     let t = hover_t.max(press_t);
+    let painter = ui.painter();
     if t > 0.01 {
+        // Round controls: the hover and press state is a filled circle.
         let fill = if danger {
             mix(egui::Color32::TRANSPARENT, DANGER, t)
         } else {
             mix(egui::Color32::TRANSPARENT, BG_RAISED, t)
         };
-        ui.painter().rect_filled(rect, 0, fill);
+        painter.circle_filled(rect.center(), 15.0, fill);
     }
     let color = if danger && t > 0.4 {
         egui::Color32::WHITE
     } else {
         mix(TEXT_DIM, TEXT, t)
     };
-    draw_icon(ui.painter(), rect.shrink(14.0), glyph, color, TITLEBAR);
+    draw_icon(painter, rect.shrink(8.0), glyph, color, TITLEBAR);
     if response.has_focus() {
-        ui.painter().rect_stroke(
-            rect.expand(-2.0),
-            4,
-            stroke(2.0, FOCUS),
-            egui::StrokeKind::Inside,
-        );
+        painter.circle_stroke(rect.center(), 13.5, stroke(2.0, FOCUS));
     }
     response
         .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -2089,10 +2086,9 @@ impl GridLoomApp {
             elided_label(ui, &context, font_proportional(12.0), TEXT_DIM, 240.0);
             // Drag region fills the remaining width; double-click toggles
             // maximize, matching native titlebar behaviour.
-            let btn_total = 34.0 * 3.0 + 2.0 * 2.0 + 8.0;
-            let drag_w = (ui.available_width() - btn_total).max(24.0);
+            let drag_w = (ui.available_width() - 30.0 * 3.0 - 12.0 - 24.0).max(24.0);
             let (drag_rect, resp) =
-                ui.allocate_exact_size(egui::vec2(drag_w, 32.0), egui::Sense::click_and_drag());
+                ui.allocate_exact_size(egui::vec2(drag_w, 30.0), egui::Sense::click_and_drag());
             let _ = drag_rect;
             if resp.drag_started() {
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
@@ -2100,31 +2096,21 @@ impl GridLoomApp {
             if resp.double_clicked() {
                 self.toggle_maximize(ui);
             }
-            let controls = egui::Rect::from_min_size(
-                egui::pos2(
-                    ui.max_rect().right() - btn_total - 6.0,
-                    ui.max_rect().center().y - 15.0,
-                ),
-                egui::vec2(btn_total, 30.0),
-            );
-            ui.scope_builder(egui::UiBuilder::new().max_rect(controls), |ui| {
-                ui.spacing_mut().item_spacing.x = 2.0;
-                if titlebar_button(ui, Glyph::Minus, false) {
-                    ui.ctx()
-                        .send_viewport_cmd(egui::ViewportCommand::Minimized(true));
-                }
-                let max_glyph = if self.titlebar_maximized {
-                    Glyph::RestoreSquares
-                } else {
-                    Glyph::Square
-                };
-                if titlebar_button(ui, max_glyph, false) {
-                    self.toggle_maximize(ui);
-                }
-                if titlebar_button(ui, Glyph::X, true) {
-                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
-                }
-            });
+            if titlebar_button(ui, Glyph::Minus, false) {
+                ui.ctx()
+                    .send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+            }
+            let max_glyph = if self.titlebar_maximized {
+                Glyph::RestoreSquares
+            } else {
+                Glyph::Square
+            };
+            if titlebar_button(ui, max_glyph, false) {
+                self.toggle_maximize(ui);
+            }
+            if titlebar_button(ui, Glyph::X, true) {
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+            }
         });
     }
 
@@ -3949,6 +3935,47 @@ impl GridLoomApp {
                         .desired_width(w)
                         .hint_text("Filter by path"),
                 );
+                // One-step recovery, outside the table so it can never
+                // disturb the header or row layout.
+                let damaged: Vec<String> = self
+                    .report
+                    .as_ref()
+                    .map(|report| {
+                        report
+                            .files
+                            .iter()
+                            .filter(|f| {
+                                !matches!(f.status, FileStatus::Parsed | FileStatus::Skipped)
+                            })
+                            .filter(|f| {
+                                let ext = f
+                                    .relative_path
+                                    .rsplit('.')
+                                    .next()
+                                    .unwrap_or_default()
+                                    .to_lowercase();
+                                ext == "xlsx" || ext == "xlsm"
+                            })
+                            .map(|f| f.relative_path.clone())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if !damaged.is_empty()
+                    && self.selected.is_some()
+                    && button(
+                        ui,
+                        format!("Repair {} damaged files", format_count_usize(damaged.len()))
+                            .as_str(),
+                        Btn::Primary,
+                    )
+                    .clicked()
+                    && let Some(folder) = rfd::FileDialog::new()
+                        .set_title("Choose a folder for the repaired copies")
+                        .pick_folder()
+                {
+                    self.batch_repair_folder = Some(folder);
+                    self.batch_repair_paths = damaged.clone();
+                }
             });
         });
         ui.add_space(10.0);
@@ -3975,48 +4002,6 @@ impl GridLoomApp {
                 &[false, false, false, true, true, true],
             );
             ui.add_space(4.0);
-            // One-step recovery: when the scan recorded damaged packages,
-            // offer a batch repair into a folder the user picks.
-            let damaged: Vec<String> = self
-                .report
-                .as_ref()
-                .map(|report| {
-                    report
-                        .files
-                        .iter()
-                        .filter(|f| !matches!(f.status, FileStatus::Parsed | FileStatus::Skipped))
-                        .filter(|f| {
-                            let ext = f
-                                .relative_path
-                                .rsplit('.')
-                                .next()
-                                .unwrap_or_default()
-                                .to_lowercase();
-                            ext == "xlsx" || ext == "xlsm"
-                        })
-                        .map(|f| f.relative_path.clone())
-                        .collect()
-                })
-                .unwrap_or_default();
-            if !damaged.is_empty() && self.selected.is_some() {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if button(
-                        ui,
-                        format!("Repair {} damaged files", format_count_usize(damaged.len()))
-                            .as_str(),
-                        Btn::Primary,
-                    )
-                    .clicked()
-                        && let Some(folder) = rfd::FileDialog::new()
-                            .set_title("Choose a folder for the repaired copies")
-                            .pick_folder()
-                    {
-                        self.batch_repair_folder = Some(folder);
-                        self.batch_repair_paths = damaged.clone();
-                    }
-                });
-            }
-
             // With a detail panel open the table yields half its height so
             // the selected workbook's card stays on screen.
             let max_h = if self.selected_workbook.is_some() {
