@@ -6,7 +6,7 @@
 
 <p align="center">
   <img alt="platform" src="https://img.shields.io/badge/platform-Linux%20%7C%20Windows%20%7C%20macOS-informational">
-  <img alt="tests" src="https://img.shields.io/badge/tests-122%20passing-success">
+  <img alt="tests" src="https://img.shields.io/badge/tests-130%20passing-success">
   <img alt="rust" src="https://img.shields.io/badge/Rust-1.100-orange?logo=rust">
   <img alt="ui" src="https://img.shields.io/badge/UI-egui%200.33-blue">
   <img alt="license" src="https://img.shields.io/badge/license-proprietary-red">
@@ -37,6 +37,11 @@ workbook folder:
   unresolved?
 - What could the scanner not inspect, and why?
 
+Then work on them: a live copy-only editor, package repair for damaged
+files, and "Open with default app" to hand a file to your own spreadsheet
+application (Excel, LibreOffice - whatever the OS default is; Google Sheets
+works through an export you upload yourself, the app stays offline).
+
 It never executes workbook content, never modifies source workbooks, and makes
 no network requests.
 
@@ -58,7 +63,8 @@ no network requests.
   existing file.
 
 The full security contract is in [SECURITY.md](SECURITY.md). The visual and
-interaction contract is in [DESIGN.md](DESIGN.md).
+interaction contract is in [DESIGN.md](DESIGN.md). The feature roadmap is in
+[PROJECTPLAN.md](PROJECTPLAN.md).
 
 ## Capabilities
 
@@ -69,10 +75,12 @@ interaction contract is in [DESIGN.md](DESIGN.md).
   coverage, defined-name and module names, sizes, and fingerprints.
 - **Static formula dependency mapping** with a deterministic bounded graph and
   explicit `resolved` / `ambiguous` / `unresolved` classification.
-- **Evidence-backed findings** with rule IDs, rule versions, plain-language
-  explanations, confidence, limitations, and suggested manual follow-up.
-- **Dependency table** with resolution filters, counts, and an explicit
-  truncation notice when the bounded graph is capped.
+- **Evidence-backed findings** with plain-language explanations shown with the
+  workbook they belong to, severity, and cell location.
+- **Live copy-only editor** with sheet tabs, a formula bar, and keyboard
+  grid navigation; saves new copies, never the source.
+- **Repair by rebuild** for damaged packages into a validated working copy,
+  one file or a whole folder at a time.
 - **CSV findings export** with an in-app preview, manifest, RFC 4180 quoting,
   and spreadsheet formula-injection defusal.
 - **Local encrypted storage.** The SQLCipher database and key file are stored

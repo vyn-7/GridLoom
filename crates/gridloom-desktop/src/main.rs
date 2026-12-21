@@ -232,7 +232,6 @@ struct ActiveScan {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tone {
     Ok,
-    Warn,
     Error,
 }
 
@@ -955,6 +954,8 @@ struct GridLoomApp {
     batch_repair_paths: Vec<String>,
     /// Workbook pending a user-confirmed open in the system default app.
     open_external_confirm: Option<(i64, String)>,
+    /// Centered result dialog for scan outcomes: title, body, action label.
+    result_dialog: Option<(String, String, Option<&'static str>)>,
     selected_workbook: Option<String>,
     editor: Option<EditorState>,
     overwrite_confirm: Option<OverwriteConfirm>,
@@ -994,6 +995,7 @@ impl GridLoomApp {
             batch_repair_folder: None,
             batch_repair_paths: Vec::new(),
             open_external_confirm: None,
+            result_dialog: None,
             selected_workbook: None,
             editor: None,
             overwrite_confirm: None,
@@ -1254,36 +1256,49 @@ impl GridLoomApp {
                     {
                         self.active = None;
                     }
-                    let (message, tone) = match finished.status {
-                        RunStatus::Completed => (
-                            format!(
-                                "Scan completed: {} workbooks",
-                                format_count_usize(finished.files_completed)
-                            ),
-                            Tone::Ok,
-                        ),
-                        RunStatus::Partial => (
-                            format!(
-                                "Scan finished with partial results: {} of {} workbooks",
-                                format_count_usize(finished.files_completed),
-                                format_count_usize(finished.files_seen)
-                            ),
-                            Tone::Warn,
-                        ),
-                        RunStatus::Cancelled => ("Scan cancelled".to_string(), Tone::Warn),
-                        RunStatus::Failed => (
-                            format!(
-                                "Scan failed: {}",
-                                finished
-                                    .error_summary
-                                    .unwrap_or_else(|| "no further detail".to_string())
-                            ),
-                            Tone::Error,
-                        ),
-                        RunStatus::Running => (String::new(), Tone::Ok),
-                    };
-                    if finished.status != RunStatus::Running {
-                        self.push_toast(message, tone);
+                    match finished.status {
+                        RunStatus::Completed => {
+                            self.result_dialog = Some((
+                                "Scan finished".to_string(),
+                                format!(
+                                    "{} workbooks read, none of them modified. The Overview now shows what was found; click any workbook to see its issues in place.",
+                                    format_count_usize(finished.files_completed)
+                                ),
+                                Some("Open the Overview"),
+                            ));
+                        }
+                        RunStatus::Partial => {
+                            self.result_dialog = Some((
+                                "Scan finished with gaps".to_string(),
+                                format!(
+                                    "{} of {} workbooks read. The rest could not be fully inspected - usually damage or a format this scanner does not read. Counts cover only what was read. Open Workbooks to see which file, and repair it if it is damaged.",
+                                    format_count_usize(finished.files_completed),
+                                    format_count_usize(finished.files_seen)
+                                ),
+                                Some("Show the workbooks"),
+                            ));
+                        }
+                        RunStatus::Cancelled => {
+                            self.result_dialog = Some((
+                                "Scan stopped".to_string(),
+                                "The scan stopped before finishing. Source files were not touched. Run it again whenever you are ready."
+                                    .to_string(),
+                                None,
+                            ));
+                        }
+                        RunStatus::Failed => {
+                            self.result_dialog = Some((
+                                "Scan failed".to_string(),
+                                format!(
+                                    "{} Nothing was modified. Check that the folder still exists and is readable, then run the scan again.",
+                                    finished.error_summary.unwrap_or_else(|| {
+                                        "No further detail is available.".to_string()
+                                    })
+                                ),
+                                None,
+                            ));
+                        }
+                        RunStatus::Running => {}
                     }
                     if self
                         .selected
@@ -1445,6 +1460,7 @@ impl eframe::App for GridLoomApp {
         self.draw_create_modal(ctx);
         self.draw_delete_modal(ctx);
         self.draw_open_external_modal(ctx);
+        self.draw_result_dialog(ctx);
         self.draw_about_modal(ctx);
         self.draw_help_modal(ctx);
         self.draw_overwrite_modal(ctx);
@@ -1893,23 +1909,6 @@ fn centered(ui: &mut egui::Ui, max_w: f32, add: impl FnOnce(&mut egui::Ui)) {
     });
 }
 
-/// Quiet fact pills for empty states: real properties, no invented data.
-fn fact_chips(ui: &mut egui::Ui, items: &[&str]) {
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = egui::vec2(8.0, 6.0);
-        for item in items {
-            egui::Frame::new()
-                .fill(BG_SUNK)
-                .stroke(stroke(1.0, STROKE))
-                .corner_radius(7)
-                .inner_margin(egui::Margin::symmetric(10, 5))
-                .show(ui, |ui| {
-                    ui.label(egui::RichText::new(*item).size(10.5).color(TEXT_DIM));
-                });
-        }
-    });
-}
-
 fn status_dot(ui: &mut egui::Ui, color: egui::Color32, radius: f32) {
     let (rect, _) = ui.allocate_exact_size(
         egui::vec2(radius * 2.0 + 8.0, radius * 2.0 + 8.0),
@@ -2085,7 +2084,11 @@ impl GridLoomApp {
     /// bigger than the desktop.
     fn toggle_maximize(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx();
+
         if self.titlebar_maximized {
+            // Clear the WM maximize state first: InnerSize is ignored while
+            // the window manager still considers the window maximized.
+            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(false));
             ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(compact_window_size(ctx)));
             if let Some(pos) = self.pre_maximize_pos {
                 ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(pos));
@@ -2094,12 +2097,9 @@ impl GridLoomApp {
         } else {
             let viewport = ctx.input(|i| i.viewport().clone());
             self.pre_maximize_pos = viewport.outer_rect.map(|r| r.min);
-            if let Some(monitor) = viewport.monitor_size {
-                ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(monitor));
-                ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(0.0, 0.0)));
-            } else {
-                ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
-            }
+            // The window manager's own maximize respects the desktop panel
+            // (workarea); a manual fill would slide the app under it.
+            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
             self.titlebar_maximized = true;
         }
     }
@@ -2587,6 +2587,56 @@ impl GridLoomApp {
             let _ = buffer_response;
         });
         ui.add_space(8.0);
+
+        // Keyboard grid navigation, Excel-style: arrows move the selection,
+        // Enter commits and steps down, Escape discards the buffer. Only
+        // while no text field holds focus.
+        let text_focus = ui.memory(|m| m.focused().is_some());
+        if !text_focus && let Some((r, c)) = state.selected {
+            let move_sel = ui.input(|i| {
+                if i.key_pressed(egui::Key::ArrowDown) {
+                    Some((r + 1, c))
+                } else if i.key_pressed(egui::Key::ArrowUp) {
+                    Some((r.saturating_sub(1), c))
+                } else if i.key_pressed(egui::Key::ArrowRight) {
+                    Some((r, c + 1))
+                } else if i.key_pressed(egui::Key::ArrowLeft) {
+                    Some((r, c.saturating_sub(1)))
+                } else {
+                    None
+                }
+            });
+            if let Some((nr, nc)) = move_sel
+                && let Some(editor) = self.editor.as_mut()
+            {
+                let sheet_len = editor.grid.sheets[editor.sheet].rows.len();
+                editor.selected = Some((nr.min(sheet_len.saturating_sub(1)), nc.min(63)));
+                editor.formula_buffer = editor.grid.sheets[editor.sheet]
+                    .cell(editor.selected.unwrap().0, editor.selected.unwrap().1)
+                    .edit_text();
+            }
+        }
+        if !text_focus
+            && ui.input(|i| i.key_pressed(egui::Key::Enter))
+            && let Some((r, c)) = state.selected
+            && let Some(editor) = self.editor.as_mut()
+        {
+            let value = gridloom_core::edit::GridValue::parse_edit_text(&editor.formula_buffer);
+            let sheet = &mut editor.grid.sheets[editor.sheet];
+            sheet.ensure(r, c);
+            sheet.rows[r][c] = value;
+            editor.dirty = true;
+            let next_row = (r + 1).min(sheet.rows.len().saturating_sub(1));
+            editor.selected = Some((next_row, c));
+            editor.formula_buffer = sheet.cell(next_row, c).edit_text();
+        }
+        if !text_focus
+            && ui.input(|i| i.key_pressed(egui::Key::Escape))
+            && let Some(editor) = self.editor.as_mut()
+            && let Some((r, c)) = editor.selected
+        {
+            editor.formula_buffer = editor.grid.sheets[editor.sheet].cell(r, c).edit_text();
+        }
 
         // Grid.
         let sheet = &state.grid.sheets[state.sheet.min(state.grid.sheets.len().saturating_sub(1))];
@@ -3319,8 +3369,6 @@ impl GridLoomApp {
             if button_icon(ui, "Run first scan", Btn::Primary, Glyph::Play, 180.0).clicked() {
                 self.start_scan();
             }
-            ui.add_space(16.0);
-            fact_chips(ui, &["Read-only", "Local only", "Structure only"]);
         });
     }
 
@@ -4077,7 +4125,7 @@ impl GridLoomApp {
             .show(ctx, |ui| {
                 ui.set_width(380.0);
                 ui.label(
-                    egui::RichText::new("Open this file in Excel?")
+                    egui::RichText::new("Open this file in your spreadsheet app?")
                         .strong()
                         .size(13.0)
                         .color(TEXT),
@@ -4085,7 +4133,7 @@ impl GridLoomApp {
                 ui.add_space(4.0);
                 ui.label(
                     egui::RichText::new(format!(
-                        "{} is damaged or contains macros. Excel may run its macros or try to recover it, and if you save there, the source file changes. GridLoom never does that itself. Continue?",
+                        "{} is damaged or contains macros. Your spreadsheet app may run its macros or try to recover it, and if you save there, the source file changes. GridLoom never does that itself. Continue?",
                         path
                     ))
                     .size(11.0)
@@ -4467,7 +4515,7 @@ impl GridLoomApp {
                     {
                         self.repair_workbook_copy_flow(project.id, &path);
                     }
-                if button_icon(ui, "Open in Excel", Btn::Secondary, Glyph::Folder, 0.0).clicked() {
+                if button_icon(ui, "Open with…", Btn::Secondary, Glyph::Folder, 0.0).clicked() {
                     let has_macros = detail.vba_modules.unwrap_or(0) > 0;
                     if detail.repairable || has_macros {
                         self.open_external_confirm = Some((project.id, path.clone()));
@@ -4793,6 +4841,54 @@ impl GridLoomApp {
         }
     }
 
+    fn draw_result_dialog(&mut self, ctx: &egui::Context) {
+        let Some((title, body, action)) = self.result_dialog.clone() else {
+            return;
+        };
+        #[derive(PartialEq)]
+        enum Action {
+            None,
+            Close,
+            Go,
+        }
+        let mut picked = Action::None;
+        let response = egui::Modal::new(egui::Id::new("result-dialog"))
+            .backdrop_color(modal_scrim())
+            .show(ctx, |ui| {
+                ui.set_width(420.0);
+                ui.label(egui::RichText::new(&title).strong().size(13.5).color(TEXT));
+                ui.add_space(6.0);
+                ui.label(egui::RichText::new(&body).size(11.5).color(TEXT_DIM));
+                ui.add_space(12.0);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if action.is_some() && button(ui, action.unwrap(), Btn::Primary).clicked() {
+                        picked = Action::Go;
+                    }
+                    ui.add_space(8.0);
+                    if button(ui, "Close", Btn::Secondary).clicked() {
+                        picked = Action::Close;
+                    }
+                });
+            });
+        match picked {
+            Action::Go => {
+                self.result_dialog = None;
+                if self.screen == Screen::Workspace {
+                    if action == Some("Show the workbooks") {
+                        self.set_section(Section::Workbooks);
+                    } else {
+                        self.set_section(Section::Overview);
+                    }
+                }
+            }
+            Action::Close => self.result_dialog = None,
+            Action::None => {}
+        }
+        if picked != Action::None || response.should_close() {
+            self.result_dialog = None;
+        }
+    }
+
     fn draw_about_modal(&mut self, ctx: &egui::Context) {
         if !self.show_about {
             return;
@@ -4946,14 +5042,13 @@ impl GridLoomApp {
         }
         let mut dismiss: Option<usize> = None;
         egui::Area::new(egui::Id::new("toasts"))
-            .anchor(egui::Align2::RIGHT_BOTTOM, [-18.0, -18.0])
+            .anchor(egui::Align2::RIGHT_TOP, [-18.0, 46.0])
             .order(egui::Order::Foreground)
             .movable(false)
             .show(ctx, |ui| {
                 for (index, toast) in self.toasts.iter().enumerate() {
                     let (tone_color, dark_on_tone) = match toast.tone {
                         Tone::Ok => (ACCENT, false),
-                        Tone::Warn => (egui::Color32::from_rgb(0xE3, 0xB3, 0x4D), true),
                         Tone::Error => (DANGER, false),
                     };
                     let (opacity, dx) = if let Some(exit) = toast.exiting {

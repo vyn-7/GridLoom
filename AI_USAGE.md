@@ -145,6 +145,15 @@ This file records substantial AI assistance on GridLoom for CS50x disclosure and
 - **AI-produced (Open in Excel, SECURITY.md amended):** the workbook detail card has an "Open in Excel" action that hands the file to the operating system's default spreadsheet app (xdg-open / open / explorer, spawned directly with no shell). Damaged or macro-bearing files ask for confirmation first, stating that Excel may run macros and that saving there modifies the source - something GridLoom itself never does. SECURITY.md invariant 1 now draws the boundary precisely: the scanner and app never execute workbook content and never launch office apps themselves; a user-initiated open hands an existing file to the OS.
 - **Recorded verification:** `cargo fmt`, `cargo clippy` with no warnings, 130 workspace tests passing, and scripted desktop runs of the sidebar id stability, the maximized footer visibility, the scrollable workbooks page, and the restore-to-default behavior.
 
+### 2026-12-21: result dialog, panel-safe maximize, editor keyboard, plan file
+
+- **AI-produced (dialog):** scan outcomes now open a centered result dialog with plain, detailed copy (what was read, what the counts cover, where to go next) instead of a bottom toast; minor notices moved to the top-right so nothing sits under the desktop panel. The dialog's action button navigates (Overview or Workbooks).
+- **AI-produced (panel-safe maximize):** maximize now uses the window manager's own maximize state, which respects the desktop panel workarea (1366x740 on this desktop instead of 1366x768), so the status bar is never hidden under the OS bar. The restore path was missing its un-maximize command after the WM-native switch - added, and the full round trip verified live (compact -> workarea maximize -> same compact restore).
+- **AI-produced (editor):** keyboard grid navigation: arrow keys move the selection, Enter commits the buffer and steps down, Escape discards an in-progress edit; all only while no text field holds focus.
+- **AI-produced (open-with):** the action reads "Open with..." and hands the file to the operating system default spreadsheet app; dialog wording no longer names a vendor. The user picks Excel, LibreOffice, or anything else by setting the OS default.
+- **Docs:** PROJECTPLAN.md added as the step-by-step feature tracker (product direction, done list, ordered next steps, landing rules). README refreshed: 130 tests, editor/repair capabilities, plan link. The Read-only / Local only / Structure only chips are removed from the first-scan panel.
+- **Recorded verification:** `cargo fmt`, `cargo clippy` with no warnings, 130 workspace tests passing, live runs of the scan dialog, the maximize/restore round trip, and the workbooks page scroll at maximized.
+
 ## What the student should be able to explain
 
 - Why workbook bytes are treated as untrusted and how the parser caps and isolation work.
