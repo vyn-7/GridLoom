@@ -175,6 +175,11 @@ This file records substantial AI assistance on GridLoom for CS50x disclosure and
 - **AI-produced:** the card now reads as a designed summary instead of a log. The header pairs the 14px file name with a soft tone-filled status pill and one quiet fact line. Actions moved above the fold. Sections carry bold headers with counts - Issues (count colored by worst severity, findings as severity-word + mono location + explanation + why-it-matters), Sheets (chips with formula counts and hidden state), Scan notes (coverage sentences stripped of rule-code prefixes and project-wide file counts), Connections (a colored all-found/N-not-found verdict then the list). The copy-limitation sentence left the card: it is disclosed where the copy is actually made (editor toolbar and save flow). Defined names and macro modules folded into one quiet inventory line.
 - **Recorded verification:** `cargo fmt`, `cargo clippy` with no warnings, 130 workspace tests passing, and a live run of the workbooks section with the card open.
 
+### 2026-12-21: worksheet canvas, range selection, status bar
+
+- **AI-produced:** the editor grid finally looks like a worksheet: every cell paints a card fill and a 0.5px hairline (before this, sparse data floated on a blank void and read as "no grid"), row and column headers get a sunk fill with the selected row and column highlighted in accent, and the selected cell's address plus live range statistics render in a monospace status bar under the grid - Sum, Avg, and Numeric count over the selected range, with formula cells counting through their cached values. Ranges extend by drag or Shift-click; the anchor stays on plain click.
+- **Recorded verification:** `cargo fmt`, `cargo clippy` with no warnings, 130 workspace tests passing, and a scripted desktop run confirming the grid fills and hairlines render and the status bar draws under the grid.
+
 ## What the student should be able to explain
 
 - Why workbook bytes are treated as untrusted and how the parser caps and isolation work.

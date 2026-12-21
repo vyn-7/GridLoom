@@ -42,6 +42,12 @@ the editor edits copies; the source folder is never written.
 - [x] Window handling: compact default size, WM-native maximize (respects
       the desktop panel), restore to the same compact size, no UI under the
       OS bottom bar.
+- [x] **Editor: worksheet canvas and range statistics.** Every cell now
+      paints a fill and a hairline (the grid reads as a grid even when the
+      cells are empty), the selected cell's column letter and row number
+      light up, and drag or Shift-click selects a range with a live status
+      bar: the address plus Sum, Avg, and Numeric count over the range
+      (formula cells count through their cached values).
 - [x] **Editor: find in sheet.** A find box over the grid (Find button in
       the tab row): case-insensitive match against displayed values and
       formula sources, "match N of M" counter, Enter cycles matches with

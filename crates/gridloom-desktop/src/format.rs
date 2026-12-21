@@ -84,6 +84,16 @@ pub fn format_bytes(bytes: Option<u64>) -> String {
     }
 }
 
+/// Compact number text for the status bar: no trailing zeros.
+pub fn format_number(value: f64) -> String {
+    if (value - value.round()).abs() < f64::EPSILON && value.abs() < 1e15 {
+        format!("{}", value.round() as i64)
+    } else {
+        let text = format!("{value:.2}");
+        text.trim_end_matches('0').trim_end_matches('.').to_string()
+    }
+}
+
 pub fn format_count_usize(value: usize) -> String {
     let digits = value.to_string();
     let mut result = String::with_capacity(digits.len() + digits.len() / 3);

@@ -31,8 +31,9 @@ use gridloom_core::persistence::RunStatus;
 use gridloom_core::workbook::SourceFormat;
 
 use format::{
-    SCAN_STAGES, SEVERITIES, file_status_label, format_bytes, format_count_usize, format_timestamp,
-    scan_stage_index, scan_stage_label, scan_status_label, severity_label, source_format_label,
+    SCAN_STAGES, SEVERITIES, file_status_label, format_bytes, format_count_usize, format_number,
+    format_timestamp, scan_stage_index, scan_stage_label, scan_status_label, severity_label,
+    source_format_label,
 };
 
 // DESIGN.md tokens: dark ink workspace, workbook green accent (fixed dark default).
@@ -767,6 +768,17 @@ fn apply_fonts(ctx: &egui::Context) {
     ctx.set_fonts(defs);
 }
 
+/// The bounding cell range of an anchor plus an optional far corner.
+/// None when there is no anchor; a single cell when the corners match.
+fn range_rect(
+    anchor: Option<(usize, usize)>,
+    end: Option<(usize, usize)>,
+) -> Option<std::ops::RangeInclusive<(usize, usize)>> {
+    let (r0, c0) = anchor?;
+    let (r1, c1) = end.unwrap_or((r0, c0));
+    Some((r0.min(r1), c0.min(c1))..=(r0.max(r1), c0.max(c1)))
+}
+
 /// A fresh empty sheet for the editor's add-sheet action.
 fn egui_grid_sheet(name: &str) -> gridloom_core::edit::SheetGrid {
     gridloom_core::edit::SheetGrid {
@@ -913,6 +925,8 @@ struct EditorState {
     saved_copy_name: Option<String>,
     /// In-cell edit: the cell being typed into directly.
     cell_edit: Option<(usize, usize)>,
+    /// Range selection: the far corner when the user extends the selection.
+    range_end: Option<(usize, usize)>,
     cell_edit_buffer: String,
     cell_edit_focus_pending: bool,
     /// Sheet rename in progress: the tab index and its edit buffer.
@@ -2966,8 +2980,9 @@ impl GridLoomApp {
                                     egui::Sense::hover(),
                                 );
                                 let row_active = selected.map(|(sr, _)| sr) == Some(r);
+                                ui.painter().rect_filled(head_rect, 0, BG_SUNK);
                                 if row_active {
-                                    ui.painter().rect_filled(head_rect, 4, ACCENT_SOFT);
+                                    ui.painter().rect_filled(head_rect, 0, ACCENT_SOFT);
                                 }
                                 ui.painter().text(
                                     head_rect.center(),
@@ -2977,22 +2992,44 @@ impl GridLoomApp {
                                     if row_active { ACCENT_INK } else { TEXT_SOFT },
                                 );
                                 for c in 0..cols {
+                                    // Drag extends a range; click sets the
+                                    // anchor; shift-click extends it.
                                     let (rect, response) = ui.allocate_exact_size(
                                         egui::vec2(cell_w, cell_h),
-                                        egui::Sense::click(),
+                                        egui::Sense::click_and_drag(),
                                     );
+                                    let in_range = range_rect(selected, state.range_end)
+                                        .map(|bounds| bounds.contains(&(r, c)))
+                                        .unwrap_or(false);
                                     let is_match = find_active && find_set.contains(&(r, c));
                                     let is_jump = find_active
                                         && state.find_scroll_pending
                                         && state.selected == Some((r, c));
                                     let painter = ui.painter();
                                     let is_sel = selected == Some((r, c));
+                                    // The worksheet canvas: fill + hairline so
+                                    // the grid reads as a grid even when the
+                                    // cells are empty.
+                                    painter.rect_filled(rect, 0, BG_CARD);
+                                    painter.rect_stroke(
+                                        rect,
+                                        0,
+                                        stroke(0.5, STROKE),
+                                        egui::StrokeKind::Inside,
+                                    );
+                                    if in_range && !is_sel {
+                                        painter.rect_filled(
+                                            rect,
+                                            0,
+                                            ACCENT_SOFT.gamma_multiply(0.5),
+                                        );
+                                    }
                                     if is_match && !is_sel {
                                         // Match highlight: a quiet amber veil
                                         // distinct from the selection.
                                         painter.rect_filled(
                                             rect,
-                                            3,
+                                            0,
                                             egui::Color32::from_rgb(0x3A, 0x33, 0x1B),
                                         );
                                     }
@@ -3005,7 +3042,12 @@ impl GridLoomApp {
                                             egui::StrokeKind::Inside,
                                         );
                                     } else if response.hovered() {
-                                        painter.rect_filled(rect, 3, BG_RAISED);
+                                        painter.rect_filled(rect, 0, BG_RAISED);
+                                    }
+                                    if response.dragged()
+                                        && let Some(editor) = self.editor.as_mut()
+                                    {
+                                        editor.range_end = Some((r, c));
                                     }
                                     let value = sheet.cell(r, c);
                                     // In-cell editing: the double-clicked cell
@@ -3127,6 +3169,74 @@ impl GridLoomApp {
         if find_scroll_done && let Some(editor) = self.editor.as_mut() {
             editor.find_scroll_pending = false;
         }
+
+        // Status bar: the selection address and live range statistics, the
+        // way a spreadsheet answers "what am I looking at".
+        let stats_range = range_rect(state.selected, state.range_end);
+        let mut line = String::new();
+        if let Some(bounds) = &stats_range {
+            let (r0, c0) = *bounds.start();
+            let (r1, c1) = *bounds.end();
+            line.push_str(&format!(
+                "{}{}:{}{}",
+                column_letter(c0),
+                r0 + 1,
+                column_letter(c1),
+                r1 + 1
+            ));
+            let sheet_stats =
+                &state.grid.sheets[state.sheet.min(state.grid.sheets.len().saturating_sub(1))];
+            let mut sum = 0.0f64;
+            let mut count = 0usize;
+            let mut numbers = 0usize;
+            for r in r0..=r1.min(sheet_stats.rows.len().saturating_sub(1)) {
+                for c in c0..=c1 {
+                    let Some(row) = sheet_stats.rows.get(r) else {
+                        continue;
+                    };
+                    let Some(value) = row.get(c) else {
+                        continue;
+                    };
+                    count += 1;
+                    let number = match value {
+                        gridloom_core::edit::GridValue::Number(n) => Some(*n),
+                        gridloom_core::edit::GridValue::Formula {
+                            cached: Some(gridloom_core::edit::CachedValue::Number(n)),
+                            ..
+                        } => Some(*n),
+                        _ => None,
+                    };
+                    if let Some(n) = number {
+                        sum += n;
+                        numbers += 1;
+                    }
+                }
+            }
+            if numbers > 0 {
+                line.push_str(&format!(
+                    "  \u{00b7}  Sum {}  \u{00b7}  Avg {}  \u{00b7}  Numeric {}",
+                    format_number(sum),
+                    format_number(sum / numbers as f64),
+                    format_count_usize(numbers)
+                ));
+            } else if count > 0 {
+                line.push_str(&format!(
+                    "  \u{00b7}  {} cell{}",
+                    format_count_usize(count),
+                    if count == 1 { "" } else { "s" }
+                ));
+            }
+        } else {
+            line.push_str("Select a cell - drag or Shift-click for a range");
+        }
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.label(
+                egui::RichText::new(line)
+                    .font(font_mono(10.0))
+                    .color(TEXT_DIM),
+            );
+        });
     }
 
     fn draw_overwrite_modal(&mut self, ctx: &egui::Context) {
@@ -4446,6 +4556,17 @@ impl GridLoomApp {
     fn open_selected_workbook_editor(&mut self, project_id: i64, relative_path: &str) {
         match self.state.open_workbook_grid(project_id, relative_path) {
             Ok(grid) => {
+                eprintln!(
+                    "EDITOR OPEN {} sheets={} rows0={} cols0={}",
+                    relative_path,
+                    grid.sheets.len(),
+                    grid.sheets.first().map(|s| s.rows.len()).unwrap_or(0),
+                    grid.sheets
+                        .first()
+                        .and_then(|s| s.rows.first())
+                        .map(|r| r.len())
+                        .unwrap_or(0)
+                );
                 let file_name = relative_path
                     .rsplit('/')
                     .next()
@@ -4465,6 +4586,7 @@ impl GridLoomApp {
                     dirty: false,
                     saved_copy_name: None,
                     cell_edit: None,
+                    range_end: None,
                     cell_edit_buffer: String::new(),
                     cell_edit_focus_pending: false,
                     renaming_sheet: None,
