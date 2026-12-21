@@ -1576,6 +1576,7 @@ name = "gridloom-core"
 version = "0.1.0"
 dependencies = [
  "calamine",
+ "flate2",
  "formualizer-parse",
  "rusqlite",
  "serde",

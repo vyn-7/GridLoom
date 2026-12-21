@@ -172,6 +172,14 @@ pub enum ExtractionWarning {
     VbaProjectTooLarge {
         limit_bytes: u64,
     },
+    /// The ZIP container was damaged and could not be opened directly.
+    /// Readable entries were rebuilt into a temporary package and the
+    /// workbook was inspected from there. Counts are package entries
+    /// recovered and entries skipped during the rebuild.
+    ArchiveRecovered {
+        entries: usize,
+        skipped: usize,
+    },
 }
 
 /// Complete in-memory inspection result for one workbook.
@@ -266,6 +274,18 @@ pub fn inspect_workbook(
     path: &Path,
     limits: &AnalysisLimits,
 ) -> Result<WorkbookInspection, WorkbookError> {
+    inspect_inner(path, limits, true)
+}
+
+/// Inspection with an optional damaged-archive fallback. When the package
+/// cannot be opened directly, readable ZIP entries are rebuilt into a
+/// temporary package (see `repair`) and inspected from there exactly once;
+/// the source file is never modified and the temp file is deleted.
+fn inspect_inner(
+    path: &Path,
+    limits: &AnalysisLimits,
+    allow_salvage: bool,
+) -> Result<WorkbookInspection, WorkbookError> {
     let format = SourceFormat::from_path(path).ok_or_else(|| WorkbookError::UnsupportedFormat {
         path: path.to_path_buf(),
     })?;
@@ -290,22 +310,33 @@ pub fn inspect_workbook(
     // Run before calamine opens the package so entry-count and declared-size
     // limits are checked first, and so the VBA entry is decompressed to a sink
     // under a hard cap before calamine's unbounded reader can see it.
-    let preflight = preflight_archive(path, limits).map_err(|err| match err {
-        ArchiveError::ReadFailed { reason } => WorkbookError::ReadFailed {
-            path: path.to_path_buf(),
-            message: reason,
-        },
-        other => WorkbookError::ArchiveLimit {
-            path: path.to_path_buf(),
-            message: other.to_string(),
-        },
-    })?;
+    let preflight = match preflight_archive(path, limits) {
+        Ok(preflight) => preflight,
+        Err(ArchiveError::ReadFailed { reason }) => {
+            let original = WorkbookError::ReadFailed {
+                path: path.to_path_buf(),
+                message: reason,
+            };
+            return salvage_fallback(path, limits, allow_salvage, original, metadata.len());
+        }
+        Err(other) => {
+            return Err(WorkbookError::ArchiveLimit {
+                path: path.to_path_buf(),
+                message: other.to_string(),
+            });
+        }
+    };
 
-    let mut workbook: Sheets<_> =
-        open_workbook_auto(path).map_err(|err| WorkbookError::ReadFailed {
-            path: path.to_path_buf(),
-            message: sanitize_reason(&err.to_string()),
-        })?;
+    let mut workbook: Sheets<_> = match open_workbook_auto(path) {
+        Ok(workbook) => workbook,
+        Err(err) => {
+            let original = WorkbookError::ReadFailed {
+                path: path.to_path_buf(),
+                message: sanitize_reason(&err.to_string()),
+            };
+            return salvage_fallback(path, limits, allow_salvage, original, metadata.len());
+        }
+    };
 
     let mut warnings = Vec::new();
 
@@ -458,6 +489,38 @@ pub fn inspect_workbook(
         vba,
         warnings,
     })
+}
+
+/// Try to inspect a damaged package from a rebuilt temporary copy.
+/// On any failure the original error is returned unchanged.
+fn salvage_fallback(
+    path: &Path,
+    limits: &AnalysisLimits,
+    allow_salvage: bool,
+    original: WorkbookError,
+    size_bytes: u64,
+) -> Result<WorkbookInspection, WorkbookError> {
+    if !allow_salvage {
+        return Err(original);
+    }
+    let Some((temp_path, outcome)) = crate::repair::salvage_to_tempfile(path, limits) else {
+        return Err(original);
+    };
+    let result = inspect_inner(&temp_path, limits, false);
+    let _ = fs::remove_file(&temp_path);
+    match result {
+        Ok(mut inspection) => {
+            inspection.size_bytes = size_bytes;
+            inspection
+                .warnings
+                .push(ExtractionWarning::ArchiveRecovered {
+                    entries: outcome.entries.len(),
+                    skipped: outcome.skipped,
+                });
+            Ok(inspection)
+        }
+        Err(_) => Err(original),
+    }
 }
 
 fn map_sheet_kind(kind: SheetType) -> SheetKind {

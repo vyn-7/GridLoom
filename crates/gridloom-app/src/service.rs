@@ -14,10 +14,12 @@ use std::sync::{Arc, Mutex};
 
 use gridloom_core::dependencies::{DependencySummary, summarize_dependencies};
 use gridloom_core::domain::ScanReport;
+use gridloom_core::edit::{EditError, WorkbookGrid, read_workbook_grid, write_workbook_copy};
 use gridloom_core::limits::ScanLimits;
 use gridloom_core::persistence::{
     Database, PersistenceError, Project, RunStatus, ScanRun, VersionInfo,
 };
+use gridloom_core::repair::{RepairError, RepairReport, repair_workbook_copy as core_repair};
 use gridloom_core::scan::{
     ScanError as CoreScanError, ScanOutcome, ScanProgress, scan_directory_with_progress,
 };
@@ -317,6 +319,102 @@ impl AppState {
         Ok(summarize_dependencies(&report.graph))
     }
 
+    /// Open one workbook from a project as an editable grid. The file is
+    /// read live from disk under the project root; nothing is persisted.
+    pub fn open_workbook_grid(
+        &self,
+        project_id: i64,
+        relative_path: &str,
+    ) -> Result<WorkbookGrid, AppError> {
+        let source = self.resolve_project_file(project_id, relative_path)?;
+        read_workbook_grid(&source, &self.limits.analysis)
+            .map_err(|e| AppError::new("read_failed", e.to_string()))
+    }
+
+    /// Save an edited grid as a NEW `.xlsx` file at `destination`. The
+    /// source workbook is never modified; an existing destination needs
+    /// `overwrite = true` (the UI asks for confirmation first).
+    pub fn save_workbook_copy(
+        &self,
+        project_id: i64,
+        relative_path: &str,
+        grid: &WorkbookGrid,
+        destination: &Path,
+        overwrite: bool,
+    ) -> Result<PathBuf, AppError> {
+        let source = self.resolve_project_file(project_id, relative_path)?;
+        let dest = validate_copy_destination(&source, destination, overwrite)?;
+        write_workbook_copy(grid, &dest, overwrite).map_err(map_edit_error)?;
+        Ok(dest)
+    }
+
+    /// Repair a damaged workbook into a NEW file at `destination` by
+    /// rebuilding its package from readable entries. The source is only
+    /// read; an existing destination needs `overwrite = true`.
+    pub fn repair_workbook_copy(
+        &self,
+        project_id: i64,
+        relative_path: &str,
+        destination: &Path,
+        overwrite: bool,
+    ) -> Result<RepairReport, AppError> {
+        let source = self.resolve_project_file(project_id, relative_path)?;
+        let dest = validate_copy_destination(&source, destination, overwrite)?;
+        core_repair(&source, &dest, &self.limits.analysis, overwrite).map_err(map_repair_error)
+    }
+
+    /// Resolve `relative_path` inside the project root to a canonical file
+    /// path, rejecting absolute paths, parent traversal, and escapes.
+    fn resolve_project_file(
+        &self,
+        project_id: i64,
+        relative_path: &str,
+    ) -> Result<PathBuf, AppError> {
+        validate_id(project_id, "project id")?;
+        if relative_path.is_empty() || relative_path.contains('\0') {
+            return Err(AppError::invalid_input(
+                "Invalid workbook path for this project.",
+            ));
+        }
+        let rel = Path::new(relative_path);
+        let escapes = rel.is_absolute()
+            || rel.components().any(|c| {
+                matches!(
+                    c,
+                    std::path::Component::ParentDir
+                        | std::path::Component::RootDir
+                        | std::path::Component::Prefix(_)
+                )
+            });
+        if escapes {
+            return Err(AppError::invalid_input(
+                "Invalid workbook path for this project.",
+            ));
+        }
+        let summary = self.get_project(project_id)?;
+        let root = validate_root_path(&summary.root_path).map_err(|_| {
+            AppError::new(
+                "invalid_root",
+                "The project folder is no longer accessible. Restore the folder or create a new project.",
+            )
+        })?;
+        let joined = root.join(rel);
+        let canonical = fs::canonicalize(&joined).map_err(|_| {
+            AppError::not_found("The requested workbook no longer exists in this project.")
+        })?;
+        if !canonical.starts_with(&root) {
+            return Err(AppError::invalid_input(
+                "Invalid workbook path for this project.",
+            ));
+        }
+        if !canonical.is_file() {
+            return Err(AppError::not_found(
+                "The requested workbook no longer exists in this project.",
+            ));
+        }
+        Ok(canonical)
+    }
+
     /// Start a background scan after validating the project and its saved root.
     ///
     /// Returns as soon as the scan run is registered and the worker thread has
@@ -463,6 +561,88 @@ fn run_scan_worker(
         files_seen: files_seen.get(),
         files_completed: files_completed.get(),
     }));
+}
+
+/// Validate a copy destination: inside an existing folder, named `.xlsx`,
+/// never the source file itself, and existing files need `overwrite`.
+/// Returns the destination with a canonical parent directory.
+fn validate_copy_destination(
+    source: &Path,
+    destination: &Path,
+    overwrite: bool,
+) -> Result<PathBuf, AppError> {
+    let invalid = |message: &str| AppError::invalid_input(message.to_string());
+    if destination.as_os_str().is_empty() || destination.to_str().is_none() {
+        return Err(invalid("Choose a destination file for the copy."));
+    }
+    let Some(file_name) = destination.file_name() else {
+        return Err(invalid("Choose a destination file for the copy."));
+    };
+    let is_xlsx = Path::new(file_name)
+        .extension()
+        .is_some_and(|ext| ext.to_string_lossy().eq_ignore_ascii_case("xlsx"));
+    if !is_xlsx {
+        return Err(invalid(
+            "Copies are saved as .xlsx files. Choose a name ending in .xlsx.",
+        ));
+    }
+    let parent = destination
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let parent_canonical =
+        fs::canonicalize(parent).map_err(|_| invalid("The destination folder does not exist."))?;
+    if !parent_canonical.is_dir() {
+        return Err(invalid("The destination folder does not exist."));
+    }
+    let dest = parent_canonical.join(file_name);
+    let same_as_source = dest == source || fs::canonicalize(&dest).is_ok_and(|c| c == source);
+    if same_as_source {
+        return Err(invalid(
+            "Choose a different file. The original workbook is never overwritten.",
+        ));
+    }
+    if dest.exists() && !overwrite {
+        return Err(AppError::new(
+            "destination_exists",
+            "That file already exists. Choose a different name or confirm replacing it.",
+        ));
+    }
+    Ok(dest)
+}
+
+fn map_edit_error(error: EditError) -> AppError {
+    match error {
+        EditError::DestinationExists(_) => AppError::new(
+            "destination_exists",
+            "That file already exists. Choose a different name or confirm replacing it.",
+        ),
+        EditError::InvalidSheetName(name) => AppError::invalid_input(format!(
+            "Sheet name is not valid for a new workbook: {name}"
+        )),
+        EditError::WriteFailed(reason) => AppError::new("write_failed", reason),
+        EditError::Read(err) => AppError::new("read_failed", err.to_string()),
+    }
+}
+
+fn map_repair_error(error: RepairError) -> AppError {
+    match error {
+        RepairError::DestinationExists(_) => AppError::new(
+            "destination_exists",
+            "That file already exists. Choose a different name or confirm replacing it.",
+        ),
+        RepairError::InvalidDestination(reason) => AppError::invalid_input(reason),
+        RepairError::NoRecoverableEntries => AppError::new(
+            "no_recoverable_parts",
+            "No readable workbook parts could be recovered from this file.",
+        ),
+        RepairError::ValidationFailed => AppError::new(
+            "repair_validation_failed",
+            "The rebuilt copy did not open as a workbook, so nothing was saved.",
+        ),
+        RepairError::SourceUnreadable(reason) => AppError::new("read_failed", reason),
+        RepairError::Io(reason) => AppError::new("write_failed", reason),
+    }
 }
 
 fn validate_id(id: i64, label: &'static str) -> Result<(), AppError> {

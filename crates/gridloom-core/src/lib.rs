@@ -13,6 +13,7 @@
 pub mod archive;
 pub mod dependencies;
 pub mod domain;
+pub mod edit;
 pub mod export;
 pub mod findings;
 pub mod fingerprint;
@@ -20,6 +21,7 @@ pub mod formula;
 pub mod graph;
 pub mod limits;
 pub mod persistence;
+pub mod repair;
 pub mod scan;
 mod text;
 pub mod traverse;

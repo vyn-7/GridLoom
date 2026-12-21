@@ -881,6 +881,7 @@ fn process_warnings(
     let mut sheet_formula_failures: Vec<String> = Vec::new();
     let mut vba_read_failed = false;
     let mut vba_project_too_large = None;
+    let mut archive_recovered: Option<(usize, usize)> = None;
 
     for warning in warnings {
         match warning {
@@ -902,9 +903,18 @@ fn process_warnings(
             ExtractionWarning::VbaProjectTooLarge { limit_bytes } => {
                 vba_project_too_large = Some(*limit_bytes)
             }
+            ExtractionWarning::ArchiveRecovered { entries, skipped } => {
+                archive_recovered = Some((*entries, *skipped))
+            }
         }
     }
 
+    if let Some((entries, skipped)) = archive_recovered {
+        let message = format!(
+            "The workbook package was damaged; {entries} parts were recovered and {skipped} skipped during inspection."
+        );
+        coverage.push(note("ARCHIVE_RECOVERED", &message, None));
+    }
     if let Some(limit) = sheets_truncated {
         let message =
             format!("Sheet list was truncated at the configured limit of {limit} sheets.");

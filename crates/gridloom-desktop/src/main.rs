@@ -26,7 +26,9 @@ use eframe::egui;
 use gridloom_app::{AppEvent, AppState, EventSink, ProjectSummary, initialize_default};
 use gridloom_core::dependencies::{DependencySummary, summarize_dependencies};
 use gridloom_core::domain::{FileStatus, Resolution, ScanReport, Severity};
+use gridloom_core::edit::WorkbookGrid;
 use gridloom_core::persistence::RunStatus;
+use gridloom_core::workbook::SourceFormat;
 
 use format::{
     SCAN_STAGES, SEVERITIES, category_label, confidence_label, dependency_target_kind_label,
@@ -51,6 +53,9 @@ const ACCENT_SOFT: egui::Color32 = egui::Color32::from_rgb(0x1B, 0x2B, 0x20);
 const ACCENT_BORDER: egui::Color32 = egui::Color32::from_rgb(0x2E, 0x55, 0x38);
 const ACCENT_INK: egui::Color32 = egui::Color32::from_rgb(0x7C, 0xCF, 0x9B);
 const RAIL: egui::Color32 = egui::Color32::from_rgb(0x0A, 0x0D, 0x12);
+/// Custom titlebar fill: one step lighter than the library rail so the
+/// window chrome reads as its own layer (flat, no gradient).
+const TITLEBAR: egui::Color32 = egui::Color32::from_rgb(0x0E, 0x13, 0x1A);
 const RAIL_HOVER: egui::Color32 = egui::Color32::from_rgb(0x15, 0x1C, 0x25);
 const RAIL_ACTIVE: egui::Color32 = egui::Color32::from_rgb(0x1F, 0x62, 0x3D);
 const RAIL_TEXT: egui::Color32 = egui::Color32::from_rgb(0xED, 0xF2, 0xF7);
@@ -240,12 +245,14 @@ struct Toast {
     exiting: Option<Instant>,
 }
 
-/// Top-level screen: the workspace of the open project, or Settings.
-/// The project library is always visible, so it is not a screen.
+/// Top-level screen: the workspace of the open project, Settings, or the
+/// workbook editor. The project library is always visible, so it is not
+/// a screen.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Screen {
     Workspace,
     Settings,
+    Editor,
 }
 
 /// Sections inside one project. The segmented control renders exactly these,
@@ -279,6 +286,13 @@ enum Glyph {
     Info,
     Lock,
     ChevronRight,
+    ChevronLeft,
+    Minus,
+    Square,
+    RestoreSquares,
+    Save,
+    Pencil,
+    Wrench,
 }
 
 const SECTIONS: [(Section, Glyph, &str); 4] = [
@@ -466,6 +480,49 @@ fn draw_icon(
             painter.line_segment([p(-3.2, -5.0), p(3.2, 0.0)], s);
             painter.line_segment([p(3.2, 0.0), p(-3.2, 5.0)], s);
         }
+        Glyph::ChevronLeft => {
+            painter.line_segment([p(3.2, -5.0), p(-3.2, 0.0)], s);
+            painter.line_segment([p(-3.2, 0.0), p(3.2, 5.0)], s);
+        }
+        Glyph::Minus => {
+            painter.line_segment([p(-5.0, 0.0), p(5.0, 0.0)], s);
+        }
+        Glyph::Square => {
+            let r = egui::Rect::from_center_size(c, egui::vec2(9.0 * u, 9.0 * u));
+            painter.rect_stroke(r, 1.2 * u, s, egui::StrokeKind::Middle);
+        }
+        Glyph::RestoreSquares => {
+            let back = egui::Rect::from_center_size(p(-1.6, -1.6), egui::vec2(8.0 * u, 8.0 * u));
+            let front = egui::Rect::from_center_size(p(1.6, 1.6), egui::vec2(8.0 * u, 8.0 * u));
+            painter.rect_stroke(back, 1.2 * u, s, egui::StrokeKind::Middle);
+            painter.rect_filled(front, 1.2 * u, bg);
+            painter.rect_stroke(front, 1.2 * u, s, egui::StrokeKind::Middle);
+        }
+        Glyph::Save => {
+            let body = egui::Rect::from_center_size(c, egui::vec2(10.5 * u, 12.0 * u));
+            painter.rect_stroke(body, 1.4 * u, s, egui::StrokeKind::Middle);
+            let shutter = egui::Rect::from_center_size(p(0.0, -3.8), egui::vec2(6.0 * u, 4.2 * u));
+            painter.rect_filled(shutter, 0.8 * u, color);
+            let label = egui::Rect::from_center_size(p(0.0, 3.4), egui::vec2(6.4 * u, 3.6 * u));
+            painter.rect_stroke(label, 1.0 * u, s, egui::StrokeKind::Middle);
+        }
+        Glyph::Pencil => {
+            painter.line_segment([p(-4.6, 5.2), p(2.2, -1.6)], stroke(2.4 * u, color));
+            painter.line_segment([p(2.2, -1.6), p(4.8, -4.2)], stroke(2.4 * u, color));
+            painter.line_segment([p(4.8, -4.2), p(6.2, -2.8)], s);
+            painter.line_segment([p(6.2, -2.8), p(3.6, -0.2)], s);
+            let tip = vec![p(-6.2, 6.2), p(-4.6, 5.2), p(-2.8, 3.6)];
+            painter.add(egui::Shape::convex_polygon(tip, color, egui::Stroke::NONE));
+        }
+        Glyph::Wrench => {
+            painter.line_segment([p(-4.8, 5.4), p(1.8, -1.2)], stroke(2.4 * u, color));
+            let pts = arc_points(p(3.4, -2.8), 2.7 * u, 150.0, 430.0);
+            for w in pts.windows(2) {
+                painter.line_segment([w[0], w[1]], stroke(2.2 * u, color));
+            }
+            let jaw = p(3.4, -2.8) + egui::vec2(2.7 * u * 0.87, -2.7 * u * 0.5);
+            painter.line_segment([*pts.last().expect("arc end"), jaw], stroke(2.2 * u, color));
+        }
     }
 }
 
@@ -619,6 +676,108 @@ fn draw_sheet_illustration(painter: &egui::Painter, rect: egui::Rect) {
     painter.line_segment([h0, h1], stroke(5.0, ACCENT_INK));
 }
 
+/// IBM Plex Sans is the UI voice (weights carry emphasis) and IBM Plex Mono
+/// covers paths, ids, and numbers. Both are SIL OFL licensed; see
+/// `assets/fonts/OFL.txt`. The families below extend egui's RichText strong
+/// with real semibold/bold/italic faces instead of one-weight text.
+fn font_proportional(size: f32) -> egui::FontId {
+    egui::FontId::proportional(size)
+}
+
+fn font_strong(size: f32) -> egui::FontId {
+    egui::FontId::new(size, egui::FontFamily::Name("strong".into()))
+}
+
+fn font_bold(size: f32) -> egui::FontId {
+    egui::FontId::new(size, egui::FontFamily::Name("bold".into()))
+}
+
+fn font_italic(size: f32) -> egui::FontId {
+    egui::FontId::new(size, egui::FontFamily::Name("italic".into()))
+}
+
+fn font_mono(size: f32) -> egui::FontId {
+    egui::FontId::monospace(size)
+}
+
+fn font_mono_strong(size: f32) -> egui::FontId {
+    egui::FontId::new(size, egui::FontFamily::Name("mono-strong".into()))
+}
+
+fn apply_fonts(ctx: &egui::Context) {
+    let mut defs = egui::FontDefinitions::default();
+    let mut add = |name: &str, bytes: &'static [u8]| {
+        defs.font_data
+            .insert(name.to_owned(), egui::FontData::from_static(bytes).into());
+    };
+    add(
+        "plex-sans",
+        include_bytes!("../../../assets/fonts/IBMPlexSans-Regular.ttf"),
+    );
+    add(
+        "plex-sans-medium",
+        include_bytes!("../../../assets/fonts/IBMPlexSans-Medium.ttf"),
+    );
+    add(
+        "plex-sans-semibold",
+        include_bytes!("../../../assets/fonts/IBMPlexSans-SemiBold.ttf"),
+    );
+    add(
+        "plex-sans-bold",
+        include_bytes!("../../../assets/fonts/IBMPlexSans-Bold.ttf"),
+    );
+    add(
+        "plex-sans-italic",
+        include_bytes!("../../../assets/fonts/IBMPlexSans-Italic.ttf"),
+    );
+    add(
+        "plex-mono",
+        include_bytes!("../../../assets/fonts/IBMPlexMono-Regular.ttf"),
+    );
+    add(
+        "plex-mono-semibold",
+        include_bytes!("../../../assets/fonts/IBMPlexMono-SemiBold.ttf"),
+    );
+    let fallback_prop = defs
+        .families
+        .get(&egui::FontFamily::Proportional)
+        .cloned()
+        .unwrap_or_default();
+    let mut proportional = vec!["plex-sans".to_owned()];
+    proportional.extend(fallback_prop);
+    defs.families
+        .insert(egui::FontFamily::Proportional, proportional);
+    defs.families.insert(
+        egui::FontFamily::Name("strong".into()),
+        vec!["plex-sans-semibold".to_owned(), "plex-sans".to_owned()],
+    );
+    defs.families.insert(
+        egui::FontFamily::Name("bold".into()),
+        vec![
+            "plex-sans-bold".to_owned(),
+            "plex-sans-semibold".to_owned(),
+            "plex-sans".to_owned(),
+        ],
+    );
+    defs.families.insert(
+        egui::FontFamily::Name("italic".into()),
+        vec!["plex-sans-italic".to_owned(), "plex-sans".to_owned()],
+    );
+    defs.families.insert(
+        egui::FontFamily::Name("mono-strong".into()),
+        vec!["plex-mono-semibold".to_owned(), "plex-mono".to_owned()],
+    );
+    let fallback_mono = defs
+        .families
+        .get(&egui::FontFamily::Monospace)
+        .cloned()
+        .unwrap_or_default();
+    let mut monospace = vec!["plex-mono".to_owned()];
+    monospace.extend(fallback_mono);
+    defs.families.insert(egui::FontFamily::Monospace, monospace);
+    ctx.set_fonts(defs);
+}
+
 fn apply_theme(ctx: &egui::Context) {
     let mut style = (*ctx.style()).clone();
     let v = &mut style.visuals;
@@ -658,6 +817,65 @@ fn app_icon() -> Option<egui::IconData> {
     })
 }
 
+struct WbRow {
+    path: String,
+    format: String,
+    status: &'static str,
+    status_color: egui::Color32,
+    sheets: String,
+    formulas: String,
+    size: String,
+}
+
+/// Display-ready workbook facts for the detail panel, copied out of the
+/// report so the panel does not borrow the report Arc while mutating state.
+struct WorkbookDetailData {
+    relative_path: String,
+    status_label: &'static str,
+    status_color: egui::Color32,
+    format_label: String,
+    size_bytes: Option<u64>,
+    modified_unix: Option<i64>,
+    sha256: Option<String>,
+    error: Option<(String, String)>,
+    sheets: Vec<(String, String, usize)>,
+    defined_names: usize,
+    vba_modules: Option<usize>,
+    coverage: Vec<String>,
+    editable: bool,
+    repairable: bool,
+}
+
+/// State of the copy-only workbook editor for one opened file.
+#[derive(Clone)]
+struct EditorState {
+    project_id: i64,
+    relative_path: String,
+    file_name: String,
+    is_xlsm: bool,
+    grid: WorkbookGrid,
+    sheet: usize,
+    selected: Option<(usize, usize)>,
+    formula_buffer: String,
+    formula_focus: bool,
+    dirty: bool,
+    saved_copy_name: Option<String>,
+}
+
+#[derive(Clone)]
+enum OverwriteConfirm {
+    SaveCopy {
+        dest: std::path::PathBuf,
+        project_id: i64,
+        relative_path: String,
+        grid: WorkbookGrid,
+    },
+    RepairCopy {
+        dest: std::path::PathBuf,
+        relative_path: String,
+    },
+}
+
 struct GridLoomApp {
     state: Arc<AppState>,
     events: Arc<EventQueue>,
@@ -687,6 +905,11 @@ struct GridLoomApp {
     show_about: bool,
     show_help: bool,
     view_changed: Instant,
+    titlebar_maximized: bool,
+    selected_workbook: Option<String>,
+    editor: Option<EditorState>,
+    overwrite_confirm: Option<OverwriteConfirm>,
+    discard_editor_confirm: bool,
 }
 
 impl GridLoomApp {
@@ -720,6 +943,11 @@ impl GridLoomApp {
             show_about: false,
             show_help: false,
             view_changed: Instant::now(),
+            titlebar_maximized: false,
+            selected_workbook: None,
+            editor: None,
+            overwrite_confirm: None,
+            discard_editor_confirm: false,
         }
     }
 
@@ -1041,7 +1269,9 @@ impl eframe::App for GridLoomApp {
         let dialog_open = self.delete_target.is_some()
             || self.show_about
             || self.show_help
-            || self.show_create_form;
+            || self.show_create_form
+            || self.overwrite_confirm.is_some()
+            || self.discard_editor_confirm;
         if !typing && !dialog_open && self.screen == Screen::Workspace && self.selected.is_some() {
             let key_section = ctx.input(|i| {
                 for (index, (section, _, _)) in SECTIONS.iter().enumerate() {
@@ -1062,8 +1292,22 @@ impl eframe::App for GridLoomApp {
             }
         }
 
+        egui::TopBottomPanel::top("titlebar")
+            .exact_height(40.0)
+            .frame(
+                egui::Frame::new()
+                    .fill(TITLEBAR)
+                    .stroke(stroke(1.0, STROKE))
+                    .inner_margin(egui::Margin::symmetric(12, 0)),
+            )
+            .show(ctx, |ui| self.draw_titlebar(ui));
+
+        // Resizable library: drag its right edge. Defaults narrower than
+        // before so evidence gets more room; the range keeps every row
+        // usable at the minimum and caps how much width it can take.
         egui::SidePanel::left("library")
-            .exact_width(264.0)
+            .default_width(228.0)
+            .width_range(176.0..=320.0)
             .frame(
                 egui::Frame::new()
                     .fill(RAIL)
@@ -1076,7 +1320,7 @@ impl eframe::App for GridLoomApp {
             .frame(
                 egui::Frame::new()
                     .fill(BG)
-                    .inner_margin(egui::Margin::same(20)),
+                    .inner_margin(egui::Margin::symmetric(24, 20)),
             )
             .show(ctx, |ui| {
                 // Content enters with a 220ms ease-out fade and 8px rise when
@@ -1097,6 +1341,7 @@ impl eframe::App for GridLoomApp {
                             .id_salt("settings-scroll")
                             .show(ui, |ui| self.draw_settings(ui));
                     }
+                    Screen::Editor => self.draw_editor(ui),
                     Screen::Workspace => {
                         if self.selected.is_some() {
                             self.draw_workspace(ui);
@@ -1111,12 +1356,126 @@ impl eframe::App for GridLoomApp {
         self.draw_delete_modal(ctx);
         self.draw_about_modal(ctx);
         self.draw_help_modal(ctx);
+        self.draw_overwrite_modal(ctx);
+        self.draw_discard_modal(ctx);
         self.draw_toasts(ctx);
     }
 }
 
 fn now() -> Instant {
     Instant::now()
+}
+
+/// Column letter label for grid headers: A .. Z, AA .. .
+fn column_letter(index: usize) -> String {
+    let mut n = index + 1;
+    let mut out = Vec::new();
+    while n > 0 {
+        let rem = (n - 1) % 26;
+        out.push((b'A' + rem as u8) as char);
+        n = (n - 1) / 26;
+    }
+    out.iter().rev().collect()
+}
+
+/// Destination file name for editor copies: same stem plus a suffix, always
+/// a .xlsx extension because copies carry values and formulas only.
+fn copy_file_name(relative_path: &str, suffix: &str) -> String {
+    let name = relative_path.rsplit('/').next().unwrap_or(relative_path);
+    let stem = name
+        .strip_suffix(".xlsm")
+        .or_else(|| name.strip_suffix(".xlsx"))
+        .unwrap_or(name);
+    format!("{stem}{suffix}.xlsx")
+}
+
+fn build_workbook_detail(report: &ScanReport, path: &str) -> Option<WorkbookDetailData> {
+    for file in &report.files {
+        if file.relative_path != path {
+            continue;
+        }
+        let editable = matches!(file.format, SourceFormat::Xlsx | SourceFormat::Xlsm);
+        let status_label = file_status_label(file.status);
+        let status_color = file_status_color(file.status);
+        let error = file
+            .error
+            .as_ref()
+            .map(|e| (e.code.clone(), e.message.clone()));
+        let mut sheets: Vec<(String, String, usize)> = Vec::new();
+        let mut defined_names = 0usize;
+        let mut vba_modules: Option<usize> = None;
+        if let Some(workbook) = file.workbook.as_ref() {
+            defined_names = workbook.defined_names.len();
+            vba_modules = workbook.vba.as_ref().map(|v| v.module_count);
+            for sheet in &workbook.sheets {
+                let vis = match sheet.visibility {
+                    gridloom_core::workbook::SheetVisibility::Visible => "visible",
+                    gridloom_core::workbook::SheetVisibility::Hidden => "hidden",
+                    gridloom_core::workbook::SheetVisibility::VeryHidden => "very hidden",
+                };
+                sheets.push((sheet.name.clone(), vis.to_string(), sheet.formula_count));
+            }
+        }
+        let coverage: Vec<String> = file
+            .coverage
+            .iter()
+            .map(|note| match note.count {
+                Some(count) => format!(
+                    "{}: {} ({} file{})",
+                    note.code,
+                    note.message,
+                    format_count_usize(count),
+                    if count == 1 { "" } else { "s" }
+                ),
+                None => format!("{}: {}", note.code, note.message),
+            })
+            .collect();
+        let repairable =
+            editable && !matches!(file.status, FileStatus::Parsed | FileStatus::Skipped);
+        return Some(WorkbookDetailData {
+            relative_path: file.relative_path.clone(),
+            status_label,
+            status_color,
+            format_label: source_format_label(file.format).to_string(),
+            size_bytes: Some(file.size_bytes),
+            modified_unix: file.modified_at_unix.map(|v| v as i64),
+            sha256: file.sha256.clone(),
+            error,
+            sheets,
+            defined_names,
+            vba_modules,
+            coverage,
+            editable,
+            repairable,
+        });
+    }
+    for unsupported in &report.unsupported_files {
+        if unsupported.relative_path == path {
+            let status_label = file_status_label(FileStatus::Unsupported);
+            let status_color = file_status_color(FileStatus::Unsupported);
+            return Some(WorkbookDetailData {
+                relative_path: unsupported.relative_path.clone(),
+                status_label,
+                status_color,
+                format_label: if unsupported.extension.is_empty() {
+                    "unknown".to_string()
+                } else {
+                    unsupported.extension.to_uppercase()
+                },
+                size_bytes: unsupported.size_bytes,
+                modified_unix: None,
+                sha256: None,
+                error: None,
+                sheets: Vec::new(),
+                defined_names: 0,
+                vba_modules: None,
+                coverage: Vec::new(),
+                editable: false,
+                repairable: false,
+            });
+        }
+    }
+    None
 }
 
 // Shared widgets ---------------------------------------------------------------
@@ -1246,6 +1605,46 @@ fn button_impl(
         }
     })
     .inner
+}
+
+/// One window-control button in the custom titlebar (46x40, hover fill,
+/// danger fill for close).
+fn titlebar_button(ui: &mut egui::Ui, glyph: Glyph, danger: bool) -> bool {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(46.0, 40.0), egui::Sense::click());
+    let hover_t =
+        ui.ctx()
+            .animate_bool_with_time(response.id.with("hover"), response.hovered(), 0.10);
+    let press_t = ui.ctx().animate_bool_with_time(
+        response.id.with("press"),
+        response.is_pointer_button_down_on(),
+        0.06,
+    );
+    let t = hover_t.max(press_t);
+    if t > 0.01 {
+        let fill = if danger {
+            mix(egui::Color32::TRANSPARENT, DANGER, t)
+        } else {
+            mix(egui::Color32::TRANSPARENT, BG_RAISED, t)
+        };
+        ui.painter().rect_filled(rect, 0, fill);
+    }
+    let color = if danger && t > 0.4 {
+        egui::Color32::WHITE
+    } else {
+        mix(TEXT_DIM, TEXT, t)
+    };
+    draw_icon(ui.painter(), rect.shrink(14.0), glyph, color, TITLEBAR);
+    if response.has_focus() {
+        ui.painter().rect_stroke(
+            rect.expand(-2.0),
+            4,
+            stroke(2.0, FOCUS),
+            egui::StrokeKind::Inside,
+        );
+    }
+    response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked()
 }
 
 /// Small quiet square for row delete and dialog close. Always tooltip labelled.
@@ -1437,7 +1836,7 @@ fn stat_tile(
         ui.set_width(width);
         ui.label(egui::RichText::new(label).size(11.5).color(TEXT_DIM));
         ui.add_space(2.0);
-        ui.label(egui::RichText::new(value).strong().size(20.0).color(TEXT));
+        ui.label(egui::RichText::new(value).font(font_bold(20.0)).color(TEXT));
         if sub.is_empty() {
             ui.add_space(15.0);
         } else {
@@ -1534,7 +1933,7 @@ fn table_header(ui: &mut egui::Ui, total_w: f32, labels: &[&str], widths: &[f32]
     let (rect, _) = ui.allocate_exact_size(egui::vec2(total_w, 26.0), egui::Sense::hover());
     let painter = ui.painter();
     painter.rect_filled(rect, 6, BG_SUNK);
-    let font = egui::FontId::proportional(10.5);
+    let font = font_strong(10.5);
     let mut x = rect.left() + 10.0;
     for (i, label) in labels.iter().enumerate() {
         let w = widths[i];
@@ -1579,31 +1978,77 @@ fn cell_text(
 impl GridLoomApp {
     // Library (sidebar) ---------------------------------------------------------
 
-    fn draw_library(&mut self, ui: &mut egui::Ui) {
+    /// Borderless-window titlebar: brand, current context, a drag region,
+    /// and window controls, all in the app theme.
+    fn draw_titlebar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            let (rect, _) = ui.allocate_exact_size(egui::vec2(28.0, 28.0), egui::Sense::hover());
+            ui.spacing_mut().item_spacing.x = 8.0;
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(22.0, 22.0), egui::Sense::hover());
             draw_workbook_mark(ui.painter(), rect);
             ui.label(
                 egui::RichText::new("GridLoom")
-                    .strong()
-                    .size(15.0)
+                    .font(font_bold(13.0))
                     .color(RAIL_TEXT),
             );
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(
-                    egui::RichText::new(self.state.app_info().version)
-                        .size(11.0)
-                        .color(TEXT_SOFT),
-                );
-            });
+            ui.separator();
+            let context = match self.screen {
+                Screen::Editor => self
+                    .editor
+                    .as_ref()
+                    .map(|e| e.file_name.clone())
+                    .unwrap_or_else(|| "Editor".to_string()),
+                Screen::Settings => "Settings".to_string(),
+                Screen::Workspace => self
+                    .selected
+                    .as_ref()
+                    .map(|p| p.name.clone())
+                    .unwrap_or_else(|| "No project open".to_string()),
+            };
+            elided_label(ui, &context, font_proportional(12.0), TEXT_DIM, 240.0);
+            // Drag region fills the remaining width; double-click toggles
+            // maximize, matching native titlebar behaviour.
+            let btn_total = 46.0 * 3.0;
+            let drag_w = (ui.available_width() - btn_total).max(24.0);
+            let (drag_rect, resp) =
+                ui.allocate_exact_size(egui::vec2(drag_w, 40.0), egui::Sense::click_and_drag());
+            let _ = drag_rect;
+            if resp.drag_started() {
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+            }
+            if resp.double_clicked() {
+                ui.ctx()
+                    .send_viewport_cmd(egui::ViewportCommand::Maximized(!self.titlebar_maximized));
+                self.titlebar_maximized = !self.titlebar_maximized;
+            }
+            if titlebar_button(ui, Glyph::Minus, false) {
+                ui.ctx()
+                    .send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+            }
+            let max_glyph = if self.titlebar_maximized {
+                Glyph::RestoreSquares
+            } else {
+                Glyph::Square
+            };
+            if titlebar_button(ui, max_glyph, false) {
+                ui.ctx()
+                    .send_viewport_cmd(egui::ViewportCommand::Maximized(!self.titlebar_maximized));
+                self.titlebar_maximized = !self.titlebar_maximized;
+            }
+            if titlebar_button(ui, Glyph::X, true) {
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+            }
         });
-        ui.add_space(14.0);
+    }
 
+    fn draw_library(&mut self, ui: &mut egui::Ui) {
+        // The brand lives in the titlebar now; the library starts with its
+        // one primary action so more projects stay above the fold.
+        ui.add_space(2.0);
         let full_w = ui.available_width();
         if button_icon(ui, "New project", Btn::Primary, Glyph::Plus, full_w).clicked() {
             self.open_create_form();
         }
-        ui.add_space(10.0);
+        ui.add_space(12.0);
         let search_w = ui.available_width();
         ui.add(
             egui::TextEdit::singleline(&mut self.project_search)
@@ -1668,7 +2113,7 @@ impl GridLoomApp {
                 let selected_id = self.selected.as_ref().map(|p| p.id);
                 for project in &filtered {
                     self.project_row(ui, project, selected_id == Some(project.id));
-                    ui.add_space(6.0);
+                    ui.add_space(8.0);
                 }
             });
 
@@ -1831,7 +2276,7 @@ impl GridLoomApp {
         let name_g = elided(
             painter,
             &project.name,
-            egui::FontId::proportional(12.5),
+            font_strong(12.5),
             RAIL_TEXT,
             avail_text,
         );
@@ -1901,6 +2346,397 @@ impl GridLoomApp {
 
     // Workspace shell -----------------------------------------------------------
 
+    fn draw_editor(&mut self, ui: &mut egui::Ui) {
+        let Some(state) = self.editor.clone() else {
+            self.screen = Screen::Workspace;
+            return;
+        };
+
+        // Toolbar: back, file identity, dirty state, sheet tabs, save.
+        ui.horizontal(|ui| {
+            if button_icon(ui, "Back", Btn::Secondary, Glyph::ChevronLeft, 0.0).clicked() {
+                if state.dirty {
+                    self.discard_editor_confirm = true;
+                } else {
+                    self.editor = None;
+                    self.screen = Screen::Workspace;
+                }
+            }
+            ui.label(
+                egui::RichText::new(&state.file_name)
+                    .strong()
+                    .size(14.0)
+                    .color(TEXT),
+            );
+            if state.dirty {
+                status_dot(ui, WARNING_TEXT, 4.0);
+                ui.label(egui::RichText::new("edited").size(11.0).color(WARNING_TEXT));
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if let Some(saved) = &state.saved_copy_name {
+                    ui.label(
+                        egui::RichText::new(format!("Copy saved: {}", saved))
+                            .size(11.0)
+                            .color(ACCENT_INK),
+                    );
+                }
+                if button_icon(
+                    ui,
+                    "Save a copy",
+                    if state.dirty {
+                        Btn::Primary
+                    } else {
+                        Btn::Secondary
+                    },
+                    Glyph::Save,
+                    0.0,
+                )
+                .clicked()
+                {
+                    let default_name = copy_file_name(&state.relative_path, "- copy");
+                    if let Some(dest) = rfd::FileDialog::new()
+                        .set_file_name(&default_name)
+                        .save_file()
+                    {
+                        if dest.exists() {
+                            self.overwrite_confirm = Some(OverwriteConfirm::SaveCopy {
+                                dest,
+                                project_id: state.project_id,
+                                relative_path: state.relative_path.clone(),
+                                grid: state.grid.clone(),
+                            });
+                        } else {
+                            self.perform_save_copy(
+                                state.project_id,
+                                &state.relative_path,
+                                &state.grid,
+                                dest,
+                                false,
+                            );
+                            if let Some(editor) = self.editor.as_mut() {
+                                editor.dirty = false;
+                                editor.saved_copy_name =
+                                    Some(copy_file_name(&state.relative_path, "- copy"));
+                            }
+                        }
+                    }
+                }
+            });
+        });
+        ui.label(
+            egui::RichText::new(if state.is_xlsm {
+                "This workbook is macro-enabled (.xlsm). Copies are saved as .xlsx and carry values and formulas only; macros, styles, and charts are not carried over. The source file is never modified."
+            } else {
+                "Copies keep values and formulas; styles, charts, images, and macros are not carried over. The source file is never modified."
+            })
+            .size(11.0)
+            .color(TEXT_SOFT),
+        );
+        ui.add_space(6.0);
+
+        // Sheet tabs.
+        ui.horizontal(|ui| {
+            for (index, sheet) in state.grid.sheets.iter().enumerate() {
+                let selected = state.sheet == index;
+                if chip(ui, &sheet.name, 0, selected, None).clicked()
+                    && let Some(editor) = self.editor.as_mut() {
+                        editor.sheet = index;
+                        editor.selected = None;
+                        editor.formula_buffer.clear();
+                    }
+            }
+            if state.grid.truncated {
+                ui.label(
+                    egui::RichText::new(
+                        "Large range: only the first rows and columns are in this grid, and copies keep only this range.",
+                    )
+                    .size(11.0)
+                    .color(WARNING_TEXT),
+                );
+            }
+        });
+        ui.add_space(6.0);
+
+        // Formula bar: selected address + edit buffer.
+        ui.horizontal(|ui| {
+            let address = state
+                .selected
+                .map(|(r, c)| format!("{}{}", column_letter(c), r + 1))
+                .unwrap_or_else(|| "\u{2013}".to_string());
+            egui::Frame::new()
+                .fill(BG_SUNK)
+                .stroke(stroke(1.0, STROKE_STRONG))
+                .corner_radius(6)
+                .inner_margin(egui::Margin::symmetric(10, 6))
+                .show(ui, |ui| {
+                    ui.label(
+                        egui::RichText::new(&address)
+                            .font(font_mono(12.0))
+                            .color(ACCENT_INK),
+                    );
+                });
+            let buffer_response = {
+                let Some(editor) = self.editor.as_mut() else {
+                    return;
+                };
+                ui.add(
+                    egui::TextEdit::singleline(&mut editor.formula_buffer)
+                        .desired_width(ui.available_width() - 8.0)
+                        .hint_text("Select a cell, edit here, press Enter to apply"),
+                )
+            };
+            let committed = buffer_response.lost_focus()
+                || (buffer_response.has_focus()
+                    && ui.input(|i| i.key_pressed(egui::Key::Enter)));
+            if committed
+                && let (Some((r, c)), Some(editor)) = (state.selected, self.editor.as_mut())
+            {
+                let current = editor.grid.sheets[editor.sheet].cell(r, c).edit_text();
+                if editor.formula_buffer.trim() != current.trim() {
+                    let value =
+                        gridloom_core::edit::GridValue::parse_edit_text(&editor.formula_buffer);
+                    let sheet = &mut editor.grid.sheets[editor.sheet];
+                    sheet.ensure(r, c);
+                    sheet.rows[r][c] = value;
+                    editor.dirty = true;
+                    editor.selected = Some((r, c));
+                    editor.formula_buffer =
+                        editor.grid.sheets[editor.sheet].cell(r, c).edit_text();
+                }
+            }
+            let _ = buffer_response;
+        });
+        ui.add_space(8.0);
+
+        // Grid.
+        let sheet = &state.grid.sheets[state.sheet.min(state.grid.sheets.len().saturating_sub(1))];
+        let rows = sheet.rows.len();
+        let cols = sheet.rows.iter().map(|r| r.len()).max().unwrap_or(0).max(1);
+        let cell_w = 96.0;
+        let cell_h = 22.0;
+        let selected = state.selected;
+        egui::ScrollArea::both()
+            .auto_shrink(false)
+            .id_salt("editor-grid")
+            .show(ui, |ui| {
+                let header_h = 20.0;
+                let row_w = 40.0;
+                // Column headers
+                ui.horizontal(|ui| {
+                    ui.allocate_exact_size(egui::vec2(row_w, header_h), egui::Sense::hover());
+                    for c in 0..cols {
+                        let label = column_letter(c);
+                        let (rect, _) = ui.allocate_exact_size(
+                            egui::vec2(cell_w, header_h),
+                            egui::Sense::hover(),
+                        );
+                        ui.painter().text(
+                            rect.center(),
+                            egui::Align2::CENTER_CENTER,
+                            label,
+                            egui::FontId::proportional(10.5),
+                            TEXT_SOFT,
+                        );
+                    }
+                });
+                egui::ScrollArea::vertical()
+                    .auto_shrink(false)
+                    .id_salt("editor-grid-rows")
+                    .show_rows(ui, cell_h, rows, |ui, range| {
+                        for r in range {
+                            ui.horizontal(|ui| {
+                                let (head_rect, _) = ui.allocate_exact_size(
+                                    egui::vec2(row_w, cell_h),
+                                    egui::Sense::hover(),
+                                );
+                                ui.painter().text(
+                                    head_rect.center(),
+                                    egui::Align2::CENTER_CENTER,
+                                    format!("{}", r + 1),
+                                    egui::FontId::proportional(10.5),
+                                    TEXT_SOFT,
+                                );
+                                for c in 0..cols {
+                                    let (rect, response) = ui.allocate_exact_size(
+                                        egui::vec2(cell_w, cell_h),
+                                        egui::Sense::click(),
+                                    );
+                                    let painter = ui.painter();
+                                    let is_sel = selected == Some((r, c));
+                                    if is_sel {
+                                        painter.rect_filled(rect, 3, ACCENT_SOFT);
+                                        painter.rect_stroke(
+                                            rect,
+                                            3,
+                                            stroke(1.5, ACCENT_INK),
+                                            egui::StrokeKind::Inside,
+                                        );
+                                    } else if response.hovered() {
+                                        painter.rect_filled(rect, 3, BG_RAISED);
+                                    }
+                                    let value = sheet.cell(r, c);
+                                    let text = match value {
+                                        gridloom_core::edit::GridValue::Empty => String::new(),
+                                        other => other.display_text(),
+                                    };
+                                    if !text.is_empty() {
+                                        let is_formula = matches!(
+                                            value,
+                                            gridloom_core::edit::GridValue::Formula(_)
+                                        );
+                                        painter.text(
+                                            egui::pos2(rect.right() - 6.0, rect.center().y),
+                                            egui::Align2::RIGHT_CENTER,
+                                            text,
+                                            egui::FontId::proportional(11.5),
+                                            if is_formula { ACCENT_INK } else { TEXT },
+                                        );
+                                    }
+                                    if response.clicked()
+                                        && let Some(editor) = self.editor.as_mut()
+                                    {
+                                        editor.selected = Some((r, c));
+                                        editor.formula_buffer = sheet.cell(r, c).edit_text();
+                                        editor.formula_focus = true;
+                                    }
+                                }
+                                ui.painter().line_segment(
+                                    [
+                                        egui::pos2(head_rect.left(), head_rect.bottom()),
+                                        egui::pos2(head_rect.right(), head_rect.bottom()),
+                                    ],
+                                    stroke(1.0, STROKE),
+                                );
+                            });
+                        }
+                    });
+            });
+    }
+
+    fn draw_overwrite_modal(&mut self, ctx: &egui::Context) {
+        let Some(confirm) = self.overwrite_confirm.clone() else {
+            return;
+        };
+        #[derive(PartialEq)]
+        enum Action {
+            None,
+            Cancel,
+            Replace,
+        }
+        let mut action = Action::None;
+        let response = egui::Modal::new(egui::Id::new("overwrite-modal"))
+            .backdrop_color(modal_scrim())
+            .show(ctx, |ui| {
+                ui.set_width(380.0);
+                ui.label(
+                    egui::RichText::new("Replace this file?")
+                        .strong()
+                        .size(14.0)
+                        .color(TEXT),
+                );
+                ui.add_space(4.0);
+                let dest = match &confirm {
+                    OverwriteConfirm::SaveCopy { dest, .. } => dest.display().to_string(),
+                    OverwriteConfirm::RepairCopy { dest, .. } => dest.display().to_string(),
+                };
+                ui.label(
+                    egui::RichText::new(format!(
+                        "{} already exists. Replacing it overwrites the copy; the source workbook stays untouched.",
+                        dest
+                    ))
+                    .size(12.0)
+                    .color(TEXT_DIM),
+                );
+                ui.add_space(10.0);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if button(ui, "Replace copy", Btn::Primary).clicked() {
+                        action = Action::Replace;
+                    }
+                    ui.add_space(8.0);
+                    if button(ui, "Cancel", Btn::Secondary).clicked() {
+                        action = Action::Cancel;
+                    }
+                });
+            });
+        if action == Action::Replace {
+            match &confirm {
+                OverwriteConfirm::SaveCopy {
+                    dest,
+                    project_id,
+                    relative_path,
+                    grid,
+                } => {
+                    self.perform_save_copy(*project_id, relative_path, grid, dest.clone(), true);
+                    if let Some(editor) = self.editor.as_mut() {
+                        editor.dirty = false;
+                        editor.saved_copy_name = Some(copy_file_name(relative_path, "- copy"));
+                    }
+                }
+                OverwriteConfirm::RepairCopy {
+                    dest,
+                    relative_path,
+                } => {
+                    if let Some(project) = self.selected.clone() {
+                        self.perform_repair_copy(project.id, relative_path, dest.clone(), true);
+                    }
+                }
+            }
+        }
+        if action != Action::None || response.should_close() {
+            self.overwrite_confirm = None;
+        }
+    }
+
+    fn draw_discard_modal(&mut self, ctx: &egui::Context) {
+        if !self.discard_editor_confirm {
+            return;
+        }
+        #[derive(PartialEq)]
+        enum Action {
+            None,
+            Keep,
+            Discard,
+        }
+        let mut action = Action::None;
+        let response = egui::Modal::new(egui::Id::new("discard-editor-modal"))
+            .backdrop_color(modal_scrim())
+            .show(ctx, |ui| {
+                ui.set_width(380.0);
+                ui.label(
+                    egui::RichText::new("Discard unsaved edits?")
+                        .strong()
+                        .size(14.0)
+                        .color(TEXT),
+                );
+                ui.add_space(4.0);
+                ui.label(
+                    egui::RichText::new(
+                        "Your cell edits in this session are not saved anywhere. They are lost when you leave the editor. The source workbook was never modified.",
+                    )
+                    .size(12.0)
+                    .color(TEXT_DIM),
+                );
+                ui.add_space(10.0);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if button(ui, "Discard edits", Btn::Danger).clicked() {
+                        action = Action::Discard;
+                    }
+                    ui.add_space(8.0);
+                    if button(ui, "Keep editing", Btn::Secondary).clicked() {
+                        action = Action::Keep;
+                    }
+                });
+            });
+        if action == Action::Discard {
+            self.editor = None;
+            self.discard_editor_confirm = false;
+            self.screen = Screen::Workspace;
+        }
+        if action != Action::None || response.should_close() {
+            self.discard_editor_confirm = false;
+        }
+    }
+
     fn draw_db_banner(&mut self, ui: &mut egui::Ui) {
         let info = self.state.app_info();
         egui::Frame::new()
@@ -1941,22 +2777,10 @@ impl GridLoomApp {
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
                 let title_max = (ui.available_width() - 360.0).max(160.0);
-                elided_label(
-                    ui,
-                    &project.name,
-                    egui::FontId::proportional(18.0),
-                    TEXT,
-                    title_max,
-                );
-                ui.add_space(1.0);
+                elided_label(ui, &project.name, font_bold(18.0), TEXT, title_max);
+                ui.add_space(2.0);
                 let path_max = (ui.available_width() - 360.0).max(160.0);
-                elided_label(
-                    ui,
-                    &project.root_path,
-                    egui::FontId::monospace(11.0),
-                    TEXT_SOFT,
-                    path_max,
-                );
+                elided_label(ui, &project.root_path, font_mono(10.5), TEXT_SOFT, path_max);
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let scan_label = if scanning {
@@ -2046,7 +2870,9 @@ impl GridLoomApp {
                             _ => None,
                         };
                         let selected = self.section == section;
-                        let font = egui::FontId::proportional(12.5);
+                        // Measure with the strong face so the selected label
+                        // (painted semibold) always fits its segment.
+                        let font = font_strong(12.5);
                         let base_color = if selected { TEXT } else { TEXT_DIM };
                         let text_g =
                             ui.painter()
@@ -2115,9 +2941,14 @@ impl GridLoomApp {
                             egui::vec2(16.0, 16.0),
                         );
                         draw_icon(ui.painter(), icon_rect, glyph, color, BG_SUNK);
+                        let paint_font = if selected {
+                            font.clone()
+                        } else {
+                            font_proportional(12.5)
+                        };
                         let text_g =
                             ui.painter()
-                                .layout_no_wrap(label.to_owned(), font.clone(), color);
+                                .layout_no_wrap(label.to_owned(), paint_font, color);
                         ui.painter().galley(
                             egui::pos2(r.left() + 30.0, iy - text_g.size().y / 2.0),
                             text_g,
@@ -2171,8 +3002,7 @@ impl GridLoomApp {
             ui.add_space(18.0);
             ui.label(
                 egui::RichText::new("Inspect a folder of workbooks")
-                    .strong()
-                    .size(22.0)
+                    .font(font_bold(22.0))
                     .color(TEXT),
             );
             ui.add_space(8.0);
@@ -2181,7 +3011,7 @@ impl GridLoomApp {
                     egui::RichText::new(
                         "GridLoom reads Excel structure and reports what it finds. Your files are never executed, changed, or uploaded.",
                     )
-                    .size(13.0)
+                    .font(font_italic(13.0))
                     .color(TEXT_DIM),
                 )
                 .wrap_mode(egui::TextWrapMode::Wrap),
@@ -2469,22 +3299,21 @@ impl GridLoomApp {
             ui.add_space(18.0);
             ui.label(
                 egui::RichText::new(format!("No scans yet for {name}"))
-                    .strong()
-                    .size(16.0)
+                    .font(font_bold(16.0))
                     .color(TEXT),
             );
-            ui.add_space(6.0);
+            ui.add_space(8.0);
             ui.add(
                 egui::Label::new(
                     egui::RichText::new(
                         "Run a scan to read this folder's structure. Your files stay untouched.",
                     )
-                    .size(12.5)
+                    .font(font_italic(12.5))
                     .color(TEXT_DIM),
                 )
                 .wrap_mode(egui::TextWrapMode::Wrap),
             );
-            ui.add_space(18.0);
+            ui.add_space(20.0);
             if button_icon(ui, "Run first scan", Btn::Primary, Glyph::Play, 180.0).clicked() {
                 self.start_scan();
             }
@@ -2689,7 +3518,7 @@ impl GridLoomApp {
                 self.set_section(Section::Workbooks);
             }
         });
-        ui.add_space(14.0);
+        ui.add_space(16.0);
 
         let counts = &totals.findings_by_severity;
         let sev_entries: Vec<(egui::Color32, usize, &str)> = SEVERITIES
@@ -2732,7 +3561,7 @@ impl GridLoomApp {
             Some(("Open workbooks", Section::Workbooks))
         };
         if avail >= 980.0 {
-            let inner = avail - 32.0 * 2.0 - 14.0;
+            let inner = avail - 32.0 * 2.0 - 16.0;
             let w1 = inner * 0.57;
             let w2 = inner - w1;
             ui.horizontal_top(|ui| {
@@ -2744,7 +3573,7 @@ impl GridLoomApp {
                     sev_action,
                     "No findings were recorded. A missing finding is not proof of safety.",
                 );
-                ui.add_space(14.0);
+                ui.add_space(16.0);
                 self.bar_card(
                     ui,
                     w2,
@@ -2763,7 +3592,7 @@ impl GridLoomApp {
                 sev_action,
                 "No findings were recorded. A missing finding is not proof of safety.",
             );
-            ui.add_space(14.0);
+            ui.add_space(16.0);
             self.bar_card(
                 ui,
                 avail - 32.0,
@@ -2773,7 +3602,7 @@ impl GridLoomApp {
                 "No workbooks were found in this folder.",
             );
         }
-        ui.add_space(12.0);
+        ui.add_space(16.0);
         ui.add(
             egui::Label::new(
                 egui::RichText::new(limits_sentence(&self.state.app_info()))
@@ -2942,15 +3771,6 @@ impl GridLoomApp {
             return;
         };
 
-        struct WbRow {
-            path: String,
-            format: String,
-            status: &'static str,
-            status_color: egui::Color32,
-            sheets: String,
-            formulas: String,
-            size: String,
-        }
         let mut rows: Vec<WbRow> = report
             .files
             .iter()
@@ -2989,9 +3809,11 @@ impl GridLoomApp {
         rows.sort_by(|a, b| a.path.cmp(&b.path));
 
         let filter = self.wb_filter.trim().to_lowercase();
-        let shown: Vec<&WbRow> = rows
+        let shown: Vec<usize> = rows
             .iter()
-            .filter(|row| filter.is_empty() || row.path.to_lowercase().contains(&filter))
+            .enumerate()
+            .filter(|(_, row)| filter.is_empty() || row.path.to_lowercase().contains(&filter))
+            .map(|(index, _)| index)
             .collect();
 
         ui.horizontal(|ui| {
@@ -3041,23 +3863,45 @@ impl GridLoomApp {
                 &[false, false, false, true, true, true],
             );
             ui.add_space(4.0);
-            let max_h = (ui.available_height() - 4.0).max(120.0);
+            // With a detail panel open the table yields half its height so
+            // the selected workbook's card stays on screen.
+            let max_h = if self.selected_workbook.is_some() {
+                (ui.available_height() * 0.5).max(140.0)
+            } else {
+                (ui.available_height() - 4.0).max(120.0)
+            };
             egui::ScrollArea::vertical()
                 .auto_shrink(false)
                 .max_height(max_h)
                 .id_salt("workbooks-rows")
                 .show_rows(ui, 30.0, shown.len(), |ui, range| {
                     for index in range {
-                        let row = shown[index];
+                        let row = &rows[shown[index]];
                         let (rect, response) =
-                            ui.allocate_exact_size(egui::vec2(width, 30.0), egui::Sense::hover());
+                            ui.allocate_exact_size(egui::vec2(width, 30.0), egui::Sense::click());
                         let hover_t = ui.ctx().animate_bool_with_time(
                             response.id.with(("wb-hover", row.path.as_str())),
                             response.hovered(),
                             0.10,
                         );
+                        let selected_wb =
+                            self.selected_workbook.as_deref() == Some(row.path.as_str());
                         let painter = ui.painter();
-                        if hover_t > 0.01 {
+                        if selected_wb {
+                            painter.rect_filled(
+                                rect.expand2(egui::vec2(0.0, -1.0)),
+                                5,
+                                ACCENT_SOFT,
+                            );
+                            painter.rect_filled(
+                                egui::Rect::from_min_size(
+                                    egui::pos2(rect.left(), rect.top()),
+                                    egui::vec2(3.0, rect.height()),
+                                ),
+                                2,
+                                ACCENT,
+                            );
+                        } else if hover_t > 0.01 {
                             painter.rect_filled(
                                 rect.expand2(egui::vec2(0.0, -1.0)),
                                 5,
@@ -3125,7 +3969,12 @@ impl GridLoomApp {
                             ],
                             stroke(1.0, STROKE),
                         );
-                        response.on_hover_text(row.path.clone());
+                        let response = response.on_hover_text(row.path.clone());
+                        if response.clicked() {
+                            let same = self.selected_workbook.as_deref() == Some(row.path.as_str());
+                            self.selected_workbook =
+                                if same { None } else { Some(row.path.clone()) };
+                        }
                     }
                 });
             if shown.is_empty() {
@@ -3146,6 +3995,307 @@ impl GridLoomApp {
                 });
                 ui.add_space(10.0);
             }
+        });
+        if self.selected_workbook.is_some()
+            && let Some(report) = self.report.clone()
+        {
+            self.draw_workbook_detail(ui, &report);
+        }
+    }
+
+    fn open_selected_workbook_editor(&mut self, project_id: i64, relative_path: &str) {
+        match self.state.open_workbook_grid(project_id, relative_path) {
+            Ok(grid) => {
+                let file_name = relative_path
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or(relative_path)
+                    .to_string();
+                self.editor = Some(EditorState {
+                    project_id,
+                    relative_path: relative_path.to_string(),
+                    file_name,
+                    is_xlsm: relative_path.to_lowercase().ends_with(".xlsm"),
+                    grid,
+                    sheet: 0,
+                    selected: None,
+                    formula_buffer: String::new(),
+                    formula_focus: false,
+                    dirty: false,
+                    saved_copy_name: None,
+                });
+                self.screen = Screen::Editor;
+            }
+            Err(error) => self.push_toast(error.message, Tone::Error),
+        }
+    }
+
+    fn save_workbook_copy_flow(&mut self, project_id: i64, relative_path: &str) {
+        // Load the grid first so a copy reflects the file as it is now.
+        let grid = match self.state.open_workbook_grid(project_id, relative_path) {
+            Ok(grid) => grid,
+            Err(error) => {
+                self.push_toast(error.message, Tone::Error);
+                return;
+            }
+        };
+        let default_name = copy_file_name(relative_path, "- copy");
+        let Some(dest) = rfd::FileDialog::new()
+            .set_file_name(&default_name)
+            .save_file()
+        else {
+            return;
+        };
+        let exists = dest.exists();
+        if exists {
+            self.overwrite_confirm = Some(OverwriteConfirm::SaveCopy {
+                dest,
+                project_id,
+                relative_path: relative_path.to_string(),
+                grid,
+            });
+        } else {
+            self.perform_save_copy(project_id, relative_path, &grid, dest, false);
+        }
+    }
+
+    fn perform_save_copy(
+        &mut self,
+        project_id: i64,
+        relative_path: &str,
+        grid: &WorkbookGrid,
+        dest: std::path::PathBuf,
+        overwrite: bool,
+    ) {
+        match self
+            .state
+            .save_workbook_copy(project_id, relative_path, grid, &dest, overwrite)
+        {
+            Ok(saved) => self.push_toast(format!("Copy saved to {}", saved.display()), Tone::Ok),
+            Err(error) => self.push_toast(error.message, Tone::Error),
+        }
+    }
+
+    fn repair_workbook_copy_flow(&mut self, project_id: i64, relative_path: &str) {
+        let default_name = copy_file_name(relative_path, "- repaired");
+        let Some(dest) = rfd::FileDialog::new()
+            .set_file_name(&default_name)
+            .save_file()
+        else {
+            return;
+        };
+        if dest.exists() {
+            self.overwrite_confirm = Some(OverwriteConfirm::RepairCopy {
+                dest,
+                relative_path: relative_path.to_string(),
+            });
+        } else {
+            self.perform_repair_copy(project_id, relative_path, dest, false);
+        }
+    }
+
+    fn perform_repair_copy(
+        &mut self,
+        project_id: i64,
+        relative_path: &str,
+        dest: std::path::PathBuf,
+        overwrite: bool,
+    ) {
+        match self
+            .state
+            .repair_workbook_copy(project_id, relative_path, &dest, overwrite)
+        {
+            Ok(report) => {
+                let mut parts = vec![format!(
+                    "{} entries copied",
+                    format_count_usize(report.entries_copied)
+                )];
+                if report.entries_skipped > 0 {
+                    parts.push(format!(
+                        "{} unrecoverable",
+                        format_count_usize(report.entries_skipped)
+                    ));
+                }
+                if report.removed_calc_chain {
+                    parts.push("stale calcChain removed".to_string());
+                }
+                parts.push(format!(
+                    "{} sheets open in the copy",
+                    format_count_usize(report.sheets_recovered)
+                ));
+                self.push_toast(format!("Repair saved: {}.", parts.join(", ")), Tone::Ok);
+            }
+            Err(error) => self.push_toast(error.message, Tone::Error),
+        }
+    }
+
+    fn draw_workbook_detail(&mut self, ui: &mut egui::Ui, report: &ScanReport) {
+        let Some(path) = self.selected_workbook.clone() else {
+            return;
+        };
+        let Some(project) = self.selected.clone() else {
+            return;
+        };
+        let detail = build_workbook_detail(report, &path);
+        let Some(detail) = detail else {
+            self.selected_workbook = None;
+            return;
+        };
+        ui.add_space(10.0);
+        card(ui, egui::Margin::same(12), |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.label(
+                    egui::RichText::new(
+                        detail
+                            .relative_path
+                            .rsplit('/')
+                            .next()
+                            .unwrap_or(&detail.relative_path),
+                    )
+                    .strong()
+                    .size(14.0)
+                    .color(TEXT),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if button(ui, "Close", Btn::Quiet).clicked() {
+                        self.selected_workbook = None;
+                    }
+                });
+            });
+            ui.add_space(6.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.y = 4.0;
+                status_dot(ui, detail.status_color, 4.0);
+                ui.label(
+                    egui::RichText::new(detail.status_label)
+                        .size(12.0)
+                        .color(detail.status_color),
+                );
+                ui.label(
+                    egui::RichText::new(format!("· {}", detail.format_label))
+                        .size(12.0)
+                        .color(TEXT_DIM),
+                );
+                ui.label(
+                    egui::RichText::new(format!("· {}", format_bytes(detail.size_bytes)))
+                        .size(12.0)
+                        .color(TEXT_DIM),
+                );
+                if let Some(modified) = detail.modified_unix.map(|v| format_timestamp(Some(v))) {
+                    ui.label(
+                        egui::RichText::new(format!("· modified {}", modified))
+                            .size(12.0)
+                            .color(TEXT_DIM),
+                    );
+                }
+                if let Some(sha) = &detail.sha256 {
+                    ui.label(
+                        egui::RichText::new(format!("· sha256 {}", &sha[..16.min(sha.len())]))
+                            .font(font_mono(11.0))
+                            .color(TEXT_SOFT),
+                    );
+                }
+            });
+            if let Some((title, message)) = &detail.error {
+                ui.add_space(6.0);
+                egui::Frame::new()
+                    .fill(DANGER_BG)
+                    .stroke(stroke(1.0, DANGER))
+                    .corner_radius(6)
+                    .inner_margin(egui::Margin::same(10))
+                    .show(ui, |ui| {
+                        ui.label(
+                            egui::RichText::new(title)
+                                .strong()
+                                .size(12.5)
+                                .color(DANGER_TEXT),
+                        );
+                        ui.label(egui::RichText::new(message).size(12.0).color(TEXT_DIM));
+                    });
+            }
+            if !detail.sheets.is_empty() {
+                ui.add_space(8.0);
+                ui.label(egui::RichText::new("Sheets").strong().size(12.0));
+                ui.add_space(4.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+                    for (name, vis, formulas) in &detail.sheets {
+                        let label = if *formulas > 0 {
+                            format!("{} · {} formulas", name, format_count_usize(*formulas))
+                        } else {
+                            name.clone()
+                        };
+                        let response = chip(ui, &label, 0, false, None);
+                        let _ = response;
+                        if vis != "visible" {
+                            ui.label(
+                                egui::RichText::new(format!("({})", vis))
+                                    .size(10.5)
+                                    .color(TEXT_SOFT),
+                            );
+                        }
+                    }
+                });
+            }
+            if detail.defined_names > 0 {
+                ui.label(
+                    egui::RichText::new(format!(
+                        "· {} defined name{}",
+                        format_count_usize(detail.defined_names),
+                        if detail.defined_names == 1 { "" } else { "s" }
+                    ))
+                    .size(11.5)
+                    .color(TEXT_DIM),
+                );
+            }
+            if let Some(modules) = detail.vba_modules {
+                ui.label(
+                    egui::RichText::new(format!(
+                        "· {} VBA module{}",
+                        format_count_usize(modules),
+                        if modules == 1 { "" } else { "s" }
+                    ))
+                    .size(11.5)
+                    .color(TEXT_DIM),
+                );
+            }
+            if !detail.coverage.is_empty() {
+                ui.add_space(8.0);
+                ui.label(egui::RichText::new("Coverage").strong().size(12.0));
+                ui.add_space(4.0);
+                for line in &detail.coverage {
+                    ui.label(egui::RichText::new(line).size(11.5).color(TEXT_DIM));
+                }
+            }
+            ui.add_space(10.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+                if detail.editable {
+                    if button_icon(ui, "Open in editor", Btn::Primary, Glyph::Pencil, 0.0).clicked()
+                    {
+                        self.open_selected_workbook_editor(project.id, &path);
+                    }
+                    if button_icon(ui, "Save a copy", Btn::Secondary, Glyph::Save, 0.0).clicked() {
+                        self.save_workbook_copy_flow(project.id, &path);
+                    }
+                }
+                if detail.repairable
+                    && button_icon(ui, "Repair a copy", Btn::Secondary, Glyph::Wrench, 0.0)
+                        .clicked()
+                    {
+                        self.repair_workbook_copy_flow(project.id, &path);
+                    }
+                if detail.editable && detail.repairable {
+                    ui.label(
+                        egui::RichText::new(
+                            "Copies keep values and formulas; styles, charts, and macros are not carried over.",
+                        )
+                        .size(11.0)
+                        .color(TEXT_SOFT),
+                    );
+                }
+            });
         });
     }
 
@@ -3407,7 +4557,7 @@ impl GridLoomApp {
                             x,
                             cy,
                             &finding.rule_id,
-                            font.clone(),
+                            font_mono_strong(12.0),
                             TEXT,
                             widths[1] - 12.0,
                             false,
@@ -3512,7 +4662,7 @@ impl GridLoomApp {
                     elided_label(
                         ui,
                         &finding.rule_id,
-                        egui::FontId::monospace(12.5),
+                        font_mono_strong(12.5),
                         TEXT,
                         (ui.available_width() - 40.0).max(80.0),
                     );
@@ -3800,8 +4950,7 @@ impl GridLoomApp {
     fn draw_settings(&mut self, ui: &mut egui::Ui) {
         ui.label(
             egui::RichText::new("Settings")
-                .strong()
-                .size(18.0)
+                .font(font_bold(18.0))
                 .color(TEXT),
         );
         ui.add_space(2.0);
@@ -4409,8 +5558,11 @@ fn main() -> eframe::Result<()> {
     let events = Arc::new(EventQueue::default());
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("GridLoom")
+        // Borderless window: the themed titlebar drawn by the app replaces
+        // the OS chrome (drag, double-click maximize, window controls).
+        .with_decorations(false)
         .with_inner_size([1180.0, 780.0])
-        .with_min_inner_size([920.0, 600.0]);
+        .with_min_inner_size([880.0, 600.0]);
     if let Some(icon) = app_icon() {
         viewport = viewport.with_icon(icon);
     }
@@ -4421,6 +5573,7 @@ fn main() -> eframe::Result<()> {
     eframe::run_native("GridLoom", options, {
         let events = events.clone();
         Box::new(move |cc| {
+            apply_fonts(&cc.egui_ctx);
             apply_theme(&cc.egui_ctx);
             events.set_context(cc.egui_ctx.clone());
             let mut app = GridLoomApp::new(initialize_default(), events);
