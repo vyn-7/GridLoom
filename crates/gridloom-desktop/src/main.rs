@@ -1,104 +1,155 @@
-//! Native Slint desktop shell for GridLoom.
+//! Native egui/eframe desktop shell for GridLoom.
 //!
-//! This executable owns the view model: every filter, sort, format, and state
-//! transition is computed here in Rust and pushed into the Slint globals as
-//! display-ready values. The .slint files only render those values and invoke
-//! `UiActions` callbacks. Scan workers run on background threads in
-//! `gridloom-app` and forward progress through the `EventSink` trait into the
-//! Slint event loop; no workbook content is ever executed, and source files
-//! are only read.
+//! This executable owns the view model: every state transition is computed
+//! here in Rust. Scan workers run on background threads in `gridloom-app` and
+//! forward progress through the `EventSink` trait into the egui event loop;
+//! no workbook content is ever executed, and source files are only read.
+//!
+//! Visual system: DESIGN.md. Light paper workspace, deep ink rail, one
+//! workbook-green accent carried by the app mark.
 //!
 //! AI assistance: see `AI_USAGE.md`.
 
 mod format;
-mod graph_layout;
 
+use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
+use eframe::egui;
 use gridloom_app::{AppEvent, AppState, EventSink, ProjectSummary, initialize_default};
-use gridloom_core::dependencies::{
-    DependencyRow as CoreDependencyRow, DependencySummary, summarize_dependencies,
-};
-use gridloom_core::domain::{FileStatus, ScanReport, Severity};
+use gridloom_core::dependencies::{DependencySummary, summarize_dependencies};
+use gridloom_core::domain::{FileStatus, Resolution, ScanReport, Severity};
 use gridloom_core::persistence::RunStatus;
 
-use graph_layout::{LaidGraph, layout_graph};
-
 use format::{
-    CATEGORIES, CONFIDENCES, FILE_STATUSES, RESOLUTIONS, SCAN_STAGES, SEVERITIES, category_label,
-    confidence_label, dependency_target_kind_label, file_status_label, finding_searchable_text,
-    format_bytes, format_count_usize, format_limit_hit, format_location, format_timestamp,
-    resolution_key, resolution_label, scan_stage_index, scan_stage_label, scan_status_label,
-    severity_description, severity_key, severity_label, severity_rank, sheet_kind_label,
-    sheet_visibility_label, source_format_label,
+    SCAN_STAGES, SEVERITIES, category_label, confidence_label, dependency_target_kind_label,
+    file_status_label, format_bytes, format_count_usize, format_location, format_timestamp,
+    resolution_label, scan_stage_index, scan_stage_label, scan_status_label, severity_description,
+    severity_label, source_format_label,
 };
 
-use slint::{ComponentHandle, ModelRc, SharedString, Timer, VecModel, Weak};
+// DESIGN.md tokens: cool paper workspace, deep ink rail, workbook green accent.
+const BG: egui::Color32 = egui::Color32::from_rgb(0xF1, 0xF4, 0xF7);
+const BG_CARD: egui::Color32 = egui::Color32::from_rgb(0xFF, 0xFF, 0xFF);
+const BG_SUNK: egui::Color32 = egui::Color32::from_rgb(0xE9, 0xEE, 0xF3);
+const BG_HOVER: egui::Color32 = egui::Color32::from_rgb(0xEC, 0xF0, 0xF4);
+const STROKE: egui::Color32 = egui::Color32::from_rgb(0xD6, 0xDF, 0xE8);
+const STROKE_STRONG: egui::Color32 = egui::Color32::from_rgb(0xB8, 0xC5, 0xD3);
+const TEXT: egui::Color32 = egui::Color32::from_rgb(0x13, 0x20, 0x2D);
+const TEXT_DIM: egui::Color32 = egui::Color32::from_rgb(0x4C, 0x5D, 0x6E);
+const TEXT_SOFT: egui::Color32 = egui::Color32::from_rgb(0x5C, 0x6C, 0x7C);
+const ACCENT: egui::Color32 = egui::Color32::from_rgb(0x21, 0x73, 0x46);
+const ACCENT_HOVER: egui::Color32 = egui::Color32::from_rgb(0x1B, 0x5E, 0x3A);
+const ACCENT_SOFT: egui::Color32 = egui::Color32::from_rgb(0xE7, 0xF3, 0xEA);
+const ACCENT_BORDER: egui::Color32 = egui::Color32::from_rgb(0xC6, 0xE0, 0xD2);
+const ACCENT_INK: egui::Color32 = egui::Color32::from_rgb(0x16, 0x4A, 0x2E);
+const RAIL: egui::Color32 = egui::Color32::from_rgb(0x12, 0x20, 0x2F);
+const RAIL_RAISED: egui::Color32 = egui::Color32::from_rgb(0x1B, 0x2E, 0x41);
+const RAIL_ACTIVE: egui::Color32 = egui::Color32::from_rgb(0x23, 0x40, 0x5A);
+const RAIL_TEXT: egui::Color32 = egui::Color32::from_rgb(0xF2, 0xF7, 0xFC);
+const RAIL_MUTED: egui::Color32 = egui::Color32::from_rgb(0xA9, 0xBC, 0xCF);
+const DANGER: egui::Color32 = egui::Color32::from_rgb(0x9E, 0x26, 0x26);
+const DANGER_TEXT: egui::Color32 = egui::Color32::from_rgb(0x7A, 0x15, 0x15);
+const DANGER_BG: egui::Color32 = egui::Color32::from_rgb(0xFB, 0xEA, 0xEA);
+const WARNING_BG: egui::Color32 = egui::Color32::from_rgb(0xFB, 0xF3, 0xD9);
+const FOCUS: egui::Color32 = egui::Color32::from_rgb(0x1F, 0x6F, 0xB2);
 
-/// Show a toast: set the notice text and schedule its dismissal. One shared
-/// timer keeps at most one toast alive; a new toast replaces the old.
-fn show_toast(ui: &AppWindow, message: &str, tone: &str) {
-    let app_ui = ui.global::<AppUi>();
-    app_ui.set_notice(message.into());
-    app_ui.set_notice_tone(tone.into());
-    let weak = ui.as_weak();
-    Timer::single_shot(std::time::Duration::from_secs(4), move || {
-        if let Some(ui) = weak.upgrade() {
-            ui.global::<AppUi>().set_notice("".into());
-        }
-    });
+const NAV_WIDTH: f32 = 200.0;
+const TOAST_LIFETIME: Duration = Duration::from_secs(4);
+const BTN_H: f32 = 28.0;
+
+fn stroke(width: f32, color: egui::Color32) -> egui::Stroke {
+    egui::Stroke::new(width, color)
 }
 
-slint::include_modules!();
+/// Mix two colors for hover/selection animation, alpha included, so buttons
+/// with a transparent base fade from the page background instead of black.
+fn mix(a: egui::Color32, b: egui::Color32, t: f32) -> egui::Color32 {
+    let t = t.clamp(0.0, 1.0);
+    let ch =
+        |f: fn(egui::Color32) -> u8| (f(a) as f32 + (f(b) as f32 - f(a) as f32) * t).round() as u8;
+    egui::Color32::from_rgba_unmultiplied(
+        ch(|c| c.r()),
+        ch(|c| c.g()),
+        ch(|c| c.b()),
+        ch(|c| c.a()),
+    )
+}
 
-// Filter option labels. Index 0 always means "all" / "none selected".
-const WB_FORMATS: [&str; 3] = ["All formats", "XLSX", "XLSM"];
-const WB_STATUSES: [&str; 6] = [
-    "All statuses",
-    "Parsed",
-    "Partial",
-    "Failed",
-    "Skipped",
-    "Unsupported",
-];
-const WB_SORTS: [&str; 6] = ["Path", "Size", "Modified", "Sheets", "Formulas", "Status"];
-const F_SEVERITIES: [&str; 6] = [
-    "All severities",
-    "Critical",
-    "High",
-    "Medium",
-    "Low",
-    "Info",
-];
-const F_CATEGORIES: [&str; 7] = [
-    "All categories",
-    "File",
-    "Sheet",
-    "Formula",
-    "External link",
-    "VBA",
-    "Analysis coverage",
-];
-const F_CONFIDENCES: [&str; 5] = [
-    "All confidence levels",
-    "Confirmed",
-    "High confidence",
-    "Medium confidence",
-    "Low confidence",
-];
-const D_KINDS: [&str; 7] = [
-    "All target kinds",
-    "Sheet",
-    "3-D sheet range",
-    "Defined name",
-    "External workbook",
-    "Table",
-    "Unresolved",
-];
-const D_RESOLUTIONS: [&str; 4] = ["All resolutions", "Resolved", "Ambiguous", "Unresolved"];
-const D_SORTS: [&str; 4] = ["Source workbook", "Target", "Resolution", "References"];
+fn severity_color(severity: Severity) -> egui::Color32 {
+    match severity {
+        Severity::Critical => egui::Color32::from_rgb(0x9E, 0x26, 0x26),
+        Severity::High => egui::Color32::from_rgb(0xB4, 0x47, 0x0B),
+        Severity::Medium => egui::Color32::from_rgb(0x8A, 0x6A, 0x00),
+        Severity::Low => egui::Color32::from_rgb(0x35, 0x61, 0x8F),
+        Severity::Info => TEXT_DIM,
+    }
+}
+
+fn file_status_color(status: FileStatus) -> egui::Color32 {
+    match status {
+        FileStatus::Parsed => ACCENT,
+        FileStatus::Partial => egui::Color32::from_rgb(0x8A, 0x6A, 0x00),
+        FileStatus::Failed => DANGER,
+        FileStatus::Skipped | FileStatus::Unsupported => TEXT_SOFT,
+    }
+}
+
+fn run_status_color(status: RunStatus) -> egui::Color32 {
+    match status {
+        RunStatus::Running => egui::Color32::from_rgb(0x35, 0x61, 0x8F),
+        RunStatus::Completed => ACCENT,
+        RunStatus::Partial => egui::Color32::from_rgb(0x8A, 0x6A, 0x00),
+        RunStatus::Cancelled => TEXT_SOFT,
+        RunStatus::Failed => DANGER,
+    }
+}
+
+fn resolution_color(resolution: Resolution) -> egui::Color32 {
+    match resolution {
+        Resolution::Resolved => ACCENT,
+        Resolution::Ambiguous => egui::Color32::from_rgb(0x8A, 0x6A, 0x00),
+        Resolution::Unresolved => DANGER,
+    }
+}
+
+/// Queue scan events from worker threads and wake the egui event loop.
+#[derive(Default)]
+struct EventQueue {
+    events: Mutex<VecDeque<AppEvent>>,
+    ctx: Mutex<Option<egui::Context>>,
+}
+
+impl EventQueue {
+    fn set_context(&self, ctx: egui::Context) {
+        *self.ctx.lock().expect("event queue ctx mutex") = Some(ctx);
+    }
+
+    fn drain(&self) -> Vec<AppEvent> {
+        self.events
+            .lock()
+            .expect("event queue mutex")
+            .drain(..)
+            .collect()
+    }
+}
+
+impl EventSink for EventQueue {
+    fn emit(&self, event: AppEvent) {
+        self.events
+            .lock()
+            .expect("event queue mutex")
+            .push_back(event);
+        // The worker must never wait on the UI thread: just nudge the loop.
+        if let Some(ctx) = self.ctx.lock().expect("event queue ctx mutex").as_ref() {
+            ctx.request_repaint();
+        }
+    }
+}
 
 /// Progress state of the one active scan attached to this window.
+#[derive(Clone)]
 struct ActiveScan {
     scan_id: i64,
     project_id: i64,
@@ -109,88 +160,311 @@ struct ActiveScan {
     cancel_requested: bool,
 }
 
-#[derive(Default)]
-struct WorkbookFilters {
-    query: String,
-    format: usize,
-    status: usize,
-    sort: usize,
-    descending: bool,
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tone {
+    Ok,
+    Error,
 }
 
-#[derive(Default)]
-struct FindingFilters {
-    query: String,
-    severity: usize,
-    category: usize,
-    workbook: usize,
-    confidence: usize,
+struct Toast {
+    message: String,
+    tone: Tone,
+    born: Instant,
 }
 
-#[derive(Default)]
-struct DependencyFilters {
-    query: String,
-    workbook: usize,
-    kind: usize,
-    resolution: usize,
-    sort: usize,
-    descending: bool,
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum View {
+    Projects,
+    Overview,
+    Workbooks,
+    Findings,
+    Dependencies,
+    Settings,
 }
 
-/// Toolkit-independent UI state. Only touched from the Slint event loop
-/// thread (callbacks and `invoke_from_event_loop` closures).
-struct Vm {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum IconKind {
+    Projects,
+    Overview,
+    Workbooks,
+    Findings,
+    Dependencies,
+    Settings,
+}
+
+const NAV_ITEMS: [(View, IconKind, &str); 6] = [
+    (View::Projects, IconKind::Projects, "Projects"),
+    (View::Overview, IconKind::Overview, "Overview"),
+    (View::Workbooks, IconKind::Workbooks, "Workbooks"),
+    (View::Findings, IconKind::Findings, "Findings"),
+    (View::Dependencies, IconKind::Dependencies, "Dependencies"),
+    (View::Settings, IconKind::Settings, "Settings"),
+];
+
+/// Simple geometric glyphs drawn with egui painter primitives.
+fn draw_icon(painter: &egui::Painter, rect: egui::Rect, kind: IconKind, color: egui::Color32) {
+    let c = rect.center();
+    let u = rect.width().min(rect.height()) / 16.0;
+    let stroke = stroke(1.4 * u.max(0.9), color);
+    match kind {
+        IconKind::Projects => {
+            for (dx, dy) in [(-1.0f32, -1.0f32), (1.0, -1.0), (-1.0, 1.0)] {
+                let r = egui::Rect::from_center_size(
+                    c + egui::vec2(dx * 3.6 * u, dy * 3.6 * u),
+                    egui::vec2(5.0 * u, 5.0 * u),
+                );
+                painter.rect_stroke(r, 1.0 * u, stroke, egui::StrokeKind::Middle);
+            }
+            painter.rect_filled(
+                egui::Rect::from_center_size(
+                    c + egui::vec2(3.6 * u, 3.6 * u),
+                    egui::vec2(5.0 * u, 5.0 * u),
+                ),
+                1.0 * u,
+                color,
+            );
+        }
+        IconKind::Overview => {
+            painter.circle_stroke(c, 6.0 * u, stroke);
+            painter.line_segment([c, c + egui::vec2(3.2 * u, -3.2 * u)], stroke);
+            painter.circle_filled(c, 1.3 * u, color);
+        }
+        IconKind::Workbooks => {
+            let r = egui::Rect::from_center_size(c, egui::vec2(10.0 * u, 12.0 * u));
+            painter.rect_stroke(r, 1.5 * u, stroke, egui::StrokeKind::Middle);
+            painter.line_segment(
+                [egui::pos2(r.left(), c.y), egui::pos2(r.right(), c.y)],
+                stroke,
+            );
+        }
+        IconKind::Findings => {
+            let top = egui::pos2(c.x, c.y - 6.0 * u);
+            let left = egui::pos2(c.x - 6.5 * u, c.y + 5.0 * u);
+            let right = egui::pos2(c.x + 6.5 * u, c.y + 5.0 * u);
+            painter.line_segment([top, left], stroke);
+            painter.line_segment([left, right], stroke);
+            painter.line_segment([right, top], stroke);
+            painter.circle_filled(c + egui::vec2(0.0, 1.5 * u), 1.1 * u, color);
+        }
+        IconKind::Dependencies => {
+            let a = c + egui::vec2(0.0, -5.5 * u);
+            let b = c + egui::vec2(-5.5 * u, 4.0 * u);
+            let d = c + egui::vec2(5.5 * u, 4.0 * u);
+            painter.line_segment([a, b], stroke);
+            painter.line_segment([b, d], stroke);
+            painter.line_segment([a, d], stroke);
+            for node in [a, b, d] {
+                painter.circle_filled(node, 1.9 * u, color);
+            }
+        }
+        IconKind::Settings => {
+            let y1 = c.y - 3.5 * u;
+            let y2 = c.y + 3.5 * u;
+            painter.line_segment(
+                [egui::pos2(c.x - 6.5 * u, y1), egui::pos2(c.x + 6.5 * u, y1)],
+                stroke,
+            );
+            painter.line_segment(
+                [egui::pos2(c.x - 6.5 * u, y2), egui::pos2(c.x + 6.5 * u, y2)],
+                stroke,
+            );
+            for (x, y) in [(2.8f32, y1), (-2.8, y2)] {
+                let knob = egui::pos2(c.x + x * u, y);
+                painter.circle_filled(knob, 2.3 * u, BG_SUNK);
+                painter.circle_stroke(knob, 2.3 * u, stroke);
+            }
+        }
+    }
+}
+
+/// The workbook-file mark from `assets/icon.svg`, drawn at any size.
+fn draw_workbook_mark(painter: &egui::Painter, rect: egui::Rect) {
+    let u = rect.width().min(rect.height());
+    let green = egui::Color32::from_rgb(0x21, 0x73, 0x46);
+    let fold = egui::Color32::from_rgb(0xA9, 0xD3, 0xBB);
+    let tint = egui::Color32::from_rgb(0xEA, 0xF4, 0xEE);
+    painter.rect_filled(rect, u * 0.19, green);
+    let sheet = egui::Rect::from_min_max(
+        rect.left_top() + egui::vec2(u * 0.225, u * 0.158),
+        rect.left_top() + egui::vec2(u * 0.775, u * 0.842),
+    );
+    painter.rect_filled(sheet, u * 0.0375, egui::Color32::WHITE);
+    let f = u * 0.1333;
+    let tri = |a: egui::Pos2, b: egui::Pos2, c: egui::Pos2, fill: egui::Color32| {
+        painter.add(egui::Shape::convex_polygon(
+            vec![a, b, c],
+            fill,
+            egui::Stroke::NONE,
+        ));
+    };
+    tri(
+        sheet.right_top(),
+        egui::pos2(sheet.right(), sheet.top() + f),
+        egui::pos2(sheet.right() - f, sheet.top()),
+        green,
+    );
+    tri(
+        egui::pos2(sheet.right() - f, sheet.top()),
+        egui::pos2(sheet.right() - f, sheet.top() + f),
+        egui::pos2(sheet.right(), sheet.top() + f),
+        fold,
+    );
+    let t_x0 = rect.left() + u * 0.279;
+    let t_x1 = rect.left() + u * 0.6375;
+    let t_y0 = rect.top() + u * 0.2375;
+    let head_h = u * 0.0833;
+    let row_h = u * 0.1083;
+    let rows = 4usize;
+    let bottom = t_y0 + head_h + row_h * rows as f32;
+    painter.rect_filled(
+        egui::Rect::from_min_max(egui::pos2(t_x0, t_y0), egui::pos2(t_x1, t_y0 + head_h)),
+        egui::CornerRadius::ZERO,
+        green,
+    );
+    for i in (1..rows).step_by(2) {
+        let y = t_y0 + head_h + row_h * i as f32;
+        painter.rect_filled(
+            egui::Rect::from_min_max(egui::pos2(t_x0, y), egui::pos2(t_x1, y + row_h)),
+            egui::CornerRadius::ZERO,
+            tint,
+        );
+    }
+    let gw = (u * 0.0146).max(1.0);
+    for x in [0.398 * u + rect.left(), 0.5167 * u + rect.left()] {
+        painter.rect_filled(
+            egui::Rect::from_min_max(
+                egui::pos2(x - gw / 2.0, t_y0),
+                egui::pos2(x + gw / 2.0, bottom),
+            ),
+            egui::CornerRadius::ZERO,
+            green,
+        );
+    }
+    for i in 0..=rows {
+        let y = t_y0 + head_h + row_h * i as f32;
+        painter.rect_filled(
+            egui::Rect::from_min_max(
+                egui::pos2(t_x0, y - gw / 2.0),
+                egui::pos2(t_x1, y + gw / 2.0),
+            ),
+            egui::CornerRadius::ZERO,
+            green,
+        );
+    }
+}
+
+fn apply_theme(ctx: &egui::Context) {
+    let mut style = (*ctx.style()).clone();
+    let v = &mut style.visuals;
+    *v = egui::Visuals::light();
+    v.panel_fill = BG;
+    v.window_fill = BG_CARD;
+    v.extreme_bg_color = BG_SUNK;
+    v.faint_bg_color = BG_SUNK;
+    v.selection.bg_fill = ACCENT.gamma_multiply(0.28);
+    v.selection.stroke = stroke(1.0, ACCENT);
+    v.window_stroke = stroke(1.0, STROKE);
+    v.widgets.noninteractive.bg_stroke = stroke(1.0, STROKE);
+    v.widgets.noninteractive.fg_stroke = stroke(1.0, TEXT_DIM);
+    v.widgets.inactive.bg_fill = BG_CARD;
+    // TextEdit glyphs paint with this stroke: keep it a visible ink color.
+    v.widgets.inactive.fg_stroke = stroke(1.0, TEXT);
+    v.widgets.hovered.bg_fill = BG_HOVER;
+    v.widgets.hovered.fg_stroke = stroke(1.0, TEXT);
+    v.widgets.active.bg_fill = BG_HOVER;
+    v.widgets.active.fg_stroke = stroke(1.0, TEXT);
+    v.widgets.open.bg_fill = ACCENT_SOFT;
+    style.spacing.item_spacing = egui::vec2(8.0, 6.0);
+    style.spacing.button_padding = egui::vec2(12.0, 4.0);
+    style.animation_time = 0.12;
+    ctx.set_style(style);
+}
+
+fn app_icon() -> Option<egui::IconData> {
+    let png = include_bytes!("../../../assets/icon.png");
+    let img = image::load_from_memory(png).ok()?.into_rgba8();
+    let (w, h) = img.dimensions();
+    Some(egui::IconData {
+        width: w,
+        height: h,
+        rgba: img.into_raw(),
+    })
+}
+
+struct GridLoomApp {
     state: Arc<AppState>,
+    events: Arc<EventQueue>,
+    view: View,
     projects: Vec<ProjectSummary>,
     selected: Option<ProjectSummary>,
-    report: Option<ScanReport>,
-    dependency: Option<DependencySummary>,
-    /// Last stored-report load failure, if any.
+    report: Option<Arc<ScanReport>>,
+    dependency: Option<Arc<DependencySummary>>,
     report_error: Option<String>,
     active: Option<ActiveScan>,
-    selected_workbook: Option<String>,
+    show_create_form: bool,
+    form_name: String,
+    form_root: String,
+    form_error: Option<String>,
+    delete_target: Option<ProjectSummary>,
+    delete_error: Option<String>,
     selected_finding: Option<usize>,
-    workbooks: WorkbookFilters,
-    findings: FindingFilters,
-    dependencies: DependencyFilters,
-    /// Generated export awaiting save from the preview dialog.
-    pending_export: Option<(String, String)>, // (kind, content)
+    toasts: Vec<Toast>,
+    wb_filter: String,
+    finding_filter: Option<Severity>,
+    finding_search: String,
+    dep_filter: Option<Resolution>,
 }
 
-impl Vm {
-    fn new(state: AppState) -> Self {
+impl GridLoomApp {
+    fn new(state: AppState, events: Arc<EventQueue>) -> Self {
         Self {
             state: Arc::new(state),
+            events,
+            view: View::Projects,
             projects: Vec::new(),
             selected: None,
             report: None,
             dependency: None,
             report_error: None,
             active: None,
-            selected_workbook: None,
+            show_create_form: false,
+            form_name: String::new(),
+            form_root: String::new(),
+            form_error: None,
+            delete_target: None,
+            delete_error: None,
             selected_finding: None,
-            workbooks: WorkbookFilters::default(),
-            findings: FindingFilters::default(),
-            dependencies: DependencyFilters::default(),
-            pending_export: None,
+            toasts: Vec::new(),
+            wb_filter: String::new(),
+            finding_filter: None,
+            finding_search: String::new(),
+            dep_filter: None,
         }
     }
+
+    fn push_toast(&mut self, message: impl Into<String>, tone: Tone) {
+        self.toasts.push(Toast {
+            message: message.into(),
+            tone,
+            born: Instant::now(),
+        });
+        if self.toasts.len() > 4 {
+            self.toasts.remove(0);
+        }
+    }
+
+    // View model -------------------------------------------------------------
 
     fn database_ready(&self) -> bool {
         self.state.app_info().database_ready
     }
 
-    /// Reset everything that belongs to the selected project.
     fn clear_project_data(&mut self) {
         self.selected = None;
         self.report = None;
         self.dependency = None;
         self.report_error = None;
-        self.selected_workbook = None;
         self.selected_finding = None;
-        self.workbooks = WorkbookFilters::default();
-        self.findings = FindingFilters::default();
-        self.dependencies = DependencyFilters::default();
     }
 
     fn is_scanning(&self, project_id: i64) -> bool {
@@ -199,12 +473,11 @@ impl Vm {
             .is_some_and(|scan| scan.project_id == project_id)
     }
 
-    /// Refresh the stored report for the selected project's latest run.
-    /// Loads the dependency table from the same report.
     fn reload_report(&mut self) {
         self.report = None;
         self.dependency = None;
         self.report_error = None;
+        self.selected_finding = None;
         let Some(selected) = &self.selected else {
             return;
         };
@@ -216,12 +489,10 @@ impl Vm {
         }
         match self.state.get_scan_report(run.id) {
             Ok(report) => {
-                self.dependency = Some(summarize_dependencies(&report.graph));
-                self.report = Some(report);
+                self.dependency = Some(Arc::new(summarize_dependencies(&report.graph)));
+                self.report = Some(Arc::new(report));
             }
-            Err(error) => {
-                self.report_error = Some(error.message);
-            }
+            Err(error) => self.report_error = Some(error.message),
         }
     }
 
@@ -239,382 +510,68 @@ impl Vm {
         self.projects = self.state.list_projects().map_err(|error| error.message)?;
         Ok(())
     }
-}
 
-fn strings(values: &[String]) -> ModelRc<SharedString> {
-    ModelRc::new(VecModel::from(
-        values
-            .iter()
-            .map(|value| SharedString::from(value.as_str()))
-            .collect::<Vec<_>>(),
-    ))
-}
-
-fn static_strings(values: &[&str]) -> ModelRc<SharedString> {
-    ModelRc::new(VecModel::from(
-        values
-            .iter()
-            .map(|value| SharedString::from(*value))
-            .collect::<Vec<_>>(),
-    ))
-}
-
-fn run_status_key(status: RunStatus) -> &'static str {
-    match status {
-        RunStatus::Running => "running",
-        RunStatus::Completed => "completed",
-        RunStatus::Partial => "partial",
-        RunStatus::Cancelled => "cancelled",
-        RunStatus::Failed => "failed",
-    }
-}
-
-fn limits_sentence(info: &gridloom_app::AppInfo) -> String {
-    let limits = &info.limits;
-    format!(
-        "Scans read at most {} workbooks ({} per file), walk {} folder levels and {} directory \
-         entries, and cap the dependency graph at {} edges.",
-        format_count_usize(limits.max_files),
-        format_bytes(Some(limits.max_file_bytes)),
-        format_count_usize(limits.max_depth),
-        format_count_usize(limits.max_entries),
-        format_count_usize(limits.max_graph_edges),
-    )
-}
-
-fn distinct_finding_workbooks(report: &ScanReport) -> Vec<String> {
-    let mut paths: Vec<String> = report
-        .findings
-        .iter()
-        .filter_map(|finding| finding.relative_path.clone())
-        .collect();
-    paths.sort();
-    paths.dedup();
-    paths
-}
-
-fn distinct_dependency_workbooks(summary: &DependencySummary) -> Vec<String> {
-    let mut paths: Vec<String> = summary
-        .rows
-        .iter()
-        .map(|row| row.source_workbook.clone())
-        .collect();
-    paths.sort();
-    paths.dedup();
-    paths
-}
-
-fn finding_key(index: usize) -> String {
-    format!("f{index}")
-}
-
-/// Forward scan worker events from background threads into the Slint event
-/// loop. The closure runs on the event loop thread, where the view model is
-/// updated and the UI re-presented.
-struct ScanSink {
-    vm: Arc<Mutex<Vm>>,
-    weak: Weak<AppWindow>,
-}
-
-impl EventSink for ScanSink {
-    fn emit(&self, event: AppEvent) {
-        let vm = self.vm.clone();
-        let weak = self.weak.clone();
-        let _ = slint::invoke_from_event_loop(move || {
-            let Some(ui) = weak.upgrade() else {
-                return;
-            };
-            let mut vm = vm.lock().expect("view model mutex");
-            match event {
-                AppEvent::ScanProgress(progress) => {
-                    let Some(active) = vm.active.as_mut() else {
-                        return;
-                    };
-                    if active.scan_id != progress.scan_id {
-                        // Out-of-order event from a scan that already ended.
-                        return;
-                    }
-                    active.stage = progress.stage.to_string();
-                    active.files_seen = progress.files_seen;
-                    active.files_completed = progress.files_completed;
-                    active.current_file = progress.current_relative_path;
-                    let vm_ref = &*vm;
-                    present_progress(&ui, vm_ref);
-                }
-                AppEvent::ScanFinished(finished) => {
-                    if vm
-                        .active
-                        .as_ref()
-                        .is_some_and(|active| active.scan_id == finished.scan_id)
-                    {
-                        vm.active = None;
-                    }
-                    if vm
-                        .selected
-                        .as_ref()
-                        .is_some_and(|p| p.id == finished.project_id)
-                    {
-                        vm.refresh_selected();
-                        vm.reload_report();
-                    }
-                    if let Err(message) = vm.refresh_projects() {
-                        show_toast(&ui, &message, "error");
-                    }
-                    let vm_ref = &*vm;
-                    present_all(&ui, vm_ref);
-                }
-            }
-        });
-    }
-}
-
-fn main() -> Result<(), slint::PlatformError> {
-    let ui = AppWindow::new()?;
-    let weak = ui.as_weak();
-    let vm = Arc::new(Mutex::new(Vm::new(initialize_default())));
-
-    let sink: Arc<dyn EventSink> = Arc::new(ScanSink {
-        vm: vm.clone(),
-        weak: weak.clone(),
-    });
-
-    wire_actions(&ui, vm.clone(), sink);
-
-    {
-        let mut vm = vm.lock().expect("view model mutex");
-        if vm.database_ready()
-            && let Err(message) = vm.refresh_projects()
-        {
-            show_toast(&ui, &message, "error");
-        }
-        present_all(&ui, &vm);
-    }
-
-    ui.run()
-}
-
-/// Register every `UiActions` callback. Each handler mutates the view model
-/// and then re-presents the affected UI state from that single source.
-fn wire_actions(ui: &AppWindow, vm: Arc<Mutex<Vm>>, sink: Arc<dyn EventSink>) {
-    let weak = ui.as_weak();
-    let actions = ui.global::<UiActions>();
-
-    // Shell -----------------------------------------------------------------
-    let vm_shell = vm.clone();
-    actions.on_retry_shell_load(move || {
-        let Some(ui) = weak.upgrade() else { return };
-        let mut vm = vm_shell.lock().expect("view model mutex");
-        vm.state = Arc::new(initialize_default());
-        vm.active = None;
-        vm.clear_project_data();
-        if vm.database_ready()
-            && let Err(message) = vm.refresh_projects()
-        {
-            show_toast(&ui, &message, "error");
-        }
-        present_all(&ui, &vm);
-    });
-
-    let weak = ui.as_weak();
-    actions.on_dismiss_notice(move || {
-        if let Some(ui) = weak.upgrade() {
-            ui.global::<AppUi>().set_notice("".into());
-        }
-    });
-
-    let weak = ui.as_weak();
-    actions.on_retry_scan_updates(move || {
-        // Event delivery is direct through the Slint event loop; nothing to
-        // re-subscribe. Clear any stale banner.
-        if let Some(ui) = weak.upgrade() {
-            ui.global::<AppUi>().set_events_error("".into());
-        }
-    });
-
-    let weak = ui.as_weak();
-    let vm_nav = vm.clone();
-    actions.on_open_view(move |view| {
-        let Some(ui) = weak.upgrade() else { return };
-        let vm = vm_nav.lock().expect("view model mutex");
-        if matches!(
-            view.as_str(),
-            "projects" | "overview" | "workbooks" | "findings" | "dependencies" | "settings"
-        ) {
-            ui.global::<AppUi>().set_view(view.clone());
-            present_all(&ui, &vm);
-        }
-    });
-
-    let weak = ui.as_weak();
-    let vm_open = vm.clone();
-    actions.on_open_project(move |project_id| {
-        let Some(ui) = weak.upgrade() else { return };
-        let id = i64::from(project_id);
-        let mut vm = vm_open.lock().expect("view model mutex");
-        match vm.state.get_project(id) {
+    fn open_project(&mut self, id: i64) {
+        match self.state.get_project(id) {
             Ok(summary) => {
-                vm.clear_project_data();
-                vm.selected = Some(summary);
-                vm.reload_report();
-                let app_ui = ui.global::<AppUi>();
-                app_ui.set_view("overview".into());
-                app_ui.set_show_create_form(false);
-                present_all(&ui, &vm);
+                self.clear_project_data();
+                self.selected = Some(summary);
+                self.reload_report();
+                self.view = View::Overview;
+                self.close_create_form();
             }
-            Err(error) => {
-                ui.global::<AppUi>().set_notice(error.message.into());
-            }
+            Err(error) => self.push_toast(error.message, Tone::Error),
         }
-    });
+    }
 
-    let weak = ui.as_weak();
-    let vm_switch = vm.clone();
-    actions.on_project_switcher_selected(move || {
-        let Some(ui) = weak.upgrade() else { return };
-        let index = ui.global::<AppUi>().get_project_switcher_index().max(0) as usize;
-        let mut vm = vm_switch.lock().expect("view model mutex");
-        let Some(project) = vm.projects.get(index) else {
+    fn close_create_form(&mut self) {
+        self.show_create_form = false;
+        self.form_name = String::new();
+        self.form_root = String::new();
+        self.form_error = None;
+    }
+
+    fn open_create_form(&mut self) {
+        self.show_create_form = true;
+        self.form_name = String::new();
+        self.form_root = String::new();
+        self.form_error = None;
+    }
+
+    fn submit_create(&mut self) {
+        let name = self.form_name.trim().to_string();
+        let root = self.form_root.trim().to_string();
+        if name.is_empty() {
+            self.form_error = Some("Enter a project name.".to_string());
+            return;
+        }
+        if root.is_empty() {
+            self.form_error = Some("Choose a workbook folder for this project.".to_string());
+            return;
+        }
+        match self.state.create_project(&name, &root) {
+            Ok(summary) => {
+                if let Err(message) = self.refresh_projects() {
+                    self.push_toast(message, Tone::Error);
+                }
+                let id = summary.id;
+                self.open_project(id);
+                self.push_toast("Project created", Tone::Ok);
+            }
+            Err(error) => self.form_error = Some(error.message),
+        }
+    }
+
+    fn start_scan(&mut self) {
+        let Some(project) = self.selected.clone() else {
             return;
         };
-        let id = project.id;
-        match vm.state.get_project(id) {
-            Ok(summary) => {
-                vm.clear_project_data();
-                vm.selected = Some(summary);
-                vm.reload_report();
-                ui.global::<AppUi>().set_view("overview".into());
-                present_all(&ui, &vm);
-            }
-            Err(error) => {
-                ui.global::<AppUi>().set_notice(error.message.into());
-            }
-        }
-    });
-
-    // Projects ---------------------------------------------------------------
-    let weak = ui.as_weak();
-    let vm_refresh = vm.clone();
-    actions.on_projects_refresh(move || {
-        let Some(ui) = weak.upgrade() else { return };
-        let mut vm = vm_refresh.lock().expect("view model mutex");
-        if let Err(message) = vm.refresh_projects() {
-            show_toast(&ui, &message, "error");
-        }
-        present_all(&ui, &vm);
-    });
-
-    let weak = ui.as_weak();
-    actions.on_toggle_create_form(move || {
-        let Some(ui) = weak.upgrade() else { return };
-        let app_ui = ui.global::<AppUi>();
-        let open = !app_ui.get_show_create_form();
-        app_ui.set_show_create_form(open);
-        if open {
-            app_ui.set_form_name("".into());
-            app_ui.set_form_root_path("".into());
-            app_ui.set_form_error("".into());
-        }
-    });
-
-    let weak = ui.as_weak();
-    actions.on_form_cancel(move || {
-        if let Some(ui) = weak.upgrade() {
-            let app_ui = ui.global::<AppUi>();
-            app_ui.set_show_create_form(false);
-            app_ui.set_form_name("".into());
-            app_ui.set_form_root_path("".into());
-            app_ui.set_form_error("".into());
-        }
-    });
-
-    let weak = ui.as_weak();
-    actions.on_form_name_edited(move |_value| {
-        if let Some(ui) = weak.upgrade() {
-            // Live typing clears the previous submit error.
-            ui.global::<AppUi>().set_form_error("".into());
-        }
-    });
-
-    let weak = ui.as_weak();
-    actions.on_form_pick_folder(move || {
-        let Some(ui) = weak.upgrade() else { return };
-        let folder = rfd::FileDialog::new()
-            .set_title("Choose the workbook folder")
-            .pick_folder();
-        if let Some(folder) = folder {
-            let text = folder.to_string_lossy().into_owned();
-            ui.global::<AppUi>().set_form_root_path(text.into());
-            ui.global::<AppUi>().set_form_error("".into());
-        }
-    });
-
-    let weak = ui.as_weak();
-    let vm_create = vm.clone();
-    actions.on_form_submit(move || {
-        let Some(ui) = weak.upgrade() else { return };
-        let app_ui = ui.global::<AppUi>();
-        let name = app_ui.get_form_name().to_string();
-        let root = app_ui.get_form_root_path().to_string();
-        if name.trim().is_empty() {
-            app_ui.set_form_error("Enter a project name.".into());
-            return;
-        }
-        if root.trim().is_empty() {
-            app_ui.set_form_error("Choose a workbook folder for this project.".into());
-            return;
-        }
-        app_ui.set_form_submitting(true);
-        let mut vm = vm_create.lock().expect("view model mutex");
-        match vm.state.create_project(&name, &root) {
-            Ok(summary) => {
-                if let Err(message) = vm.refresh_projects() {
-                    show_toast(&ui, &message, "error");
-                }
-                vm.clear_project_data();
-                vm.selected = Some(summary);
-                vm.reload_report();
-                let app_ui = ui.global::<AppUi>();
-                app_ui.set_form_submitting(false);
-                app_ui.set_show_create_form(false);
-                app_ui.set_form_name("".into());
-                app_ui.set_form_root_path("".into());
-                app_ui.set_form_error("".into());
-                app_ui.set_view("overview".into());
-                present_all(&ui, &vm);
-            }
-            Err(error) => {
-                ui.global::<AppUi>().set_form_submitting(false);
-                ui.global::<AppUi>().set_form_error(error.message.into());
-            }
-        }
-    });
-
-    // Overview ----------------------------------------------------------------
-    let weak = ui.as_weak();
-    let vm_overview = vm.clone();
-    actions.on_overview_refresh(move || {
-        let Some(ui) = weak.upgrade() else { return };
-        let mut vm = vm_overview.lock().expect("view model mutex");
-        vm.refresh_selected();
-        vm.reload_report();
-        if let Err(message) = vm.refresh_projects() {
-            show_toast(&ui, &message, "error");
-        }
-        present_all(&ui, &vm);
-    });
-
-    let weak = ui.as_weak();
-    let vm_scan = vm.clone();
-    let sink_scan = sink.clone();
-    actions.on_overview_start_scan(move || {
-        let Some(ui) = weak.upgrade() else { return };
-        let mut vm = vm_scan.lock().expect("view model mutex");
-        let Some(project) = vm.selected.clone() else {
-            return;
-        };
-        match vm.state.start_scan(project.id, sink_scan.clone()) {
+        match self
+            .state
+            .start_scan(project.id, self.events.clone() as Arc<dyn EventSink>)
+        {
             Ok(started) => {
-                vm.active = Some(ActiveScan {
+                self.active = Some(ActiveScan {
                     scan_id: started.scan_id,
                     project_id: project.id,
                     stage: "discovering_files".to_string(),
@@ -623,1968 +580,2117 @@ fn wire_actions(ui: &AppWindow, vm: Arc<Mutex<Vm>>, sink: Arc<dyn EventSink>) {
                     current_file: None,
                     cancel_requested: false,
                 });
-                vm.refresh_selected();
-                present_all(&ui, &vm);
+                self.refresh_selected();
             }
-            Err(error) => {
-                ui.global::<AppUi>().set_notice(error.message.into());
-            }
+            Err(error) => self.push_toast(error.message, Tone::Error),
         }
-    });
+    }
 
-    let weak = ui.as_weak();
-    let vm_cancel = vm.clone();
-    actions.on_overview_cancel_scan(move || {
-        let Some(ui) = weak.upgrade() else { return };
-        let mut vm = vm_cancel.lock().expect("view model mutex");
-        if let Some(scan_id) = vm.active.as_ref().map(|active| active.scan_id) {
-            match vm.state.cancel_scan(scan_id) {
-                Ok(true) => {
-                    if let Some(active) = vm.active.as_mut() {
-                        active.cancel_requested = true;
+    fn cancel_scan(&mut self) {
+        let Some(scan_id) = self.active.as_ref().map(|active| active.scan_id) else {
+            return;
+        };
+        match self.state.cancel_scan(scan_id) {
+            Ok(true) => {
+                if let Some(active) = self.active.as_mut() {
+                    active.cancel_requested = true;
+                }
+            }
+            // The scan already finished; the finish event will settle the state.
+            Ok(false) => {}
+            Err(error) => self.push_toast(error.message, Tone::Error),
+        }
+    }
+
+    fn confirm_delete(&mut self) {
+        let Some(project) = self.delete_target.clone() else {
+            return;
+        };
+        match self.state.delete_project(project.id) {
+            Ok(()) => {
+                self.clear_project_data();
+                if let Err(message) = self.refresh_projects() {
+                    self.push_toast(message, Tone::Error);
+                }
+                self.delete_target = None;
+                self.delete_error = None;
+                self.view = View::Projects;
+                self.push_toast("Project deleted", Tone::Ok);
+            }
+            Err(error) => self.delete_error = Some(error.message),
+        }
+    }
+
+    fn drain_events(&mut self) {
+        for event in self.events.drain() {
+            match event {
+                AppEvent::ScanProgress(progress) => {
+                    let Some(active) = self.active.as_mut() else {
+                        continue;
+                    };
+                    if active.scan_id != progress.scan_id {
+                        // Out-of-order event from a scan that already ended.
+                        continue;
+                    }
+                    active.stage = progress.stage.to_string();
+                    active.files_seen = progress.files_seen;
+                    active.files_completed = progress.files_completed;
+                    active.current_file = progress.current_relative_path;
+                }
+                AppEvent::ScanFinished(finished) => {
+                    if self
+                        .active
+                        .as_ref()
+                        .is_some_and(|active| active.scan_id == finished.scan_id)
+                    {
+                        self.active = None;
+                    }
+                    let toast = match finished.status {
+                        RunStatus::Completed => Some(format!(
+                            "Scan completed: {} workbooks",
+                            format_count_usize(finished.files_completed)
+                        )),
+                        RunStatus::Partial => Some(format!(
+                            "Scan finished with partial results: {} of {} workbooks",
+                            format_count_usize(finished.files_completed),
+                            format_count_usize(finished.files_seen)
+                        )),
+                        RunStatus::Cancelled => Some("Scan cancelled".to_string()),
+                        RunStatus::Failed => Some(format!(
+                            "Scan failed: {}",
+                            finished
+                                .error_summary
+                                .unwrap_or_else(|| "no further detail".to_string())
+                        )),
+                        RunStatus::Running => None,
+                    };
+                    if let Some(message) = toast {
+                        self.push_toast(
+                            message,
+                            if finished.status == RunStatus::Failed {
+                                Tone::Error
+                            } else {
+                                Tone::Ok
+                            },
+                        );
+                    }
+                    if self
+                        .selected
+                        .as_ref()
+                        .is_some_and(|p| p.id == finished.project_id)
+                    {
+                        self.refresh_selected();
+                        self.reload_report();
+                    }
+                    if let Err(message) = self.refresh_projects() {
+                        self.push_toast(message, Tone::Error);
                     }
                 }
-                Ok(false) => {
-                    // The scan already finished; the finish event will settle it.
-                }
-                Err(error) => {
-                    ui.global::<AppUi>().set_notice(error.message.into());
-                }
             }
         }
-        present_progress(&ui, &vm);
-    });
+    }
+}
 
-    let weak = ui.as_weak();
-    let vm_retry = vm.clone();
-    actions.on_overview_retry_report(move || {
-        let Some(ui) = weak.upgrade() else { return };
-        let mut vm = vm_retry.lock().expect("view model mutex");
-        vm.reload_report();
-        present_all(&ui, &vm);
-    });
+impl eframe::App for GridLoomApp {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.drain_events();
 
-    let weak = ui.as_weak();
-    let vm_next = vm.clone();
-    actions.on_overview_next_action(move || {
-        let Some(ui) = weak.upgrade() else { return };
-        let vm = vm_next.lock().expect("view model mutex");
-        let kind = ui.global::<AppUi>().get_next_action_kind().to_string();
-        if matches!(kind.as_str(), "findings" | "workbooks" | "dependencies") {
-            ui.global::<AppUi>().set_view(kind.into());
-        }
-        present_all(&ui, &vm);
-    });
+        egui::SidePanel::left("sidebar")
+            .resizable(false)
+            .exact_width(NAV_WIDTH)
+            .frame(
+                egui::Frame::new()
+                    .fill(RAIL)
+                    .inner_margin(egui::Margin::same(10)),
+            )
+            .show(ctx, |ui| self.draw_sidebar(ui));
 
-    let weak = ui.as_weak();
-    actions.on_about_open(move || {
-        if let Some(ui) = weak.upgrade() {
-            ui.global::<AppUi>().set_show_about(true);
-        }
-    });
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::new()
+                    .fill(BG)
+                    .inner_margin(egui::Margin::same(16)),
+            )
+            .show(ctx, |ui| match self.view {
+                View::Projects => self.draw_projects(ui),
+                View::Overview => self.draw_overview(ui, ctx),
+                View::Workbooks => self.draw_workbooks(ui),
+                View::Findings => self.draw_findings(ui),
+                View::Dependencies => self.draw_dependencies(ui),
+                View::Settings => self.draw_settings(ui),
+            });
 
-    let weak = ui.as_weak();
-    actions.on_about_close(move || {
-        if let Some(ui) = weak.upgrade() {
-            ui.global::<AppUi>().set_show_about(false);
-        }
-    });
+        self.draw_delete_modal(ctx);
+        self.draw_toasts(ctx);
 
-    // Workbooks ----------------------------------------------------------------
-    let weak = ui.as_weak();
-    let vm_wb = vm.clone();
-    actions.on_workbook_query_changed(move |query| {
-        let Some(ui) = weak.upgrade() else { return };
-        let mut vm = vm_wb.lock().expect("view model mutex");
-        vm.workbooks.query = query.to_string();
-        vm.selected_workbook = None;
-        present_workbooks(&ui, &vm);
-    });
-
-    let weak = ui.as_weak();
-    let vm_wb = vm.clone();
-    actions.on_workbook_format_changed(move |value| {
-        let Some(ui) = weak.upgrade() else { return };
-        let mut vm = vm_wb.lock().expect("view model mutex");
-        if let Some(index) = WB_FORMATS.iter().position(|label| *label == value.as_str()) {
-            vm.workbooks.format = index;
-            vm.selected_workbook = None;
-            present_workbooks(&ui, &vm);
-        }
-    });
-
-    let weak = ui.as_weak();
-    let vm_wb = vm.clone();
-    actions.on_workbook_status_changed(move |value| {
-        let Some(ui) = weak.upgrade() else { return };
-        let mut vm = vm_wb.lock().expect("view model mutex");
-        if let Some(index) = WB_STATUSES
+        // Keep animating/toasting until the next deadline without busy redraw.
+        if let Some(remaining) = self
+            .toasts
             .iter()
-            .position(|label| *label == value.as_str())
+            .map(|toast| TOAST_LIFETIME.saturating_sub(now().duration_since(toast.born)))
+            .min()
         {
-            vm.workbooks.status = index;
-            vm.selected_workbook = None;
-            present_workbooks(&ui, &vm);
+            ctx.request_repaint_after(remaining);
         }
-    });
+    }
+}
 
-    let weak = ui.as_weak();
-    let vm_wb = vm.clone();
-    actions.on_workbook_sort_changed(move |value| {
-        let Some(ui) = weak.upgrade() else { return };
-        let mut vm = vm_wb.lock().expect("view model mutex");
-        if let Some(index) = WB_SORTS.iter().position(|label| *label == value.as_str()) {
-            vm.workbooks.sort = index;
-            present_workbooks(&ui, &vm);
-        }
-    });
+fn now() -> Instant {
+    Instant::now()
+}
 
-    let weak = ui.as_weak();
-    let vm_wb = vm.clone();
-    actions.on_workbook_sort_direction_toggle(move || {
-        let Some(ui) = weak.upgrade() else { return };
-        let mut vm = vm_wb.lock().expect("view model mutex");
-        vm.workbooks.descending = !vm.workbooks.descending;
-        present_workbooks(&ui, &vm);
-    });
+impl GridLoomApp {
+    // Sidebar ----------------------------------------------------------------
 
-    let weak = ui.as_weak();
-    let vm_wb = vm.clone();
-    actions.on_workbook_clear_filters(move || {
-        let Some(ui) = weak.upgrade() else { return };
-        let mut vm = vm_wb.lock().expect("view model mutex");
-        vm.workbooks.query.clear();
-        vm.workbooks.format = 0;
-        vm.workbooks.status = 0;
-        vm.selected_workbook = None;
-        let app_ui = ui.global::<AppUi>();
-        app_ui.set_workbook_query("".into());
-        app_ui.set_workbook_format_index(0);
-        app_ui.set_workbook_status_index(0);
-        present_workbooks(&ui, &vm);
-    });
+    fn draw_sidebar(&mut self, ui: &mut egui::Ui) {
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(28.0, 28.0), egui::Sense::hover());
+            draw_workbook_mark(ui.painter(), rect);
+            ui.label(
+                egui::RichText::new("GridLoom")
+                    .strong()
+                    .size(16.0)
+                    .color(RAIL_TEXT),
+            );
+        });
+        ui.add_space(14.0);
 
-    let weak = ui.as_weak();
-    let vm_wb = vm.clone();
-    actions.on_workbook_row_selected(move |row_key| {
-        let Some(ui) = weak.upgrade() else { return };
-        let mut vm = vm_wb.lock().expect("view model mutex");
-        vm.selected_workbook = Some(row_key.to_string());
-        present_workbooks(&ui, &vm);
-    });
-
-    let weak = ui.as_weak();
-    let vm_wb = vm.clone();
-    actions.on_workbook_detail_close(move || {
-        let Some(ui) = weak.upgrade() else { return };
-        let mut vm = vm_wb.lock().expect("view model mutex");
-        vm.selected_workbook = None;
-        present_workbooks(&ui, &vm);
-    });
-
-    // Findings -----------------------------------------------------------------
-    let weak = ui.as_weak();
-    let vm_f = vm.clone();
-    actions.on_finding_query_changed(move |query| {
-        let Some(ui) = weak.upgrade() else { return };
-        let mut vm = vm_f.lock().expect("view model mutex");
-        vm.findings.query = query.to_string();
-        vm.selected_finding = None;
-        present_findings(&ui, &vm);
-    });
-
-    let weak = ui.as_weak();
-    let vm_f = vm.clone();
-    actions.on_finding_severity_changed(move |value| {
-        let Some(ui) = weak.upgrade() else { return };
-        let mut vm = vm_f.lock().expect("view model mutex");
-        if let Some(index) = F_SEVERITIES
-            .iter()
-            .position(|label| *label == value.as_str())
-        {
-            vm.findings.severity = index;
-            vm.selected_finding = None;
-            present_findings(&ui, &vm);
-        }
-    });
-
-    let weak = ui.as_weak();
-    let vm_f = vm.clone();
-    actions.on_finding_category_changed(move |value| {
-        let Some(ui) = weak.upgrade() else { return };
-        let mut vm = vm_f.lock().expect("view model mutex");
-        if let Some(index) = F_CATEGORIES
-            .iter()
-            .position(|label| *label == value.as_str())
-        {
-            vm.findings.category = index;
-            vm.selected_finding = None;
-            present_findings(&ui, &vm);
-        }
-    });
-
-    let weak = ui.as_weak();
-    let vm_f = vm.clone();
-    actions.on_finding_workbook_changed(move |value| {
-        let Some(ui) = weak.upgrade() else { return };
-        let mut vm = vm_f.lock().expect("view model mutex");
-        let options = finding_workbook_options(&vm);
-        if let Some(index) = options.iter().position(|label| label == value.as_str()) {
-            vm.findings.workbook = index.min(options.len().saturating_sub(1));
-            vm.selected_finding = None;
-            present_findings(&ui, &vm);
-        }
-    });
-
-    let weak = ui.as_weak();
-    let vm_f = vm.clone();
-    actions.on_finding_confidence_changed(move |value| {
-        let Some(ui) = weak.upgrade() else { return };
-        let mut vm = vm_f.lock().expect("view model mutex");
-        if let Some(index) = F_CONFIDENCES
-            .iter()
-            .position(|label| *label == value.as_str())
-        {
-            vm.findings.confidence = index;
-            vm.selected_finding = None;
-            present_findings(&ui, &vm);
-        }
-    });
-
-    let weak = ui.as_weak();
-    let vm_f = vm.clone();
-    actions.on_finding_clear_filters(move || {
-        let Some(ui) = weak.upgrade() else { return };
-        let mut vm = vm_f.lock().expect("view model mutex");
-        vm.findings = FindingFilters::default();
-        vm.selected_finding = None;
-        let app_ui = ui.global::<AppUi>();
-        app_ui.set_finding_query("".into());
-        app_ui.set_finding_severity_index(0);
-        app_ui.set_finding_category_index(0);
-        app_ui.set_finding_workbook_index(0);
-        app_ui.set_finding_confidence_index(0);
-        present_findings(&ui, &vm);
-    });
-
-    let weak = ui.as_weak();
-    let vm_f = vm.clone();
-    actions.on_finding_row_selected(move |row_key| {
-        let Some(ui) = weak.upgrade() else { return };
-        let mut vm = vm_f.lock().expect("view model mutex");
-        if let Some(index) = row_key
-            .as_str()
-            .strip_prefix('f')
-            .and_then(|value| value.parse::<usize>().ok())
-        {
-            vm.selected_finding = Some(index);
-            present_findings(&ui, &vm);
-        }
-    });
-
-    let weak = ui.as_weak();
-    let vm_f = vm.clone();
-    actions.on_finding_detail_close(move || {
-        let Some(ui) = weak.upgrade() else { return };
-        let mut vm = vm_f.lock().expect("view model mutex");
-        vm.selected_finding = None;
-        present_findings(&ui, &vm);
-    });
-
-    // Dependencies ---------------------------------------------------------------
-    let weak = ui.as_weak();
-    let vm_d = vm.clone();
-    actions.on_dependency_query_changed(move |query| {
-        let Some(ui) = weak.upgrade() else { return };
-        let mut vm = vm_d.lock().expect("view model mutex");
-        vm.dependencies.query = query.to_string();
-        present_dependencies(&ui, &vm);
-    });
-
-    let weak = ui.as_weak();
-    let vm_d = vm.clone();
-    actions.on_dependency_workbook_changed(move |value| {
-        let Some(ui) = weak.upgrade() else { return };
-        let mut vm = vm_d.lock().expect("view model mutex");
-        let options = dependency_workbook_options(&vm);
-        if let Some(index) = options.iter().position(|label| label == value.as_str()) {
-            vm.dependencies.workbook = index.min(options.len().saturating_sub(1));
-            present_dependencies(&ui, &vm);
-        }
-    });
-
-    let weak = ui.as_weak();
-    let vm_d = vm.clone();
-    actions.on_dependency_kind_changed(move |value| {
-        let Some(ui) = weak.upgrade() else { return };
-        let mut vm = vm_d.lock().expect("view model mutex");
-        if let Some(index) = D_KINDS.iter().position(|label| *label == value.as_str()) {
-            vm.dependencies.kind = index;
-            present_dependencies(&ui, &vm);
-        }
-    });
-
-    let weak = ui.as_weak();
-    let vm_d = vm.clone();
-    actions.on_dependency_resolution_changed(move |value| {
-        let Some(ui) = weak.upgrade() else { return };
-        let mut vm = vm_d.lock().expect("view model mutex");
-        if let Some(index) = D_RESOLUTIONS
-            .iter()
-            .position(|label| *label == value.as_str())
-        {
-            vm.dependencies.resolution = index;
-            present_dependencies(&ui, &vm);
-        }
-    });
-
-    let weak = ui.as_weak();
-    let vm_d = vm.clone();
-    actions.on_dependency_sort_changed(move |value| {
-        let Some(ui) = weak.upgrade() else { return };
-        let mut vm = vm_d.lock().expect("view model mutex");
-        if let Some(index) = D_SORTS.iter().position(|label| *label == value.as_str()) {
-            vm.dependencies.sort = index;
-            present_dependencies(&ui, &vm);
-        }
-    });
-
-    let weak = ui.as_weak();
-    let vm_d = vm.clone();
-    actions.on_dependency_sort_direction_toggle(move || {
-        let Some(ui) = weak.upgrade() else { return };
-        let mut vm = vm_d.lock().expect("view model mutex");
-        vm.dependencies.descending = !vm.dependencies.descending;
-        present_dependencies(&ui, &vm);
-    });
-
-    let weak = ui.as_weak();
-    let vm_d = vm.clone();
-    actions.on_dependency_clear_filters(move || {
-        let Some(ui) = weak.upgrade() else { return };
-        let mut vm = vm_d.lock().expect("view model mutex");
-        vm.dependencies = DependencyFilters::default();
-        let app_ui = ui.global::<AppUi>();
-        app_ui.set_dependency_query("".into());
-        app_ui.set_dependency_workbook_index(0);
-        app_ui.set_dependency_kind_index(0);
-        app_ui.set_dependency_resolution_index(0);
-        present_dependencies(&ui, &vm);
-    });
-
-    let weak = ui.as_weak();
-    let vm_d = vm.clone();
-    actions.on_dependency_retry(move || {
-        let Some(ui) = weak.upgrade() else { return };
-        let mut vm = vm_d.lock().expect("view model mutex");
-        vm.reload_report();
-        present_all(&ui, &vm);
-    });
-
-    let weak = ui.as_weak();
-    let vm_graph = vm.clone();
-    actions.on_graph_view_toggled(move || {
-        let Some(ui) = weak.upgrade() else { return };
-        let vm = vm_graph.lock().expect("view model mutex");
-        let app_ui = ui.global::<AppUi>();
-        app_ui.set_graph_visible(!app_ui.get_graph_visible());
-        present_graph(&ui, &vm);
-    });
-
-    let weak = ui.as_weak();
-    let vm_preview = vm.clone();
-    actions.on_preview_open(move |_kind| {
-        let Some(ui) = weak.upgrade() else { return };
-        let mut vm = vm_preview.lock().expect("view model mutex");
-        let Some(report) = vm.report.clone() else {
-            return;
-        };
-        let label = vm
-            .selected
+        let findings_count = self
+            .report
             .as_ref()
-            .map(|project| project.name.clone())
-            .unwrap_or_else(|| "project".to_string());
-        let content = gridloom_core::export::csv_findings_export(&report, &label);
-        vm.pending_export = Some(("csv".to_string(), content.clone()));
-        let app_ui = ui.global::<AppUi>();
-        app_ui.set_preview_kind("csv".into());
-        app_ui.set_preview_title("Findings CSV preview".into());
-        app_ui.set_preview_text(content.into());
-        app_ui.set_preview_visible(true);
-    });
-
-    let weak = ui.as_weak();
-    actions.on_preview_close(move || {
-        if let Some(ui) = weak.upgrade() {
-            ui.global::<AppUi>().set_preview_visible(false);
-        }
-    });
-
-    let weak = ui.as_weak();
-    let vm_preview = vm.clone();
-    actions.on_preview_save(move || {
-        let Some(ui) = weak.upgrade() else { return };
-        let vm = vm_preview.lock().expect("view model mutex");
-        let Some((_kind, content)) = vm.pending_export.clone() else {
-            return;
-        };
-        drop(vm);
-        let title = "Save findings CSV";
-        let default_name = "gridloom-findings.csv".to_string();
-        let Some(path) = rfd::FileDialog::new()
-            .set_title(title)
-            .set_file_name(&default_name)
-            .save_file()
-        else {
-            return;
-        };
-        match std::fs::write(&path, content) {
-            Ok(()) => {
-                let app_ui = ui.global::<AppUi>();
-                app_ui.set_preview_visible(false);
-                show_toast(&ui, &format!("Saved to {}", path.display()), "ok");
+            .map(|report| report.totals.findings_total);
+        let workbooks_count = self
+            .report
+            .as_ref()
+            .map(|report| report.files.len() + report.unsupported_files.len());
+        for (view, icon, label) in NAV_ITEMS {
+            let count = match view {
+                View::Findings => findings_count,
+                View::Workbooks => workbooks_count,
+                _ => None,
+            };
+            let selected = self.view == view;
+            if self.nav_button(ui, icon, label, selected, count.filter(|count| *count > 0)) {
+                self.view = view;
             }
-            Err(_) => {
-                show_toast(
-                    &ui,
-                    "The export could not be saved to the chosen location.",
-                    "error",
+        }
+
+        ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
+            ui.add_space(6.0);
+            ui.label(
+                egui::RichText::new(format!("v{}", self.state.app_info().version))
+                    .small()
+                    .color(RAIL_MUTED),
+            );
+        });
+    }
+
+    /// Animated sidebar entry: hover and selection ease over ~150ms.
+    fn nav_button(
+        &mut self,
+        ui: &mut egui::Ui,
+        icon: IconKind,
+        label: &str,
+        selected: bool,
+        count: Option<usize>,
+    ) -> bool {
+        let id = ui.id().with(("nav", label));
+        let (rect, response) =
+            ui.allocate_exact_size(egui::vec2(ui.available_width(), 30.0), egui::Sense::click());
+        let hover = response.hovered() || response.has_focus();
+        let hover_t = ui
+            .ctx()
+            .animate_bool_with_time(id.with("hover"), hover, 0.10);
+        let sel_t = ui
+            .ctx()
+            .animate_bool_with_time(id.with("sel"), selected, 0.15);
+
+        if hover_t > 0.01 || sel_t > 0.01 {
+            let target = if selected { RAIL_ACTIVE } else { RAIL_RAISED };
+            let bg = mix(RAIL, target, hover_t.max(sel_t));
+            ui.painter().rect_filled(rect, 6, bg);
+        }
+        // Selected marker: fill plus a small endpoint dot, never color alone.
+        if selected && sel_t > 0.5 {
+            ui.painter().circle_filled(
+                egui::pos2(rect.right() - 9.0, rect.center().y),
+                2.5,
+                RAIL_TEXT,
+            );
+        }
+
+        let icon_rect = egui::Rect::from_center_size(
+            egui::pos2(rect.left() + 20.0, rect.center().y),
+            egui::vec2(16.0, 16.0),
+        );
+        let icon_color = mix(RAIL_MUTED, RAIL_TEXT, sel_t.max(hover_t * 0.5));
+        draw_icon(ui.painter(), icon_rect, icon, icon_color);
+        ui.painter().text(
+            egui::pos2(rect.left() + 36.0, rect.center().y),
+            egui::Align2::LEFT_CENTER,
+            label,
+            egui::FontId::proportional(13.5),
+            mix(RAIL_MUTED, RAIL_TEXT, sel_t.max(hover_t * 0.6)),
+        );
+        if let Some(count) = count {
+            let galley = ui.painter().layout_no_wrap(
+                format_count_usize(count),
+                egui::FontId::proportional(11.0),
+                RAIL_TEXT,
+            );
+            let size = galley.size() + egui::vec2(12.0, 2.0);
+            let badge = egui::Rect::from_center_size(
+                egui::pos2(
+                    rect.right() - (if selected { 20.0 } else { 10.0 }) - size.x / 2.0,
+                    rect.center().y,
+                ),
+                size,
+            );
+            ui.painter().rect_filled(badge, 7, RAIL_ACTIVE);
+            ui.painter()
+                .galley(badge.center() - galley.size() / 2.0, galley, RAIL_TEXT);
+        }
+        if response.has_focus() {
+            ui.painter().rect_stroke(
+                rect.expand(2.0),
+                8,
+                stroke(2.0, FOCUS),
+                egui::StrokeKind::Outside,
+            );
+        }
+        response.clicked()
+    }
+}
+
+// Shared widgets ---------------------------------------------------------------
+
+#[derive(Clone, Copy, PartialEq)]
+enum Btn {
+    Primary,
+    Secondary,
+    Quiet,
+    Danger,
+    QuietDanger,
+}
+
+fn button(ui: &mut egui::Ui, label: &str, kind: Btn) -> egui::Response {
+    button_sized(ui, label, kind, 0.0)
+}
+
+fn button_sized(ui: &mut egui::Ui, label: &str, kind: Btn, min_width: f32) -> egui::Response {
+    button_impl(ui, label, kind, min_width, true)
+}
+
+fn button_disabled(ui: &mut egui::Ui, label: &str, kind: Btn) -> egui::Response {
+    button_impl(ui, label, kind, 0.0, false)
+}
+
+fn button_impl(
+    ui: &mut egui::Ui,
+    label: &str,
+    kind: Btn,
+    min_width: f32,
+    enabled: bool,
+) -> egui::Response {
+    let color = match kind {
+        Btn::Primary | Btn::Danger => egui::Color32::WHITE,
+        Btn::Secondary => TEXT,
+        Btn::Quiet => TEXT_DIM,
+        Btn::QuietDanger => DANGER_TEXT,
+    };
+    let galley =
+        ui.painter()
+            .layout_no_wrap(label.to_owned(), egui::FontId::proportional(13.0), color);
+    let pad = egui::vec2(12.0, 5.0);
+    let size = egui::vec2(
+        (galley.size().x + pad.x * 2.0).max(min_width),
+        BTN_H.max(galley.size().y + pad.y * 2.0),
+    );
+    ui.add_enabled_ui(enabled, |ui| {
+        let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+        let (base, hover, pressed) = match kind {
+            Btn::Primary => (ACCENT, ACCENT_HOVER, ACCENT_HOVER),
+            Btn::Secondary => (BG_CARD, BG_HOVER, BG_SUNK),
+            Btn::Quiet => (egui::Color32::TRANSPARENT, BG_HOVER, BG_SUNK),
+            Btn::Danger => (
+                DANGER,
+                egui::Color32::from_rgb(0x8A, 0x1F, 0x1F),
+                egui::Color32::from_rgb(0x7A, 0x15, 0x15),
+            ),
+            Btn::QuietDanger => (egui::Color32::TRANSPARENT, DANGER_BG, DANGER_BG),
+        };
+        let hover_t = ui.ctx().animate_bool_with_time(
+            response.id.with("hover"),
+            response.hovered() && ui.is_enabled(),
+            0.10,
+        );
+        let press_t = ui.ctx().animate_bool_with_time(
+            response.id.with("press"),
+            response.is_pointer_button_down_on() && ui.is_enabled(),
+            0.06,
+        );
+        let fill = if ui.is_enabled() {
+            mix(mix(base, hover, hover_t), pressed, press_t)
+        } else {
+            BG_SUNK
+        };
+        let text_color = if ui.is_enabled() { color } else { TEXT_SOFT };
+        let painter = ui.painter();
+        painter.rect_filled(rect, 6, fill);
+        if !matches!(kind, Btn::Primary | Btn::Danger | Btn::Quiet) {
+            painter.rect_stroke(
+                rect,
+                6,
+                stroke(1.0, STROKE_STRONG),
+                egui::StrokeKind::Inside,
+            );
+        }
+        painter.text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            label,
+            egui::FontId::proportional(13.0),
+            text_color,
+        );
+        if response.has_focus() {
+            painter.rect_stroke(
+                rect.expand(2.0),
+                8,
+                stroke(2.0, FOCUS),
+                egui::StrokeKind::Outside,
+            );
+        }
+        response
+    })
+    .inner
+}
+
+/// A toggleable filter chip with a real count.
+fn chip(ui: &mut egui::Ui, label: &str, count: usize, selected: bool) -> egui::Response {
+    let text = if count > 0 || selected {
+        format!("{label} {count}")
+    } else {
+        label.to_owned()
+    };
+    let galley = ui.painter().layout_no_wrap(
+        text.clone(),
+        egui::FontId::proportional(12.0),
+        if selected { ACCENT_INK } else { TEXT_DIM },
+    );
+    let size = egui::vec2(galley.size().x + 20.0, 24.0);
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    let hover_t =
+        ui.ctx()
+            .animate_bool_with_time(response.id.with("hover"), response.hovered(), 0.10);
+    let fill = if selected {
+        ACCENT_SOFT
+    } else {
+        mix(BG_CARD, BG_HOVER, hover_t)
+    };
+    let line = if selected { ACCENT_BORDER } else { STROKE };
+    let painter = ui.painter();
+    painter.rect_filled(rect, 6, fill);
+    painter.rect_stroke(rect, 6, stroke(1.0, line), egui::StrokeKind::Inside);
+    painter.text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        text,
+        egui::FontId::proportional(12.0),
+        if selected { ACCENT_INK } else { TEXT_DIM },
+    );
+    response
+}
+
+fn page_header(ui: &mut egui::Ui, title: &str, actions: impl FnOnce(&mut egui::Ui)) {
+    ui.horizontal(|ui| {
+        ui.label(egui::RichText::new(title).strong().size(17.0).color(TEXT));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), actions);
+    });
+    ui.add_space(6.0);
+}
+
+fn card(ui: &mut egui::Ui, margin: egui::Margin, add: impl FnOnce(&mut egui::Ui)) {
+    egui::Frame::new()
+        .fill(BG_CARD)
+        .stroke(stroke(1.0, STROKE))
+        .corner_radius(8)
+        .inner_margin(margin)
+        .show(ui, add);
+}
+
+fn stat_tile(ui: &mut egui::Ui, width: f32, value: &str, sub: &str, label: &str) {
+    card(ui, egui::Margin::symmetric(12, 9), |ui| {
+        ui.set_width(width);
+        ui.label(egui::RichText::new(value).strong().size(20.0).color(TEXT));
+        if !sub.is_empty() {
+            ui.label(egui::RichText::new(sub).size(10.5).color(TEXT_SOFT));
+        }
+        ui.label(egui::RichText::new(label).size(11.0).color(TEXT_DIM));
+    });
+}
+
+fn detail_line(ui: &mut egui::Ui, label: &str, text: &str) {
+    if !text.is_empty() {
+        ui.horizontal_top(|ui| {
+            ui.label(
+                egui::RichText::new(format!("{label}:"))
+                    .strong()
+                    .size(12.0)
+                    .color(TEXT_DIM),
+            );
+            ui.label(egui::RichText::new(text).size(12.5).color(TEXT));
+        });
+    }
+}
+
+impl GridLoomApp {
+    // Projects ---------------------------------------------------------------
+
+    fn draw_projects(&mut self, ui: &mut egui::Ui) {
+        if self.show_create_form {
+            self.draw_create_form(ui);
+            ui.add_space(12.0);
+        }
+
+        if self.projects.is_empty() && !self.show_create_form {
+            self.draw_hero(ui);
+            return;
+        }
+
+        page_header(ui, "Projects", |ui| {
+            if button(ui, "New project", Btn::Primary).clicked() {
+                self.open_create_form();
+            }
+        });
+
+        if self.projects.is_empty() {
+            ui.label(
+                egui::RichText::new("No projects yet. Add one to start scanning.").color(TEXT_DIM),
+            );
+            return;
+        }
+
+        egui::ScrollArea::vertical()
+            .auto_shrink(false)
+            .show(ui, |ui| {
+                let ids: Vec<i64> = self.projects.iter().map(|p| p.id).collect();
+                for id in ids {
+                    let project = match self.projects.iter().find(|p| p.id == id) {
+                        Some(project) => project.clone(),
+                        None => continue,
+                    };
+                    self.project_row(ui, &project);
+                    ui.add_space(6.0);
+                }
+            });
+    }
+
+    fn project_row(&mut self, ui: &mut egui::Ui, project: &ProjectSummary) {
+        card(ui, egui::Margin::symmetric(12, 10), |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                let dot_color = project
+                    .latest_run
+                    .as_ref()
+                    .map(|run| run_status_color(run.status))
+                    .unwrap_or(STROKE_STRONG);
+                ui.painter().circle_filled(
+                    egui::pos2(ui.cursor().left() + 4.0, ui.cursor().center().y),
+                    4.0,
+                    dot_color,
+                );
+                ui.vertical(|ui| {
+                    ui.label(egui::RichText::new(&project.name).strong().size(14.0));
+                    ui.label(
+                        egui::RichText::new(&project.root_path)
+                            .small()
+                            .monospace()
+                            .color(TEXT_SOFT),
+                    );
+                    ui.label(egui::RichText::new(project_meta(project)).small().color(
+                        if self.is_scanning(project.id) {
+                            egui::Color32::from_rgb(0x35, 0x61, 0x8F)
+                        } else {
+                            TEXT_DIM
+                        },
+                    ));
+                });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if button(ui, "Delete", Btn::QuietDanger).clicked() {
+                        self.delete_target = Some(project.clone());
+                        self.delete_error = None;
+                    }
+                    if button(ui, "Open", Btn::Secondary).clicked() {
+                        let id = project.id;
+                        self.open_project(id);
+                    }
+                });
+            });
+        });
+    }
+
+    fn draw_create_form(&mut self, ui: &mut egui::Ui) {
+        egui::Frame::new()
+            .fill(BG_CARD)
+            .stroke(stroke(1.0, ACCENT_BORDER))
+            .corner_radius(8)
+            .inner_margin(egui::Margin::same(14))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(egui::RichText::new("New project").strong().size(14.0));
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new("Name").color(TEXT_DIM));
+                    let response = ui.add(
+                        egui::TextEdit::singleline(&mut self.form_name)
+                            .desired_width(300.0)
+                            .hint_text("For example, Q3 budget workbooks"),
+                    );
+                    if response.changed() {
+                        self.form_error = None;
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new("Folder").color(TEXT_DIM));
+                    if self.form_root.is_empty() {
+                        if button(ui, "Choose folder", Btn::Secondary).clicked()
+                            && let Some(folder) = rfd::FileDialog::new()
+                                .set_title("Choose the workbook folder")
+                                .pick_folder()
+                        {
+                            self.form_root = folder.to_string_lossy().into_owned();
+                            self.form_error = None;
+                        }
+                    } else {
+                        ui.label(
+                            egui::RichText::new(&self.form_root)
+                                .small()
+                                .monospace()
+                                .color(TEXT_DIM),
+                        );
+                        if button(ui, "Change", Btn::Quiet).clicked()
+                            && let Some(folder) = rfd::FileDialog::new()
+                                .set_title("Choose the workbook folder")
+                                .pick_folder()
+                        {
+                            self.form_root = folder.to_string_lossy().into_owned();
+                            self.form_error = None;
+                        }
+                    }
+                });
+                if let Some(error) = &self.form_error {
+                    ui.label(egui::RichText::new(error).color(DANGER));
+                }
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if button(ui, "Create project", Btn::Primary).clicked() {
+                            self.submit_create();
+                        }
+                        ui.add_space(8.0);
+                        if button(ui, "Cancel", Btn::Quiet).clicked() {
+                            self.close_create_form();
+                        }
+                    });
+                });
+            });
+    }
+
+    fn draw_hero(&mut self, ui: &mut egui::Ui) {
+        let centered_row = |ui: &mut egui::Ui, width: f32, add: &dyn Fn(&mut egui::Ui)| {
+            ui.allocate_ui_with_layout(
+                egui::vec2(width, 36.0),
+                egui::Layout::left_to_right(egui::Align::Center),
+                add,
+            );
+        };
+        ui.vertical_centered(|ui| {
+            ui.add_space(ui.available_height() * 0.10);
+            centered_row(ui, 64.0, &|ui| {
+                let (rect, _) =
+                    ui.allocate_exact_size(egui::vec2(64.0, 64.0), egui::Sense::hover());
+                draw_workbook_mark(ui.painter(), rect);
+            });
+            ui.add_space(10.0);
+            ui.label(
+                egui::RichText::new("Inspect workbooks without running them.")
+                    .strong()
+                    .size(21.0)
+                    .color(TEXT),
+            );
+            ui.add_space(4.0);
+            ui.label(
+                egui::RichText::new("A local reviewer for Excel workbook structure.")
+                    .size(13.0)
+                    .color(TEXT_DIM),
+            );
+            ui.add_space(22.0);
+            for (index, step) in [
+                "Choose a folder of .xlsx or .xlsm workbooks.",
+                "Scan reads structure only; files are never modified.",
+                "Review findings, formulas, and dependencies.",
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                centered_row(ui, 470.0, &|ui| {
+                    let center = ui.cursor().left_top() + egui::vec2(10.0, 18.0);
+                    ui.painter().circle_filled(center, 9.0, ACCENT);
+                    ui.painter().text(
+                        center,
+                        egui::Align2::CENTER_CENTER,
+                        format!("{}", index + 1),
+                        egui::FontId::proportional(11.0),
+                        egui::Color32::WHITE,
+                    );
+                    ui.add_space(26.0);
+                    ui.label(egui::RichText::new(step).size(13.0).color(TEXT));
+                });
+                ui.add_space(4.0);
+            }
+            ui.add_space(20.0);
+            if button_sized(ui, "Add your first project", Btn::Primary, 220.0).clicked() {
+                self.open_create_form();
+            }
+            ui.add_space(10.0);
+            ui.label(
+                egui::RichText::new("Scans run locally. Nothing is uploaded.")
+                    .small()
+                    .color(TEXT_DIM),
+            );
+        });
+    }
+
+    // Overview ---------------------------------------------------------------
+
+    fn draw_overview(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let Some(project) = self.selected.clone() else {
+            self.no_project_state(ui);
+            return;
+        };
+
+        let scanning = self.is_scanning(project.id);
+        let latest = project.latest_run.clone();
+        let database_ready = self.database_ready();
+        let scanning_active = scanning;
+        page_header(ui, &project.name, |ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let scan_label = if scanning_active {
+                    "Scanning"
+                } else if latest.is_some() {
+                    "Scan again"
+                } else {
+                    "Run scan"
+                };
+                let scan_enabled = !scanning_active && database_ready;
+                let scan_button = button_impl(
+                    ui,
+                    scan_label,
+                    if scanning_active {
+                        Btn::Quiet
+                    } else {
+                        Btn::Primary
+                    },
+                    0.0,
+                    scan_enabled,
+                );
+                if scan_enabled && scan_button.clicked() {
+                    self.start_scan();
+                }
+                ui.add_space(8.0);
+                if button(ui, "Refresh", Btn::Quiet).clicked() {
+                    self.refresh_selected();
+                    self.reload_report();
+                    if let Err(message) = self.refresh_projects() {
+                        self.push_toast(message, Tone::Error);
+                    }
+                }
+            });
+        });
+        ui.label(
+            egui::RichText::new(&project.root_path)
+                .small()
+                .monospace()
+                .color(TEXT_SOFT),
+        );
+        ui.add_space(8.0);
+
+        if scanning {
+            if let Some(active) = self.active.clone() {
+                self.draw_active_scan(ui, ctx, &active);
+            }
+            return;
+        }
+
+        let Some(run) = latest else {
+            card(ui, egui::Margin::same(12), |ui| {
+                ui.label(egui::RichText::new("No scans yet").strong());
+                ui.add_space(4.0);
+                ui.label(
+                    egui::RichText::new(
+                        "Scans read workbook structure only and never modify your files.",
+                    )
+                    .small()
+                    .color(TEXT_DIM),
+                );
+            });
+            return;
+        };
+
+        ui.horizontal(|ui| {
+            ui.painter().circle_filled(
+                egui::pos2(ui.cursor().left() + 4.0, ui.cursor().center().y),
+                5.0,
+                run_status_color(run.status),
+            );
+            ui.label(
+                egui::RichText::new(scan_status_label(run.status))
+                    .color(run_status_color(run.status)),
+            );
+            ui.label(
+                egui::RichText::new(format!(
+                    "run #{} · {}",
+                    run.id,
+                    format_timestamp(run.finished_at.or(Some(run.started_at)))
+                ))
+                .small()
+                .color(TEXT_DIM),
+            );
+        });
+        ui.add_space(8.0);
+
+        match run.status {
+            RunStatus::Running => {
+                ui.label(
+                    egui::RichText::new(
+                        "A scan for this project is running in another session. Refresh when it finishes.",
+                    )
+                    .color(TEXT_DIM),
                 );
             }
-        }
-    });
+            RunStatus::Cancelled | RunStatus::Failed => {
+                let cancelled = run.status == RunStatus::Cancelled;
+                egui::Frame::new()
+                    .fill(if cancelled { BG_SUNK } else { DANGER_BG })
+                    .stroke(stroke(1.0, if cancelled { STROKE } else { DANGER }))
+                    .corner_radius(6)
+                    .inner_margin(egui::Margin::same(10))
+                    .show(ui, |ui| {
+                        ui.label(
+                            egui::RichText::new(if cancelled { "Scan cancelled" } else { "Scan failed" })
+                                .strong()
+                                .color(if cancelled { TEXT_DIM } else { DANGER_TEXT }),
+                        );
+                        ui.add_space(2.0);
+                        if !cancelled {
+                            ui.label(
+                                egui::RichText::new(
+                                    run.error_summary
+                                        .clone()
+                                        .unwrap_or_else(|| "No further detail is available.".to_string()),
+                                )
+                                .small()
+                                .color(DANGER_TEXT),
+                            );
+                        }
+                        ui.label(
+                            egui::RichText::new(
+                                "Source workbooks were not modified. Start a new scan when you are ready.",
+                            )
+                            .small()
+                            .color(TEXT_DIM),
+                        );
+                    });
+            }
+            RunStatus::Completed | RunStatus::Partial => {
+                let partial = run.status == RunStatus::Partial;
+                if partial {
+                    egui::Frame::new()
+                        .fill(WARNING_BG)
+                        .stroke(stroke(1.0, egui::Color32::from_rgb(0x8A, 0x6A, 0x00)))
+                        .corner_radius(6)
+                        .inner_margin(egui::Margin::same(10))
+                        .show(ui, |ui| {
+                            ui.label(
+                                egui::RichText::new("Partial scan results").color(
+                                    egui::Color32::from_rgb(0x8A, 0x6A, 0x00),
+                                ),
+                            );
+                            ui.label(
+                                egui::RichText::new(
+                                    "Some workbooks could not be fully inspected. Counts cover only what was scanned.",
+                                )
+                                .small()
+                                .color(TEXT_DIM),
+                            );
+                        });
+                    ui.add_space(8.0);
+                }
 
-    // Delete project ---------------------------------------------------------------
-    let weak = ui.as_weak();
-    let vm_del = vm.clone();
-    actions.on_delete_request(move || {
-        let Some(ui) = weak.upgrade() else { return };
-        let vm = vm_del.lock().expect("view model mutex");
-        if let Some(project) = &vm.selected {
-            let app_ui = ui.global::<AppUi>();
-            app_ui.set_delete_confirm_project_name(project.name.clone().into());
-            app_ui.set_delete_confirm_project_path(project.root_path.clone().into());
-            app_ui.set_delete_error("".into());
-            app_ui.set_delete_confirm_visible(true);
+                let report = self.report.clone();
+                let error = self.report_error.clone();
+                match report {
+                    Some(report) => self.draw_report_body(ui, ctx, &report),
+                    None => {
+                        if let Some(error) = error {
+                            ui.label(
+                                egui::RichText::new("Could not load the stored report").strong(),
+                            );
+                            ui.label(egui::RichText::new(error).color(DANGER));
+                            if button(ui, "Retry", Btn::Secondary).clicked() {
+                                self.reload_report();
+                            }
+                        } else {
+                            ui.label(
+                                egui::RichText::new("The latest scan has not stored a report yet.")
+                                    .color(TEXT_DIM),
+                            );
+                        }
+                    }
+                }
+            }
         }
-    });
+    }
 
-    let weak = ui.as_weak();
-    actions.on_delete_cancel(move || {
-        if let Some(ui) = weak.upgrade() {
-            let app_ui = ui.global::<AppUi>();
-            app_ui.set_delete_confirm_visible(false);
-            app_ui.set_delete_error("".into());
+    fn no_project_state(&mut self, ui: &mut egui::Ui) {
+        ui.label(
+            egui::RichText::new("No project selected")
+                .strong()
+                .color(TEXT),
+        );
+        ui.add_space(4.0);
+        ui.label(
+            egui::RichText::new("Open or create a project, run a scan, then return here.")
+                .color(TEXT_DIM),
+        );
+        ui.add_space(12.0);
+        if button(ui, "Go to projects", Btn::Secondary).clicked() {
+            self.view = View::Projects;
         }
-    });
+    }
 
-    let weak = ui.as_weak();
-    let vm_del = vm.clone();
-    actions.on_delete_confirm(move || {
-        let Some(ui) = weak.upgrade() else { return };
-        let app_ui = ui.global::<AppUi>();
-        app_ui.set_deleting(true);
-        let mut vm = vm_del.lock().expect("view model mutex");
-        let Some(project) = vm.selected.clone() else {
-            app_ui.set_deleting(false);
-            return;
+    fn draw_active_scan(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, active: &ActiveScan) {
+        let determinate = active.stage != "discovering_files" && active.files_seen > 0;
+        let target = if determinate {
+            (active.files_completed as f32 / active.files_seen as f32).clamp(0.0, 1.0)
+        } else {
+            0.0
         };
-        match vm.state.delete_project(project.id) {
-            Ok(()) => {
-                vm.clear_project_data();
-                if let Err(message) = vm.refresh_projects() {
-                    show_toast(&ui, &message, "error");
+        // Progress eases toward the latest count so updates feel smooth.
+        let ratio = ctx.animate_value_with_time(egui::Id::new("scan-progress"), target, 0.2);
+
+        card(ui, egui::Margin::same(14), |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.label(
+                    egui::RichText::new(scan_stage_label(&active.stage))
+                        .strong()
+                        .size(14.0)
+                        .color(TEXT),
+                );
+                if !determinate {
+                    ui.spinner();
                 }
-                let app_ui = ui.global::<AppUi>();
-                app_ui.set_deleting(false);
-                app_ui.set_delete_confirm_visible(false);
-                app_ui.set_view("projects".into());
-                present_all(&ui, &vm);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if active.cancel_requested {
+                        button_disabled(ui, "Cancelling", Btn::QuietDanger);
+                    } else if button(ui, "Cancel scan", Btn::QuietDanger).clicked() {
+                        self.cancel_scan();
+                    }
+                    if determinate {
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "{} / {} workbooks",
+                                format_count_usize(active.files_completed),
+                                format_count_usize(active.files_seen)
+                            ))
+                            .small()
+                            .color(TEXT_DIM),
+                        );
+                    }
+                });
+            });
+            ui.add_space(6.0);
+            ui.add(
+                egui::ProgressBar::new(ratio)
+                    .desired_height(6.0)
+                    .fill(ACCENT),
+            );
+            if let Some(file) = &active.current_file {
+                ui.label(
+                    egui::RichText::new(file)
+                        .small()
+                        .monospace()
+                        .color(TEXT_SOFT),
+                );
             }
-            Err(error) => {
-                ui.global::<AppUi>().set_deleting(false);
-                ui.global::<AppUi>().set_delete_error(error.message.into());
-            }
-        }
-    });
-}
-
-fn finding_workbook_options(vm: &Vm) -> Vec<String> {
-    let mut options = vec!["All workbooks".to_string()];
-    if let Some(report) = &vm.report {
-        options.extend(distinct_finding_workbooks(report));
-    }
-    options
-}
-
-fn dependency_workbook_options(vm: &Vm) -> Vec<String> {
-    let mut options = vec!["All workbooks".to_string()];
-    if let Some(summary) = &vm.dependency {
-        options.extend(distinct_dependency_workbooks(summary));
-    }
-    options
-}
-
-fn present_all(ui: &AppWindow, vm: &Vm) {
-    present_shell(ui, vm);
-    present_projects(ui, vm);
-    present_overview(ui, vm);
-    present_report_gate(ui, vm);
-    present_workbooks(ui, vm);
-    present_findings(ui, vm);
-    present_dependencies(ui, vm);
-    present_settings(ui, vm);
-}
-
-fn present_shell(ui: &AppWindow, vm: &Vm) {
-    let info = vm.state.app_info();
-    let app_ui = ui.global::<AppUi>();
-    let version = info.version.to_string();
-    app_ui.set_app_version(version.clone().into());
-    app_ui.set_sidebar_version(format!("GridLoom {version}").into());
-    app_ui.set_database_path(info.database_path.clone().into());
-    app_ui.set_database_error(info.database_error.clone().unwrap_or_default().into());
-    if info.database_ready {
-        app_ui.set_shell_state("ready".into());
-    } else {
-        app_ui.set_shell_state("db-error".into());
-    }
-}
-
-fn present_projects(ui: &AppWindow, vm: &Vm) {
-    let app_ui = ui.global::<AppUi>();
-
-    let rows: Vec<ProjectRow> = vm
-        .projects
-        .iter()
-        .map(|project| {
-            let latest = project.latest_run.as_ref();
-            let is_scanning = vm.is_scanning(project.id);
-            let (status_key, status_label, last_scan, workbooks, findings) = match latest {
-                Some(run) => {
-                    let totals = run.totals.as_ref();
-                    (
-                        run_status_key(run.status).to_string(),
-                        scan_status_label(run.status).to_string(),
-                        format_timestamp(run.finished_at.or(Some(run.started_at))),
-                        totals
-                            .map(|totals| format_count_usize(totals.candidate_files))
-                            .unwrap_or_else(|| "-".to_string()),
-                        totals
-                            .map(|totals| format_count_usize(totals.findings_total))
-                            .unwrap_or_else(|| "-".to_string()),
-                    )
-                }
-                None => (
-                    "not-scanned".to_string(),
-                    "Not scanned".to_string(),
-                    "Not scanned yet".to_string(),
-                    "-".to_string(),
-                    "-".to_string(),
-                ),
-            };
-            ProjectRow {
-                id: i32::try_from(project.id).unwrap_or(i32::MAX),
-                name: project.name.clone().into(),
-                path: project.root_path.clone().into(),
-                last_scan: last_scan.into(),
-                status_key: status_key.into(),
-                status_label: status_label.into(),
-                workbooks: workbooks.into(),
-                findings: findings.into(),
-                is_scanning,
-                open_label: if is_scanning {
-                    "Open (scanning)".into()
-                } else {
-                    "Open".into()
-                },
-            }
-        })
-        .collect();
-
-    let labels: Vec<String> = vm
-        .projects
-        .iter()
-        .map(|project| project.name.clone())
-        .collect();
-    let switcher_index = vm
-        .selected
-        .as_ref()
-        .and_then(|selected| {
-            vm.projects
-                .iter()
-                .position(|project| project.id == selected.id)
-        })
-        .unwrap_or(0) as i32;
-
-    app_ui.set_project_rows(ModelRc::new(VecModel::from(rows)));
-    app_ui.set_has_projects(!vm.projects.is_empty());
-    app_ui.set_project_switcher_labels(strings(&labels));
-    app_ui.set_project_switcher_index(switcher_index);
-    let selected = vm.selected.as_ref();
-    app_ui.set_has_selected_project(selected.is_some());
-    app_ui.set_selected_project_name(
-        selected
-            .map(|project| project.name.clone())
-            .unwrap_or_default()
-            .into(),
-    );
-    app_ui.set_selected_scanning(selected.is_some_and(|project| vm.is_scanning(project.id)));
-    let info = vm.state.app_info();
-    app_ui.set_form_limits(limits_sentence(&info).into());
-    app_ui.set_project_storage_note(
-        "Project names and folder paths are stored only in the local database.".into(),
-    );
-}
-
-fn stage_rows(active: &ActiveScan) -> Vec<StageRow> {
-    SCAN_STAGES
-        .iter()
-        .map(|stage| {
+            ui.add_space(10.0);
             let current = scan_stage_index(&active.stage).unwrap_or(0);
-            let position = SCAN_STAGES
-                .iter()
-                .position(|entry| entry.key == stage.key)
-                .unwrap_or(0);
-            let (state, state_label) = if position < current {
-                ("done", "Done")
-            } else if position == current {
-                ("active", "In progress")
-            } else {
-                ("pending", "Waiting")
-            };
-            StageRow {
-                label: stage.label.to_string().into(),
-                state: state.into(),
-                state_label: state_label.into(),
-            }
-        })
-        .collect()
-}
-
-fn present_progress(ui: &AppWindow, vm: &Vm) {
-    let app_ui = ui.global::<AppUi>();
-    let Some(active) = vm.active.as_ref() else {
-        return;
-    };
-    let determinate = active.stage != "discovering_files" && active.files_seen > 0;
-    let ratio = if determinate && active.files_seen > 0 {
-        (active.files_completed as f32 / active.files_seen as f32).clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
-    let summary = match active.stage.as_str() {
-        "discovering_files" => {
-            "Walking the selected folder within the configured limits.".to_string()
-        }
-        _ => format!(
-            "Inspected {} of {} workbooks.",
-            format_count_usize(active.files_completed),
-            format_count_usize(active.files_seen),
-        ),
-    };
-    app_ui.set_overview_kind("active-scan".into());
-    app_ui.set_scan_stage_title(scan_stage_label(&active.stage).into());
-    app_ui.set_scan_determinate(determinate);
-    app_ui.set_scan_progress_ratio(ratio);
-    app_ui.set_scan_progress_accessible(
-        format!("{}: {}", scan_stage_label(&active.stage), summary).into(),
-    );
-    app_ui.set_scan_progress_summary(summary.into());
-    app_ui.set_scan_stage_rows(ModelRc::new(VecModel::from(stage_rows(active))));
-    app_ui.set_scan_has_current_file(active.current_file.is_some());
-    app_ui.set_scan_current_file(active.current_file.clone().unwrap_or_default().into());
-    app_ui.set_scan_cancel_requested(active.cancel_requested);
-    app_ui.set_scan_cancel_enabled(!active.cancel_requested);
-    app_ui.set_scan_cancel_label(if active.cancel_requested {
-        "Cancellation requested".into()
-    } else {
-        "Cancel scan".into()
-    });
-    app_ui.set_scan_saving_hint(active.stage == "saving_results");
-    app_ui.set_selected_scanning(true);
-}
-
-fn present_overview(ui: &AppWindow, vm: &Vm) {
-    let app_ui = ui.global::<AppUi>();
-
-    let Some(selected) = vm.selected.clone() else {
-        app_ui.set_overview_kind("no-project".into());
-        app_ui.set_overview_show_refresh(false);
-        app_ui.set_overview_show_scan_button(false);
-        return;
-    };
-
-    app_ui.set_overview_project_name(selected.name.clone().into());
-    app_ui.set_overview_root_path(selected.root_path.clone().into());
-    app_ui.set_overview_show_refresh(true);
-    app_ui.set_overview_show_scan_button(true);
-
-    let scanning = vm.is_scanning(selected.id);
-    app_ui.set_overview_scan_enabled(!scanning && vm.database_ready());
-    app_ui.set_overview_scan_label(if scanning {
-        "Scanning…".into()
-    } else if selected.latest_run.is_some() {
-        "Scan again".into()
-    } else {
-        "Run scan".into()
-    });
-
-    let latest = selected.latest_run.as_ref();
-    app_ui.set_latest_time_line(match latest {
-        Some(run) => format!(
-            "{} {}",
-            if run.finished_at.is_some() {
-                "Last scanned"
-            } else {
-                "Started"
-            },
-            format_timestamp(run.finished_at.or(Some(run.started_at))),
-        )
-        .into(),
-        None => "No scans yet".into(),
-    });
-    if let Some(run) = latest {
-        app_ui.set_latest_status_key(run_status_key(run.status).into());
-        app_ui.set_latest_status_label(scan_status_label(run.status).into());
-    } else {
-        app_ui.set_latest_status_key("".into());
-        app_ui.set_latest_status_label("".into());
-    }
-
-    if vm
-        .active
-        .as_ref()
-        .is_some_and(|scan| scan.project_id == selected.id)
-    {
-        present_progress(ui, vm);
-        return;
-    }
-
-    let Some(run) = latest else {
-        app_ui.set_overview_kind("no-run".into());
-        let info = vm.state.app_info();
-        app_ui.set_no_run_limits(limits_sentence(&info).into());
-        app_ui.set_overview_scan_hint(
-            "Starting a scan reads supported workbook structure only. It does not execute \
-             macros or formulas and does not modify source files."
-                .into(),
-        );
-        return;
-    };
-    app_ui.set_overview_scan_hint("".into());
-
-    match run.status {
-        RunStatus::Running => {
-            app_ui.set_overview_kind("running-unattached".into());
-        }
-        RunStatus::Cancelled | RunStatus::Failed => {
-            let cancelled = run.status == RunStatus::Cancelled;
-            app_ui.set_overview_kind(if cancelled { "cancelled" } else { "failed" }.into());
-            app_ui.set_overview_message_heading(if cancelled {
-                "Scan cancelled".into()
-            } else {
-                "Scan failed".into()
+            ui.horizontal(|ui| {
+                for (index, stage) in SCAN_STAGES.iter().enumerate() {
+                    if index > 0 {
+                        let y = ui.cursor().center().y;
+                        let x0 = ui.cursor().left();
+                        ui.painter().line_segment(
+                            [egui::pos2(x0, y), egui::pos2(x0 + 12.0, y)],
+                            stroke(
+                                2.0,
+                                if index <= current {
+                                    ACCENT
+                                } else {
+                                    STROKE_STRONG
+                                },
+                            ),
+                        );
+                        ui.add_space(16.0);
+                    }
+                    let cy = ui.cursor().center().y;
+                    let cx = ui.cursor().left() + 5.0;
+                    if index <= current {
+                        ui.painter().circle_filled(egui::pos2(cx, cy), 5.0, ACCENT);
+                    } else {
+                        ui.painter().circle_filled(egui::pos2(cx, cy), 5.0, BG_SUNK);
+                        ui.painter().circle_stroke(
+                            egui::pos2(cx, cy),
+                            5.0,
+                            stroke(1.5, STROKE_STRONG),
+                        );
+                    }
+                    ui.add_space(14.0);
+                    let mut label = egui::RichText::new(stage.label)
+                        .size(11.5)
+                        .color(if index <= current { TEXT } else { TEXT_SOFT });
+                    if index == current {
+                        label = label.strong();
+                    }
+                    ui.label(label);
+                }
             });
-            let summary = run
-                .error_summary
-                .clone()
-                .unwrap_or_else(|| "No further detail is available.".to_string());
-            app_ui.set_overview_message_body(summary.into());
-            app_ui.set_overview_message_extra(
-                "Source workbooks were not modified. Start a new scan when you are ready.".into(),
+        });
+    }
+
+    fn draw_report_body(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, report: &ScanReport) {
+        let totals = &report.totals;
+        let gap = 8.0;
+        let tile_w = ((ui.available_width() - gap * 4.0) / 5.0).max(104.0);
+        ui.horizontal(|ui| {
+            stat_tile(
+                ui,
+                tile_w,
+                &format_count_usize(totals.candidate_files),
+                "",
+                "Workbooks",
             );
-        }
-        RunStatus::Completed | RunStatus::Partial => {
-            app_ui.set_overview_kind("stored-scan".into());
-            let partial = run.status == RunStatus::Partial;
-            app_ui.set_report_partial(partial);
-            app_ui.set_report_caveat_heading(if partial {
-                "Partial scan results".into()
-            } else {
-                "Scan completed within limits".into()
-            });
-            app_ui.set_report_partial_summary(if partial {
-                "Some workbooks or records could not be fully inspected. The counts below \
-                 describe only what was actually scanned."
-                    .into()
-            } else {
-                "All supported workbooks in scope were inspected within the configured \
-                 limits. A missing finding is not proof of safety."
-                    .into()
-            });
-            app_ui.set_report_run_line(
+            let parsed_sub = if totals.partial_files + totals.failed_files > 0 {
                 format!(
-                    "Run #{} · started {} · {}",
-                    run.id,
-                    format_timestamp(Some(run.started_at)),
-                    scan_status_label(run.status),
+                    "{} partial · {} failed",
+                    format_count_usize(totals.partial_files),
+                    format_count_usize(totals.failed_files)
                 )
-                .into(),
-            );
-            match (&vm.report, &vm.report_error) {
-                (Some(report), _) => {
-                    app_ui.set_report_kind("ready".into());
-                    present_report_body(ui, vm, report);
-                }
-                (None, Some(error)) => {
-                    app_ui.set_report_kind("error".into());
-                    app_ui.set_report_error(error.clone().into());
-                }
-                (None, None) => {
-                    app_ui.set_report_kind("none".into());
-                }
-            }
-        }
-    }
-}
-
-/// Fill the stored-report sections shared by the overview page.
-fn present_report_body(ui: &AppWindow, _vm: &Vm, report: &ScanReport) {
-    let app_ui = ui.global::<AppUi>();
-    let totals = &report.totals;
-
-    let parsed = format_count_usize(totals.parsed_files);
-    let partial = format_count_usize(totals.partial_files);
-    let failed = format_count_usize(totals.failed_files);
-    let skipped = format_count_usize(totals.skipped_files);
-    let unsupported = format_count_usize(totals.unsupported_files);
-
-    let metrics = vec![
-        MetricRow {
-            label: "Candidate workbooks".into(),
-            value: format_count_usize(totals.candidate_files).into(),
-            detail: format!(
-                "{parsed} parsed · {partial} partial · {failed} failed · {skipped} skipped"
-            )
-            .into(),
-            tone: if totals.failed_files > 0 {
-                "danger".into()
-            } else if totals.partial_files > 0 {
-                "caution".into()
             } else {
-                "".into()
-            },
-        },
-        MetricRow {
-            label: "Unsupported files".into(),
-            value: unsupported.into(),
-            detail: "formats outside the supported .xlsx/.xlsm scope".into(),
-            tone: if totals.unsupported_files > 0 {
-                "caution".into()
-            } else {
-                "".into()
-            },
-        },
-        MetricRow {
-            label: "Formulas parsed".into(),
-            value: format_count_usize(totals.formulas_total).into(),
-            detail: format!(
-                "{} supported · {} partial · {} unresolved",
-                format_count_usize(totals.formulas_supported),
-                format_count_usize(totals.formulas_partial),
-                format_count_usize(totals.formulas_unresolved),
-            )
-            .into(),
-            tone: if totals.formulas_partial + totals.formulas_unresolved > 0 {
-                "caution".into()
-            } else {
-                "".into()
-            },
-        },
-        MetricRow {
-            label: "Findings".into(),
-            value: format_count_usize(totals.findings_total).into(),
-            detail: "counts by severity are listed below".into(),
-            tone: if totals.findings_by_severity.critical + totals.findings_by_severity.high > 0 {
-                "danger".into()
-            } else {
-                "".into()
-            },
-        },
-        MetricRow {
-            label: "Dependency graph".into(),
-            value: format!("{} nodes", format_count_usize(totals.graph_nodes)).into(),
-            detail: format!("{} edges", format_count_usize(totals.graph_edges)).into(),
-            tone: if totals.graph_truncated {
-                "danger".into()
-            } else {
-                "".into()
-            },
-        },
-    ];
-    app_ui.set_overview_metrics(ModelRc::new(VecModel::from(metrics)));
-
-    if totals.findings_total > 0 {
-        app_ui.set_next_heading("Review the recorded findings".into());
-        app_ui.set_next_body(
-            format!(
-                "{} findings were recorded for this scan. Each one includes evidence, \
-             limitations, and a suggested follow-up.",
-                format_count_usize(totals.findings_total),
-            )
-            .into(),
-        );
-        app_ui.set_next_action_label("Open findings".into());
-        app_ui.set_next_action_kind("findings".into());
-    } else {
-        app_ui.set_next_heading("Explore the workbook inventory".into());
-        app_ui.set_next_body(
-            "No findings were recorded. A missing finding is not proof of safety; review the \
-             coverage notes and inspect the workbooks you depend on."
-                .into(),
-        );
-        app_ui.set_next_action_label("Open workbooks".into());
-        app_ui.set_next_action_kind("workbooks".into());
-    }
-
-    let total_findings: usize = totals.findings_by_severity.critical
-        + totals.findings_by_severity.high
-        + totals.findings_by_severity.medium
-        + totals.findings_by_severity.low
-        + totals.findings_by_severity.info;
-    let severity_rows: Vec<SeverityCountRow> = SEVERITIES
-        .iter()
-        .map(|&severity| {
-            let count = match severity {
-                Severity::Critical => totals.findings_by_severity.critical,
-                Severity::High => totals.findings_by_severity.high,
-                Severity::Medium => totals.findings_by_severity.medium,
-                Severity::Low => totals.findings_by_severity.low,
-                Severity::Info => totals.findings_by_severity.info,
+                String::new()
             };
-            SeverityCountRow {
-                severity_key: severity_key(severity).into(),
-                label: severity_label(severity).into(),
-                count: format_count_usize(count).into(),
-                description: severity_description(severity).into(),
-                share: if total_findings > 0 {
-                    count as f32 / total_findings as f32
+            stat_tile(
+                ui,
+                tile_w,
+                &format_count_usize(totals.parsed_files),
+                &parsed_sub,
+                "Parsed",
+            );
+            stat_tile(
+                ui,
+                tile_w,
+                &format_count_usize(totals.findings_total),
+                "",
+                "Findings",
+            );
+            let formula_sub = if totals.formulas_partial + totals.formulas_unresolved > 0 {
+                format!(
+                    "{} partial · {} unresolved",
+                    format_count_usize(totals.formulas_partial),
+                    format_count_usize(totals.formulas_unresolved)
+                )
+            } else {
+                String::new()
+            };
+            stat_tile(
+                ui,
+                tile_w,
+                &format_count_usize(totals.formulas_total),
+                &formula_sub,
+                "Formulas",
+            );
+            let graph_sub = format!(
+                "{} nodes{}",
+                format_count_usize(totals.graph_nodes),
+                if totals.graph_truncated {
+                    " · truncated"
+                } else {
+                    ""
+                }
+            );
+            stat_tile(
+                ui,
+                tile_w,
+                &format_count_usize(totals.graph_edges),
+                &graph_sub,
+                "Graph edges",
+            );
+        });
+        ui.add_space(10.0);
+
+        card(ui, egui::Margin::same(12), |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.label(
+                    egui::RichText::new("Findings by severity")
+                        .strong()
+                        .size(13.5),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if totals.findings_total > 0 {
+                        if button(ui, "Open findings", Btn::Secondary).clicked() {
+                            self.view = View::Findings;
+                        }
+                    } else if button(ui, "Open workbooks", Btn::Secondary).clicked() {
+                        self.view = View::Workbooks;
+                    }
+                });
+            });
+            ui.add_space(8.0);
+            let counts = &totals.findings_by_severity;
+            let total: usize =
+                counts.critical + counts.high + counts.medium + counts.low + counts.info;
+            let run_id = self
+                .selected
+                .as_ref()
+                .and_then(|p| p.latest_run.as_ref())
+                .map(|run| run.id)
+                .unwrap_or(0);
+            for (index, severity) in SEVERITIES.iter().enumerate() {
+                let count = match severity {
+                    Severity::Critical => counts.critical,
+                    Severity::High => counts.high,
+                    Severity::Medium => counts.medium,
+                    Severity::Low => counts.low,
+                    Severity::Info => counts.info,
+                };
+                let share = if total > 0 {
+                    count as f32 / total as f32
                 } else {
                     0.0
-                },
+                };
+                // Bars ease in per report so the shape is readable.
+                let anim = ctx.animate_value_with_time(
+                    egui::Id::new(("sev-bar", run_id, index)),
+                    share,
+                    0.25,
+                );
+                let row = ui
+                    .horizontal(|ui| {
+                        ui.painter().circle_filled(
+                            egui::pos2(ui.cursor().left() + 4.0, ui.cursor().center().y),
+                            4.5,
+                            severity_color(*severity),
+                        );
+                        ui.add_space(12.0);
+                        ui.add_sized(
+                            [54.0, 16.0],
+                            egui::Label::new(
+                                egui::RichText::new(severity_label(*severity))
+                                    .size(12.5)
+                                    .color(TEXT),
+                            ),
+                        );
+                        let bar_rect = ui
+                            .allocate_exact_size(
+                                egui::vec2(ui.available_width() - 46.0, 10.0),
+                                egui::Sense::hover(),
+                            )
+                            .0;
+                        ui.painter().rect_filled(bar_rect, 3, BG_SUNK);
+                        if anim > 0.001 {
+                            ui.painter().rect_filled(
+                                egui::Rect::from_min_size(
+                                    bar_rect.left_top(),
+                                    egui::vec2(bar_rect.width() * anim, bar_rect.height()),
+                                ),
+                                3,
+                                severity_color(*severity),
+                            );
+                        }
+                        let count_galley = ui.painter().layout_no_wrap(
+                            format_count_usize(count),
+                            egui::FontId::proportional(12.5),
+                            if count > 0 { TEXT } else { TEXT_DIM },
+                        );
+                        ui.painter().galley(
+                            egui::pos2(
+                                bar_rect.right() + 8.0 + (38.0 - count_galley.size().x).max(0.0),
+                                bar_rect.center().y - count_galley.size().y / 2.0,
+                            ),
+                            count_galley,
+                            TEXT,
+                        );
+                    })
+                    .response;
+                row.on_hover_text(severity_description(*severity));
             }
-        })
-        .collect();
-    app_ui.set_report_severity_rows(ModelRc::new(VecModel::from(severity_rows)));
-
-    let notes: Vec<NoteRow> = report
-        .coverage
-        .iter()
-        .map(|note| NoteRow {
-            code: note.code.clone().into(),
-            message: note.message.clone().into(),
-        })
-        .collect();
-    app_ui.set_overview_coverage_empty(notes.is_empty());
-    app_ui.set_overview_coverage_notes(ModelRc::new(VecModel::from(notes)));
-
-    let stats = &report.discovery.stats;
-    app_ui.set_discovery_summary(
-        format!(
-            "{} directory entries seen across {} folders. {} supported workbook files \
-         encountered, {} other files ignored, {} unsupported spreadsheet formats counted.",
-            format_count_usize(stats.entries_seen),
-            format_count_usize(stats.directories_seen),
-            format_count_usize(stats.supported_files_encountered),
-            format_count_usize(stats.other_files_ignored),
-            format_count_usize(stats.unsupported_spreadsheet_files),
-        )
-        .into(),
-    );
-
-    let mut discovery_notes: Vec<NoteRow> = report
-        .discovery
-        .limit_hits
-        .iter()
-        .map(|hit| {
-            let (code, message) = match hit {
-                gridloom_core::traverse::DiscoveryLimit::MaxEntries { .. }
-                | gridloom_core::traverse::DiscoveryLimit::MaxFiles { .. }
-                | gridloom_core::traverse::DiscoveryLimit::MaxDepth { .. }
-                | gridloom_core::traverse::DiscoveryLimit::SkipRecordsTruncated { .. } => {
-                    ("discovery_limit".to_string(), format_limit_hit(hit))
-                }
-            };
-            NoteRow {
-                code: code.into(),
-                message: message.into(),
+            if total == 0 {
+                ui.add_space(2.0);
+                ui.label(
+                    egui::RichText::new(
+                        "No findings were recorded. A missing finding is not proof of safety.",
+                    )
+                    .small()
+                    .color(TEXT_DIM),
+                );
             }
-        })
-        .collect();
-    for (code, label, value) in [
-        (
-            "discovery_symlinks_skipped",
-            "Symlinks skipped (never followed)",
-            stats.symlinks_skipped,
-        ),
-        (
-            "discovery_unreadable",
-            "Unreadable folders or files reported",
-            stats.unreadable_directories + stats.unreadable_files,
-        ),
-        (
-            "discovery_path_escape",
-            "Entries outside the selected root skipped",
-            stats.path_escape_skipped,
-        ),
-        (
-            "discovery_non_utf8",
-            "Paths that were not valid UTF-8 (shown lossily)",
-            stats.non_utf8_paths,
-        ),
-    ] {
-        if value > 0 {
-            discovery_notes.push(NoteRow {
-                code: code.into(),
-                message: format!("{}: {}", label, format_count_usize(value)).into(),
-            });
-        }
+        });
     }
-    app_ui.set_discovery_notes_empty(discovery_notes.is_empty());
-    app_ui.set_discovery_notes(ModelRc::new(VecModel::from(discovery_notes)));
 
-    let scope_facts = vec![
-        FactRow {
-            label: "Supported formats".into(),
-            value: report.scope.supported_formats.join(", ").into(),
-        },
-        FactRow {
-            label: "Raw formula text".into(),
-            value: "Not stored or displayed".into(),
-        },
-        FactRow {
-            label: "VBA source".into(),
-            value: "Not stored; module names only".into(),
-        },
-        FactRow {
-            label: "Absolute paths".into(),
-            value: "Not stored; relative paths shown".into(),
-        },
-        FactRow {
-            label: "Cell values".into(),
-            value: "Not stored or displayed".into(),
-        },
-    ];
-    app_ui.set_overview_scope_facts(ModelRc::new(VecModel::from(scope_facts)));
-}
-
-/// The workbooks/findings/dependencies pages render a gate unless a stored
-/// report is loaded.
-fn present_report_gate(ui: &AppWindow, vm: &Vm) {
-    let app_ui = ui.global::<AppUi>();
-    let view = app_ui.get_view().to_string();
-    let selected = vm.selected.as_ref();
-    let project_name = selected
-        .map(|project| project.name.clone())
-        .unwrap_or_default();
-
-    app_ui.set_report_project_name(project_name.clone().into());
-    app_ui.set_report_section_title(
-        match view.as_str() {
-            "workbooks" => "Workbook inventory",
-            "findings" => "Findings",
-            "dependencies" => "Dependencies",
-            _ => "",
-        }
-        .into(),
-    );
-
-    let has_report = vm.report.is_some();
-    let gate = match selected {
-        None => Some((
-            "No project selected".to_string(),
-            "Open or create a project, run a scan, then return here.".to_string(),
-            "Go to projects".to_string(),
-            "projects".to_string(),
-        )),
-        Some(project) => match (&vm.report, &vm.report_error) {
-            (Some(_), _) => None,
+    /// Returns true when the stored report is available for rendering.
+    fn report_gate(&mut self, ui: &mut egui::Ui) -> bool {
+        let Some(project) = self.selected.clone() else {
+            self.no_project_state(ui);
+            return false;
+        };
+        ui.horizontal(|ui| {
+            ui.label(
+                egui::RichText::new(&project.name)
+                    .strong()
+                    .size(13.0)
+                    .color(TEXT_DIM),
+            );
+            ui.label(egui::RichText::new("·").color(TEXT_SOFT));
+            match (&self.report, &self.report_error) {
+                (Some(_), _) => {}
+                (None, Some(_)) => {
+                    ui.label(
+                        egui::RichText::new("Stored report could not be loaded").color(DANGER),
+                    );
+                }
+                (None, None) => {
+                    ui.label(
+                        egui::RichText::new(if project.latest_run.is_some() {
+                            "The latest scan has not stored a report yet."
+                        } else {
+                            "This project has no scan results yet."
+                        })
+                        .color(TEXT_DIM),
+                    );
+                }
+            }
+        });
+        match (&self.report, &self.report_error) {
+            (Some(_), _) => true,
             (None, Some(error)) => {
-                app_ui.set_report_error(error.clone().into());
-                app_ui.set_report_view_state("error".into());
-                None
+                ui.label(egui::RichText::new(error).color(DANGER));
+                if button(ui, "Retry", Btn::Secondary).clicked() {
+                    self.reload_report();
+                }
+                false
             }
             (None, None) => {
-                let scan_hint = if project.latest_run.is_some() {
-                    "The latest scan has not stored a report yet. Run or finish a scan first."
-                } else {
-                    "This project has no scan results yet. Run a scan from the overview page."
-                };
-                Some((
-                    "No stored report yet".to_string(),
-                    scan_hint.to_string(),
-                    "Go to overview".to_string(),
-                    "overview".to_string(),
-                ))
-            }
-        },
-    };
-
-    if let Some((title, message, action_label, action_view)) = gate {
-        app_ui.set_report_view_state("gate".into());
-        app_ui.set_report_gate_title(title.into());
-        app_ui.set_report_gate_message(message.into());
-        app_ui.set_report_gate_action_label(action_label.into());
-        app_ui.set_report_gate_action_view(action_view.into());
-    } else if has_report {
-        app_ui.set_report_view_state("ready".into());
-    }
-}
-
-/// One row in the workbook inventory, plus the keys needed for sorting.
-struct WorkbookEntry {
-    row: WorkbookRow,
-    path: String,
-    size: u64,
-    modified: Option<u64>,
-    sheets: usize,
-    formulas: usize,
-    status_rank: usize,
-}
-
-fn workbook_entries(vm: &Vm) -> Vec<WorkbookEntry> {
-    let Some(report) = &vm.report else {
-        return Vec::new();
-    };
-    let mut entries: Vec<WorkbookEntry> = Vec::new();
-
-    let status_rank = |status: FileStatus| {
-        FILE_STATUSES
-            .iter()
-            .position(|candidate| *candidate == status)
-            .unwrap_or(0)
-    };
-
-    for file in &report.files {
-        let workbook = file.workbook.as_ref();
-        let sheets = workbook.map(|workbook| workbook.sheets.len()).unwrap_or(0);
-        let formulas = workbook.map(|workbook| workbook.formula_count).unwrap_or(0);
-        let vba = workbook
-            .and_then(|workbook| workbook.vba.as_ref())
-            .map(|vba| format!("Yes ({} modules)", format_count_usize(vba.module_count)))
-            .unwrap_or_else(|| "No".to_string());
-        entries.push(WorkbookEntry {
-            row: WorkbookRow {
-                row_key: file.relative_path.clone().into(),
-                relative_path: file.relative_path.clone().into(),
-                format: source_format_label(file.format).into(),
-                size: format_bytes(Some(file.size_bytes)).into(),
-                modified: format_timestamp(
-                    file.modified_at_unix
-                        .map(|value| i64::try_from(value).unwrap_or(i64::MAX)),
-                )
-                .into(),
-                sheets: format_count_usize(sheets).into(),
-                formulas: format_count_usize(formulas).into(),
-                vba: vba.into(),
-                status_key: match file.status {
-                    FileStatus::Parsed => "parsed",
-                    FileStatus::Partial => "partial",
-                    FileStatus::Failed => "failed",
-                    FileStatus::Skipped => "skipped",
-                    FileStatus::Unsupported => "unsupported",
+                ui.add_space(4.0);
+                if button(ui, "Go to overview", Btn::Secondary).clicked() {
+                    self.view = View::Overview;
                 }
-                .into(),
-                status_label: file_status_label(file.status).into(),
-                last_scanned: format_timestamp(
-                    vm.selected
-                        .as_ref()
-                        .and_then(|project| project.latest_run.as_ref())
-                        .map(|run| run.finished_at.unwrap_or(run.started_at)),
-                )
-                .into(),
-                selected: vm.selected_workbook.as_deref() == Some(file.relative_path.as_str()),
-                details_label: "Details".into(),
-            },
-            path: file.relative_path.clone(),
-            size: file.size_bytes,
-            modified: file.modified_at_unix,
-            sheets,
-            formulas,
-            status_rank: status_rank(file.status),
-        });
-    }
-
-    for unsupported in &report.unsupported_files {
-        let extension = if unsupported.extension.is_empty() {
-            "unknown".to_string()
-        } else {
-            unsupported.extension.to_uppercase()
-        };
-        entries.push(WorkbookEntry {
-            row: WorkbookRow {
-                row_key: unsupported.relative_path.clone().into(),
-                relative_path: unsupported.relative_path.clone().into(),
-                format: extension.into(),
-                size: format_bytes(unsupported.size_bytes).into(),
-                modified: "-".into(),
-                sheets: "-".into(),
-                formulas: "-".into(),
-                vba: "-".into(),
-                status_key: "unsupported".into(),
-                status_label: file_status_label(FileStatus::Unsupported).into(),
-                last_scanned: "-".into(),
-                selected: vm.selected_workbook.as_deref()
-                    == Some(unsupported.relative_path.as_str()),
-                details_label: "Details".into(),
-            },
-            path: unsupported.relative_path.clone(),
-            size: unsupported.size_bytes.unwrap_or(0),
-            modified: None,
-            sheets: 0,
-            formulas: 0,
-            status_rank: status_rank(FileStatus::Unsupported),
-        });
-    }
-    entries
-}
-
-fn present_workbooks(ui: &AppWindow, vm: &Vm) {
-    let app_ui = ui.global::<AppUi>();
-    let filters = &vm.workbooks;
-
-    app_ui.set_workbook_format_options(static_strings(&WB_FORMATS));
-    app_ui.set_workbook_status_options(static_strings(&WB_STATUSES));
-    app_ui.set_workbook_sort_options(static_strings(&WB_SORTS));
-    app_ui.set_workbook_format_index(filters.format as i32);
-    app_ui.set_workbook_status_index(filters.status as i32);
-    app_ui.set_workbook_sort_index(filters.sort as i32);
-    app_ui.set_workbook_sort_descending(filters.descending);
-    app_ui.set_workbook_sort_direction_label(if filters.descending {
-        "Descending".into()
-    } else {
-        "Ascending".into()
-    });
-
-    let all = workbook_entries(vm);
-    let total = all.len();
-    let query = filters.query.trim().to_lowercase();
-    let mut filtered: Vec<WorkbookEntry> = all
-        .into_iter()
-        .filter(|entry| {
-            if !query.is_empty() && !entry.path.to_lowercase().contains(&query) {
-                return false;
+                false
             }
-            if filters.format > 0 && WB_FORMATS[filters.format] != entry.row.format.as_str() {
-                return false;
-            }
-            if filters.status > 0 {
-                let selected = FILE_STATUSES
-                    .get(filters.status - 1)
-                    .map(|status| file_status_label(*status))
-                    .unwrap_or("");
-                if entry.row.status_label.as_str() != selected {
-                    return false;
-                }
-            }
-            true
-        })
-        .collect();
-
-    let descending = filters.descending;
-    filtered.sort_by(|a, b| {
-        let ordering = match filters.sort {
-            1 => a.size.cmp(&b.size),
-            2 => a.modified.cmp(&b.modified),
-            3 => a.sheets.cmp(&b.sheets),
-            4 => a.formulas.cmp(&b.formulas),
-            5 => a.status_rank.cmp(&b.status_rank),
-            _ => a.path.cmp(&b.path),
-        };
-        if descending {
-            ordering.reverse()
-        } else {
-            ordering
         }
-    });
+    }
 
-    let shown = filtered.len();
-    app_ui.set_workbook_count_line(
-        format!(
-            "Showing {} of {} workbooks",
-            format_count_usize(shown),
-            format_count_usize(total),
-        )
-        .into(),
-    );
-    app_ui.set_workbook_has_filters(!query.is_empty() || filters.format > 0 || filters.status > 0);
-    let empty_message = if total == 0 {
-        "No workbooks were recorded for this scan."
-    } else {
-        "No workbooks match the current filters."
-    };
-    app_ui.set_workbook_filtered_empty(shown == 0);
-    app_ui.set_workbook_empty_message(empty_message.into());
-    let rows: Vec<WorkbookRow> = filtered.into_iter().map(|entry| entry.row).collect();
-    app_ui.set_workbook_rows(ModelRc::new(VecModel::from(rows)));
+    // Workbooks ---------------------------------------------------------------
 
-    present_workbook_detail(ui, vm);
-}
-
-fn present_workbook_detail(ui: &AppWindow, vm: &Vm) {
-    let app_ui = ui.global::<AppUi>();
-    let Some(key) = vm.selected_workbook.clone() else {
-        app_ui.set_workbook_detail_visible(false);
-        return;
-    };
-    let Some(report) = &vm.report else {
-        app_ui.set_workbook_detail_visible(false);
-        return;
-    };
-
-    if let Some(file) = report.files.iter().find(|file| file.relative_path == key) {
-        app_ui.set_workbook_detail_visible(true);
-        app_ui.set_wb_detail_kind("supported".into());
-        app_ui.set_wb_detail_path(file.relative_path.clone().into());
-        app_ui.set_wb_detail_status_key(
-            match file.status {
-                FileStatus::Parsed => "parsed",
-                FileStatus::Partial => "partial",
-                FileStatus::Failed => "failed",
-                FileStatus::Skipped => "skipped",
-                FileStatus::Unsupported => "unsupported",
-            }
-            .into(),
-        );
-        app_ui.set_wb_detail_status_label(file_status_label(file.status).into());
-        app_ui.set_wb_detail_format(source_format_label(file.format).into());
-        app_ui.set_wb_detail_size(format_bytes(Some(file.size_bytes)).into());
-        app_ui.set_wb_detail_modified(
-            format_timestamp(
-                file.modified_at_unix
-                    .and_then(|value| i64::try_from(value).ok()),
-            )
-            .into(),
-        );
-        app_ui.set_wb_detail_scanned(
-            format_timestamp(
-                vm.selected
-                    .as_ref()
-                    .and_then(|project| project.latest_run.as_ref())
-                    .map(|run| run.finished_at.unwrap_or(run.started_at)),
-            )
-            .into(),
-        );
-        app_ui.set_wb_detail_fingerprint(
-            file.sha256
-                .clone()
-                .unwrap_or_else(|| "Not recorded".to_string())
-                .into(),
-        );
-
-        let workbook = file.workbook.as_ref();
-        app_ui.set_wb_detail_has_workbook(workbook.is_some());
-        let Some(workbook) = workbook else {
-            app_ui.set_wb_detail_sheets_empty(true);
+    fn draw_workbooks(&mut self, ui: &mut egui::Ui) {
+        page_header(ui, "Workbooks", |ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.wb_filter)
+                    .desired_width(220.0)
+                    .hint_text("Filter paths"),
+            );
+        });
+        if !self.report_gate(ui) {
+            return;
+        }
+        let Some(report) = self.report.clone() else {
             return;
         };
 
-        let sheets: Vec<SheetRow> = workbook
-            .sheets
-            .iter()
-            .map(|sheet| SheetRow {
-                name: sheet.name.clone().into(),
-                kind: sheet_kind_label(sheet.kind).into(),
-                visibility: sheet_visibility_label(sheet.visibility).into(),
-                formulas: format_count_usize(sheet.formula_count).into(),
-            })
-            .collect();
-        app_ui.set_wb_detail_sheets_empty(sheets.is_empty());
-        app_ui.set_wb_detail_sheets(ModelRc::new(VecModel::from(sheets)));
-
-        app_ui.set_wb_detail_formula_cells(format_count_usize(workbook.formula_count).into());
-        app_ui.set_wb_detail_formula_supported(
-            format_count_usize(workbook.formula_status.supported).into(),
-        );
-        app_ui.set_wb_detail_formula_partial(
-            format_count_usize(workbook.formula_status.partial).into(),
-        );
-        app_ui.set_wb_detail_formula_unresolved(
-            format_count_usize(workbook.formula_status.unresolved).into(),
-        );
-        app_ui.set_wb_detail_defined_name_count(
-            format_count_usize(workbook.defined_name_count).into(),
-        );
-        let defined_names: Vec<SharedString> = workbook
-            .defined_names
-            .iter()
-            .map(|name| SharedString::from(name.as_str()))
-            .collect();
-        app_ui.set_wb_detail_defined_names_empty(defined_names.is_empty());
-        app_ui.set_wb_detail_defined_names(ModelRc::new(VecModel::from(defined_names)));
-
-        let external_refs: Vec<ExternalRefRow> = report
-            .findings
-            .iter()
-            .filter(|finding| {
-                finding.rule_id == "LINK.EXTERNAL_REFERENCE"
-                    && finding.relative_path.as_deref() == Some(file.relative_path.as_str())
-            })
-            .map(|finding| ExternalRefRow {
-                location: format_location(finding.location.as_ref()).into(),
-                evidence: finding.evidence.clone().into(),
-            })
-            .collect();
-        app_ui.set_wb_detail_external_empty(external_refs.is_empty());
-        app_ui.set_wb_detail_external_refs(ModelRc::new(VecModel::from(external_refs)));
-
-        match &workbook.vba {
-            Some(vba) => {
-                app_ui.set_wb_detail_vba_present(true);
-                app_ui.set_wb_detail_vba_module_count(format_count_usize(vba.module_count).into());
-                let module_names: Vec<SharedString> = vba
-                    .module_names
-                    .iter()
-                    .map(|name| SharedString::from(name.as_str()))
-                    .collect();
-                app_ui.set_wb_detail_vba_modules_empty(module_names.is_empty());
-                app_ui.set_wb_detail_vba_module_names(ModelRc::new(VecModel::from(module_names)));
-            }
-            None => {
-                app_ui.set_wb_detail_vba_present(false);
-                app_ui.set_wb_detail_vba_module_count("0".into());
-                app_ui.set_wb_detail_vba_modules_empty(true);
-                app_ui.set_wb_detail_vba_module_names(ModelRc::default());
-            }
+        struct WbRow {
+            path: String,
+            format: String,
+            status: &'static str,
+            status_color: egui::Color32,
+            sheets: String,
+            formulas: String,
+            size: String,
         }
-
-        let coverage: Vec<NoteRow> = file
-            .coverage
+        let mut rows: Vec<WbRow> = report
+            .files
             .iter()
-            .map(|note| NoteRow {
-                code: note.code.clone().into(),
-                message: note.message.clone().into(),
+            .map(|file| {
+                let workbook = file.workbook.as_ref();
+                WbRow {
+                    path: file.relative_path.clone(),
+                    format: source_format_label(file.format).to_string(),
+                    status: file_status_label(file.status),
+                    status_color: file_status_color(file.status),
+                    sheets: workbook
+                        .map(|w| format_count_usize(w.sheets.len()))
+                        .unwrap_or_else(|| "-".to_string()),
+                    formulas: workbook
+                        .map(|w| format_count_usize(w.formula_count))
+                        .unwrap_or_else(|| "-".to_string()),
+                    size: format_bytes(Some(file.size_bytes)),
+                }
             })
             .collect();
-        app_ui.set_wb_detail_coverage_empty(coverage.is_empty());
-        app_ui.set_wb_detail_coverage(ModelRc::new(VecModel::from(coverage)));
-
-        match &file.error {
-            Some(error) => {
-                app_ui.set_wb_detail_has_parse_warning(true);
-                app_ui.set_wb_detail_parse_code(error.code.clone().into());
-                app_ui.set_wb_detail_parse_message(error.message.clone().into());
-            }
-            None => {
-                app_ui.set_wb_detail_has_parse_warning(false);
-                app_ui.set_wb_detail_parse_code("".into());
-                app_ui.set_wb_detail_parse_message("".into());
-            }
+        for unsupported in &report.unsupported_files {
+            rows.push(WbRow {
+                path: unsupported.relative_path.clone(),
+                format: if unsupported.extension.is_empty() {
+                    "unknown".to_string()
+                } else {
+                    unsupported.extension.to_uppercase()
+                },
+                status: file_status_label(FileStatus::Unsupported),
+                status_color: file_status_color(FileStatus::Unsupported),
+                sheets: "-".to_string(),
+                formulas: "-".to_string(),
+                size: format_bytes(unsupported.size_bytes),
+            });
         }
-        return;
-    }
+        rows.sort_by(|a, b| a.path.cmp(&b.path));
 
-    if let Some(unsupported) = report
-        .unsupported_files
-        .iter()
-        .find(|record| record.relative_path == key)
-    {
-        app_ui.set_workbook_detail_visible(true);
-        app_ui.set_wb_detail_kind("unsupported".into());
-        app_ui.set_wb_detail_path(unsupported.relative_path.clone().into());
-        app_ui.set_wb_detail_status_key("unsupported".into());
-        app_ui.set_wb_detail_status_label(file_status_label(FileStatus::Unsupported).into());
-        app_ui.set_wb_detail_format(
-            if unsupported.extension.is_empty() {
-                "unknown".to_string()
+        let filter = self.wb_filter.trim().to_lowercase();
+        let shown: Vec<&WbRow> = rows
+            .iter()
+            .filter(|row| filter.is_empty() || row.path.to_lowercase().contains(&filter))
+            .collect();
+
+        ui.label(
+            egui::RichText::new(if filter.is_empty() {
+                format!("{} workbooks", format_count_usize(rows.len()))
             } else {
-                unsupported.extension.to_uppercase()
-            }
-            .into(),
+                format!(
+                    "{} of {} workbooks",
+                    format_count_usize(shown.len()),
+                    format_count_usize(rows.len())
+                )
+            })
+            .small()
+            .color(TEXT_DIM),
         );
-        app_ui.set_wb_detail_size(format_bytes(unsupported.size_bytes).into());
-        app_ui.set_wb_detail_modified("-".into());
-        app_ui.set_wb_detail_scanned("-".into());
-        app_ui.set_wb_detail_fingerprint("Not recorded".into());
-        app_ui.set_wb_detail_has_workbook(false);
-        return;
+        ui.add_space(4.0);
+
+        card(ui, egui::Margin::symmetric(10, 8), |ui| {
+            ui.set_width(ui.available_width());
+            let width = ui.available_width();
+            let (fmt_w, status_w, other_w) = (60.0, 120.0, 76.0);
+            let path_w = width - fmt_w - status_w - other_w * 3.0 - 20.0;
+            table_header(
+                ui,
+                width,
+                &[
+                    ("Path", path_w),
+                    ("Format", fmt_w),
+                    ("Status", status_w),
+                    ("Sheets", other_w),
+                    ("Formulas", other_w),
+                    ("Size", other_w),
+                ],
+            );
+            egui::ScrollArea::vertical()
+                .auto_shrink(false)
+                .id_salt("workbooks-rows")
+                .show_rows(ui, 22.0, shown.len(), |ui, range| {
+                    for index in range {
+                        let row = shown[index];
+                        let (rect, _) = ui.allocate_exact_size(
+                            egui::vec2(width - 20.0, 22.0),
+                            egui::Sense::hover(),
+                        );
+                        let painter = ui.painter();
+                        let cy = rect.center().y;
+                        let mut x = rect.left() + 10.0;
+                        painter.text(
+                            egui::pos2(x, cy),
+                            egui::Align2::LEFT_CENTER,
+                            &row.path,
+                            egui::FontId::proportional(12.5),
+                            TEXT,
+                        );
+                        x += path_w;
+                        painter.text(
+                            egui::pos2(x, cy),
+                            egui::Align2::LEFT_CENTER,
+                            &row.format,
+                            egui::FontId::proportional(12.5),
+                            TEXT_DIM,
+                        );
+                        x += fmt_w;
+                        painter.circle_filled(egui::pos2(x + 4.0, cy), 4.0, row.status_color);
+                        painter.text(
+                            egui::pos2(x + 14.0, cy),
+                            egui::Align2::LEFT_CENTER,
+                            row.status,
+                            egui::FontId::proportional(12.5),
+                            row.status_color,
+                        );
+                        x += status_w;
+                        for (value, w) in [
+                            (&row.sheets, other_w),
+                            (&row.formulas, other_w),
+                            (&row.size, other_w),
+                        ] {
+                            painter.text(
+                                egui::pos2(x, cy),
+                                egui::Align2::LEFT_CENTER,
+                                value,
+                                egui::FontId::proportional(12.5),
+                                TEXT,
+                            );
+                            x += w;
+                        }
+                        painter.line_segment(
+                            [
+                                egui::pos2(rect.left(), rect.bottom()),
+                                egui::pos2(rect.right(), rect.bottom()),
+                            ],
+                            stroke(1.0, STROKE),
+                        );
+                    }
+                });
+            if shown.is_empty() {
+                ui.label(
+                    egui::RichText::new("No workbooks match the filter.")
+                        .small()
+                        .color(TEXT_DIM),
+                );
+            }
+        });
     }
 
-    app_ui.set_workbook_detail_visible(false);
-}
+    // Findings ---------------------------------------------------------------
 
-/// Findings that survive the current filters, as indexes into the full list.
-fn filtered_finding_indexes(vm: &Vm) -> Vec<usize> {
-    let Some(report) = &vm.report else {
-        return Vec::new();
-    };
-    let filters = &vm.findings;
-    let query = filters.query.trim().to_lowercase();
-    let workbook_options = finding_workbook_options(vm);
-    let selected_workbook = workbook_options.get(filters.workbook);
+    fn draw_findings(&mut self, ui: &mut egui::Ui) {
+        page_header(ui, "Findings", |_ui| {});
+        if !self.report_gate(ui) {
+            return;
+        }
+        let Some(report) = self.report.clone() else {
+            return;
+        };
 
-    report
-        .findings
-        .iter()
-        .enumerate()
-        .filter(|(_, finding)| {
-            if !query.is_empty() && !finding_searchable_text(finding).contains(&query) {
-                return false;
-            }
-            if filters.severity > 0 && finding.severity != SEVERITIES[filters.severity - 1] {
-                return false;
-            }
-            if filters.category > 0 && finding.category != CATEGORIES[filters.category - 1] {
-                return false;
-            }
-            if filters.confidence > 0 && finding.confidence != CONFIDENCES[filters.confidence - 1] {
-                return false;
-            }
-            if let Some(selected) = selected_workbook
-                && selected.as_str() != "All workbooks"
-                && finding.relative_path.as_deref() != Some(selected.as_str())
+        let by_severity = &report.totals.findings_by_severity;
+        ui.horizontal(|ui| {
+            if chip(
+                ui,
+                "All",
+                report.findings.len(),
+                self.finding_filter.is_none(),
+            )
+            .clicked()
             {
-                return false;
+                self.finding_filter = None;
+                self.selected_finding = None;
             }
-            true
-        })
-        .map(|(index, _)| index)
-        .collect()
-}
-
-fn present_findings(ui: &AppWindow, vm: &Vm) {
-    let app_ui = ui.global::<AppUi>();
-
-    app_ui.set_finding_severity_options(static_strings(&F_SEVERITIES));
-    app_ui.set_finding_category_options(static_strings(&F_CATEGORIES));
-    app_ui.set_finding_confidence_options(static_strings(&F_CONFIDENCES));
-    let workbook_options = finding_workbook_options(vm);
-    app_ui.set_finding_workbook_options(strings(&workbook_options));
-    let filters = &vm.findings;
-    app_ui.set_finding_severity_index(filters.severity as i32);
-    app_ui.set_finding_category_index(filters.category as i32);
-    app_ui.set_finding_confidence_index(filters.confidence as i32);
-    app_ui.set_finding_workbook_index(filters.workbook as i32);
-    app_ui.set_finding_has_filters(
-        !filters.query.trim().is_empty()
-            || filters.severity > 0
-            || filters.category > 0
-            || filters.workbook > 0
-            || filters.confidence > 0,
-    );
-
-    let Some(report) = &vm.report else {
-        app_ui.set_findings_none(false);
-        app_ui.set_finding_rows(ModelRc::default());
-        app_ui.set_finding_count_line("".into());
-        app_ui.set_finding_filtered_empty(false);
-        app_ui.set_finding_detail_visible(false);
-        return;
-    };
-    let total = report.findings.len();
-
-    let mut indexes = filtered_finding_indexes(vm);
-    indexes.sort_by_key(|&index| {
-        let finding = &report.findings[index];
-        (
-            severity_rank(finding.severity),
-            finding.rule_id.clone(),
-            index,
-        )
-    });
-
-    let rows: Vec<FindingRow> = indexes
-        .iter()
-        .map(|&index| {
-            let finding = &report.findings[index];
-            FindingRow {
-                row_key: finding_key(index).into(),
-                severity_key: severity_key(finding.severity).into(),
-                severity_label: severity_label(finding.severity).into(),
-                rule_id: finding.rule_id.clone().into(),
-                category_label: category_label(finding.category).into(),
-                workbook: finding
-                    .relative_path
-                    .clone()
-                    .unwrap_or_else(|| "(scan level)".to_string())
-                    .into(),
-                location: format_location(finding.location.as_ref()).into(),
-                confidence_label: confidence_label(finding.confidence).into(),
-                selected: vm.selected_finding == Some(index),
-                workbook_muted: false,
-                details_label: "Details".into(),
-            }
-        })
-        .collect();
-
-    app_ui.set_findings_none(total == 0);
-    app_ui.set_finding_count_line(
-        format!(
-            "Showing {} of {} findings",
-            format_count_usize(rows.len()),
-            format_count_usize(total),
-        )
-        .into(),
-    );
-    app_ui.set_finding_filtered_empty(rows.is_empty() && total > 0);
-    app_ui.set_finding_rows(ModelRc::new(VecModel::from(rows)));
-
-    present_finding_detail(ui, vm);
-}
-
-fn present_finding_detail(ui: &AppWindow, vm: &Vm) {
-    let app_ui = ui.global::<AppUi>();
-    let Some(index) = vm.selected_finding else {
-        app_ui.set_finding_detail_visible(false);
-        return;
-    };
-    let Some(report) = &vm.report else {
-        app_ui.set_finding_detail_visible(false);
-        return;
-    };
-    let Some(finding) = report.findings.get(index) else {
-        app_ui.set_finding_detail_visible(false);
-        return;
-    };
-
-    app_ui.set_finding_detail_visible(true);
-    app_ui.set_fd_category(category_label(finding.category).into());
-    app_ui.set_fd_rule_id(finding.rule_id.clone().into());
-    app_ui.set_fd_severity_key(severity_key(finding.severity).into());
-    app_ui.set_fd_severity_label(severity_label(finding.severity).into());
-    app_ui.set_fd_confidence_label(confidence_label(finding.confidence).into());
-    app_ui.set_fd_confidence_description(format::confidence_description(finding.confidence).into());
-    app_ui.set_fd_rule_version(format!("Rule version {}", finding.rule_version).into());
-    app_ui.set_fd_explanation(finding.explanation.clone().into());
-    app_ui.set_fd_workbook(
-        finding
-            .relative_path
-            .clone()
-            .unwrap_or_else(|| "(scan level)".to_string())
-            .into(),
-    );
-    app_ui.set_fd_location(format_location(finding.location.as_ref()).into());
-    app_ui.set_fd_evidence(finding.evidence.clone().into());
-    app_ui.set_fd_why(finding.why_it_matters.clone().into());
-    let limitations: Vec<SharedString> = finding
-        .limitations
-        .iter()
-        .map(|text| SharedString::from(text.as_str()))
-        .collect();
-    app_ui.set_fd_limitations_empty(limitations.is_empty());
-    app_ui.set_fd_limitations(ModelRc::new(VecModel::from(limitations)));
-    app_ui.set_fd_recommendation(finding.recommendation.clone().into());
-    let related: Vec<SharedString> = finding
-        .related_nodes
-        .iter()
-        .map(|node| SharedString::from(node.as_str()))
-        .collect();
-    app_ui.set_fd_related_empty(related.is_empty());
-    app_ui.set_fd_related_nodes(ModelRc::new(VecModel::from(related)));
-}
-
-/// Dependency rows that survive the current filters.
-fn filtered_dependency_rows(vm: &Vm) -> Vec<CoreDependencyRow> {
-    let Some(summary) = &vm.dependency else {
-        return Vec::new();
-    };
-    let filters = &vm.dependencies;
-    let query = filters.query.trim().to_lowercase();
-    let workbook_options = dependency_workbook_options(vm);
-    let selected_workbook = workbook_options.get(filters.workbook);
-
-    let mut rows: Vec<CoreDependencyRow> = summary
-        .rows
-        .iter()
-        .filter(|row| {
-            if let Some(selected) = selected_workbook
-                && selected.as_str() != "All workbooks"
-                && row.source_workbook != *selected
-            {
-                return false;
-            }
-            if filters.kind > 0
-                && dependency_target_kind_label(row.target_kind) != D_KINDS[filters.kind]
-            {
-                return false;
-            }
-            if filters.resolution > 0
-                && resolution_key(row.resolution) != D_RESOLUTIONS[filters.resolution]
-            {
-                return false;
-            }
-            if !query.is_empty() {
-                let haystack = format!(
-                    "{} {} {} {}",
-                    row.source_workbook,
-                    row.source_sheet.clone().unwrap_or_default(),
-                    row.target_label,
-                    row.sample_cells.join(" "),
-                )
-                .to_lowercase();
-                if !haystack.contains(&query) {
-                    return false;
+            for severity in SEVERITIES {
+                let count = match severity {
+                    Severity::Critical => by_severity.critical,
+                    Severity::High => by_severity.high,
+                    Severity::Medium => by_severity.medium,
+                    Severity::Low => by_severity.low,
+                    Severity::Info => by_severity.info,
+                };
+                let selected = self.finding_filter == Some(severity);
+                if chip(ui, severity_label(severity), count, selected).clicked() {
+                    self.finding_filter = if selected { None } else { Some(severity) };
+                    self.selected_finding = None;
                 }
             }
-            true
-        })
-        .cloned()
-        .collect();
-
-    let descending = filters.descending;
-    rows.sort_by(|a, b| {
-        let ordering = match filters.sort {
-            1 => a.target_label.cmp(&b.target_label),
-            2 => resolution_key(a.resolution).cmp(resolution_key(b.resolution)),
-            3 => a.reference_count.cmp(&b.reference_count),
-            _ => a.source_workbook.cmp(&b.source_workbook),
-        };
-        if descending {
-            ordering.reverse()
-        } else {
-            ordering
-        }
-    });
-    rows
-}
-
-fn present_dependencies(ui: &AppWindow, vm: &Vm) {
-    let app_ui = ui.global::<AppUi>();
-    present_graph(ui, vm);
-
-    app_ui.set_dependency_kind_options(static_strings(&D_KINDS));
-    app_ui.set_dependency_resolution_options(static_strings(&D_RESOLUTIONS));
-    app_ui.set_dependency_sort_options(static_strings(&D_SORTS));
-    let workbook_options = dependency_workbook_options(vm);
-    app_ui.set_dependency_workbook_options(strings(&workbook_options));
-    let filters = &vm.dependencies;
-    app_ui.set_dependency_workbook_index(filters.workbook as i32);
-    app_ui.set_dependency_kind_index(filters.kind as i32);
-    app_ui.set_dependency_resolution_index(filters.resolution as i32);
-    app_ui.set_dependency_sort_index(filters.sort as i32);
-    app_ui.set_dependency_sort_descending(filters.descending);
-    app_ui.set_dependency_sort_direction_label(if filters.descending {
-        "Descending".into()
-    } else {
-        "Ascending".into()
-    });
-    app_ui.set_dependency_has_filters(
-        !filters.query.trim().is_empty()
-            || filters.workbook > 0
-            || filters.kind > 0
-            || filters.resolution > 0,
-    );
-
-    let Some(summary) = &vm.dependency else {
-        app_ui.set_dependency_state("error".into());
-        app_ui.set_dependency_error("The dependency table has not been loaded.".into());
-        app_ui.set_dependency_rows(ModelRc::default());
-        app_ui.set_dependency_has_rows(false);
-        return;
-    };
-
-    app_ui.set_dependency_state("ready".into());
-    let incomplete =
-        summary.truncated || summary.graph_truncated || summary.unclassified_edges_skipped > 0;
-    app_ui.set_dependency_incomplete(incomplete);
-    app_ui.set_dependency_incomplete_message(if summary.graph_truncated {
-        "The stored dependency graph reached the scan's edge limit, so this table is \
-         incomplete."
-            .into()
-    } else if summary.truncated {
-        format!(
-            "The table shows only the first {} rows; further dependencies are not listed.",
-            format_count_usize(summary.max_rows),
-        )
-        .into()
-    } else {
-        format!(
-            "{} stored edges could not be classified and are omitted.",
-            format_count_usize(summary.unclassified_edges_skipped),
-        )
-        .into()
-    });
-
-    let mut summary_line = format!(
-        "{} dependency rows from {} stored formula references.",
-        format_count_usize(summary.rows.len()),
-        format_count_usize(summary.formula_edges_total),
-    );
-    if summary.containment_edges_skipped > 0 {
-        summary_line.push_str(&format!(
-            " {} sheet-containment edges were excluded.",
-            format_count_usize(summary.containment_edges_skipped),
-        ));
-    }
-    app_ui.set_dependency_summary_line(summary_line.into());
-
-    let facts: Vec<ResolutionFactRow> = RESOLUTIONS
-        .iter()
-        .map(|&resolution| ResolutionFactRow {
-            resolution_key: resolution_key(resolution).into(),
-            label: resolution_label(resolution).into(),
-            description: format::resolution_description(resolution).into(),
-        })
-        .collect();
-    app_ui.set_dependency_resolution_facts(ModelRc::new(VecModel::from(facts)));
-
-    let notes: Vec<NoteRow> = summary
-        .coverage
-        .iter()
-        .map(|note| NoteRow {
-            code: note.code.clone().into(),
-            message: note.message.clone().into(),
-        })
-        .collect();
-    app_ui.set_dependency_coverage_notes(ModelRc::new(VecModel::from(notes)));
-
-    let total = summary.rows.len();
-    let rows = filtered_dependency_rows(vm);
-    let shown = rows.len();
-    app_ui.set_dependency_has_rows(total > 0);
-    app_ui.set_dependency_count_line(
-        format!(
-            "Showing {} of {} dependency rows",
-            format_count_usize(shown),
-            format_count_usize(total),
-        )
-        .into(),
-    );
-    app_ui.set_dependency_filtered_empty(shown == 0 && total > 0);
-
-    let ui_rows: Vec<DependencyRow> = rows
-        .into_iter()
-        .enumerate()
-        .map(|(index, row)| DependencyRow {
-            row_key: format!("d{index}").into(),
-            source_workbook: row.source_workbook.into(),
-            source_sheet: row
-                .source_sheet
-                .clone()
-                .unwrap_or_else(|| "(workbook level)".to_string())
-                .into(),
-            target_kind: dependency_target_kind_label(row.target_kind).into(),
-            target_label: row.target_label.into(),
-            resolution_key: resolution_key(row.resolution).into(),
-            resolution_label: resolution_label(row.resolution).into(),
-            references: format_count_usize(row.reference_count).into(),
-            sample_cells: if row.sample_cells.is_empty() {
-                "Not sampled".into()
-            } else {
-                row.sample_cells.join(", ").into()
-            },
-            sample_cells_empty: false,
-            source_sheet_empty: false,
-        })
-        .collect();
-    app_ui.set_dependency_rows(ModelRc::new(VecModel::from(ui_rows)));
-}
-
-/// Fill the bounded graph overview from the stored report graph.
-fn present_graph(ui: &AppWindow, vm: &Vm) {
-    let app_ui = ui.global::<AppUi>();
-    if !app_ui.get_graph_visible() {
-        return;
-    }
-    let Some(report) = &vm.report else {
-        app_ui.set_graph_nodes(slint::ModelRc::default());
-        app_ui.set_graph_edges(slint::ModelRc::default());
-        app_ui.set_graph_note("".into());
-        return;
-    };
-    let laid: LaidGraph = layout_graph(&report.graph);
-    let nodes: Vec<GraphNodeVis> = laid
-        .nodes
-        .iter()
-        .map(|placed| GraphNodeVis {
-            key: placed.key.clone().into(),
-            label: placed.label.clone().into(),
-            kind: placed.kind.clone().into(),
-            x: placed.x,
-            y: placed.y,
-        })
-        .collect();
-    let edges: Vec<GraphEdgeVis> = laid
-        .edges
-        .iter()
-        .map(|placed| GraphEdgeVis {
-            commands: placed.commands.clone().into(),
-            resolution: placed.resolution.clone().into(),
-        })
-        .collect();
-    app_ui.set_graph_nodes(ModelRc::new(VecModel::from(nodes)));
-    app_ui.set_graph_edges(ModelRc::new(VecModel::from(edges)));
-    let mut notes = Vec::new();
-    if laid.nodes_truncated {
-        notes.push(format!(
-            "{} of {} nodes placed",
-            laid.nodes.len(),
-            report.graph.nodes.len()
-        ));
-    }
-    if laid.edges_truncated {
-        notes.push(format!(
-            "{} of {} edges drawn",
-            laid.edges.len(),
-            report.graph.edges.len()
-        ));
-    }
-    if report.graph.truncated {
-        notes.push("the stored graph itself hit the scan edge limit".to_string());
-    }
-    app_ui.set_graph_note(if notes.is_empty() {
-        "".into()
-    } else {
-        format!("Bounded layout: {}.", notes.join("; ")).into()
-    });
-}
-
-fn present_settings(ui: &AppWindow, vm: &Vm) {
-    let app_ui = ui.global::<AppUi>();
-    let info = vm.state.app_info();
-
-    app_ui.set_settings_db_path(info.database_path.clone().into());
-    app_ui.set_settings_db_size(format_bytes(info.database_size_bytes).into());
-    app_ui.set_settings_app_version(info.version.to_string().into());
-
-    let limits = &info.limits;
-    let facts = vec![
-        FactRow {
-            label: "Workbooks per scan".into(),
-            value: format_count_usize(limits.max_files).into(),
-        },
-        FactRow {
-            label: "Bytes per workbook file".into(),
-            value: format_bytes(Some(limits.max_file_bytes)).into(),
-        },
-        FactRow {
-            label: "Folder depth".into(),
-            value: format_count_usize(limits.max_depth).into(),
-        },
-        FactRow {
-            label: "Directory entries per scan".into(),
-            value: format_count_usize(limits.max_entries).into(),
-        },
-        FactRow {
-            label: "Graph edges per scan".into(),
-            value: format_count_usize(limits.max_graph_edges).into(),
-        },
-        FactRow {
-            label: "VBA project bytes verified".into(),
-            value: format_bytes(Some(limits.max_vba_project_bytes)).into(),
-        },
-    ];
-    app_ui.set_settings_limits_facts(ModelRc::new(VecModel::from(facts)));
-
-    let selected = vm.selected.as_ref();
-    app_ui.set_settings_has_project(selected.is_some());
-    if let Some(project) = selected {
-        app_ui.set_settings_project_name(project.name.clone().into());
-        app_ui.set_settings_project_path(project.root_path.clone().into());
-        app_ui.set_settings_project_latest(
-            match project.latest_run.as_ref() {
-                Some(run) => format!(
-                    "{} ({})",
-                    format_timestamp(run.finished_at.or(Some(run.started_at))),
-                    scan_status_label(run.status),
-                ),
-                None => "Not scanned yet".to_string(),
-            }
-            .into(),
+        });
+        ui.add_space(4.0);
+        let search = ui.add(
+            egui::TextEdit::singleline(&mut self.finding_search)
+                .desired_width(280.0)
+                .hint_text("Filter rule, category, or text"),
         );
+        if search.changed() {
+            self.selected_finding = None;
+        }
+        ui.add_space(4.0);
+
+        if report.findings.is_empty() {
+            ui.label(
+                egui::RichText::new("No findings were recorded for this scan.").color(TEXT_DIM),
+            );
+            return;
+        }
+
+        let search_lower = self.finding_search.trim().to_lowercase();
+        let indices: Vec<usize> = report
+            .findings
+            .iter()
+            .enumerate()
+            .filter(|(_, finding)| {
+                let severity_ok = self.finding_filter.is_none_or(|f| finding.severity == f);
+                let text = format!(
+                    "{} {} {} {}",
+                    finding.rule_id,
+                    category_label(finding.category),
+                    format_location(finding.location.as_ref()),
+                    finding.explanation
+                )
+                .to_lowercase();
+                severity_ok && (search_lower.is_empty() || text.contains(&search_lower))
+            })
+            .map(|(index, _)| index)
+            .collect();
+
+        card(ui, egui::Margin::symmetric(10, 8), |ui| {
+            ui.set_width(ui.available_width());
+            let width = ui.available_width();
+            let (sev_w, rule_w, cat_w, loc_w) = (92.0, 150.0, 104.0, 230.0);
+            let exp_w = width - sev_w - rule_w - cat_w - loc_w - 20.0;
+            table_header(
+                ui,
+                width,
+                &[
+                    ("Severity", sev_w),
+                    ("Rule", rule_w),
+                    ("Category", cat_w),
+                    ("Location", loc_w),
+                    ("Explanation", exp_w),
+                ],
+            );
+            egui::ScrollArea::vertical()
+                .auto_shrink(false)
+                .id_salt("findings-rows")
+                .show_rows(ui, 22.0, indices.len(), |ui, range| {
+                    for row_index in range {
+                        let index = indices[row_index];
+                        let finding = &report.findings[index];
+                        let selected = self.selected_finding == Some(row_index);
+                        let row = ui.allocate_rect(
+                            egui::Rect::from_min_size(
+                                ui.cursor().left_top(),
+                                egui::vec2(width - 20.0, 22.0),
+                            ),
+                            egui::Sense::click(),
+                        );
+                        let rect = row.rect;
+                        let bg = if selected {
+                            ACCENT_SOFT
+                        } else if row.hovered() {
+                            BG_HOVER
+                        } else {
+                            egui::Color32::TRANSPARENT
+                        };
+                        if bg != egui::Color32::TRANSPARENT {
+                            ui.painter().rect_filled(rect, 4, bg);
+                        }
+                        let painter = ui.painter();
+                        let cy = rect.center().y;
+                        let mut x = rect.left() + 10.0;
+                        painter.circle_filled(
+                            egui::pos2(x + 4.0, cy),
+                            4.5,
+                            severity_color(finding.severity),
+                        );
+                        painter.text(
+                            egui::pos2(x + 16.0, cy),
+                            egui::Align2::LEFT_CENTER,
+                            severity_label(finding.severity),
+                            egui::FontId::proportional(12.5),
+                            severity_color(finding.severity),
+                        );
+                        x += sev_w;
+                        painter.text(
+                            egui::pos2(x, cy),
+                            egui::Align2::LEFT_CENTER,
+                            &finding.rule_id,
+                            egui::FontId::proportional(12.5),
+                            TEXT,
+                        );
+                        x += rule_w;
+                        painter.text(
+                            egui::pos2(x, cy),
+                            egui::Align2::LEFT_CENTER,
+                            category_label(finding.category),
+                            egui::FontId::proportional(12.5),
+                            TEXT_DIM,
+                        );
+                        x += cat_w;
+                        let loc_rect = egui::Rect::from_min_size(
+                            egui::pos2(x, rect.top()),
+                            egui::vec2(loc_w - 8.0, rect.height()),
+                        );
+                        painter.text(
+                            egui::pos2(x, cy),
+                            egui::Align2::LEFT_CENTER,
+                            format_location(finding.location.as_ref()),
+                            egui::FontId::proportional(12.5),
+                            TEXT_DIM,
+                        );
+                        x += loc_w;
+                        let painter = ui.painter_at(egui::Rect::from_min_max(
+                            egui::pos2(x, rect.top()),
+                            egui::pos2(rect.right(), rect.bottom()),
+                        ));
+                        painter.text(
+                            egui::pos2(x, cy),
+                            egui::Align2::LEFT_CENTER,
+                            &finding.explanation,
+                            egui::FontId::proportional(12.5),
+                            TEXT,
+                        );
+                        let _ = loc_rect;
+                        painter.line_segment(
+                            [
+                                egui::pos2(rect.left(), rect.bottom()),
+                                egui::pos2(rect.right(), rect.bottom()),
+                            ],
+                            stroke(1.0, STROKE),
+                        );
+                        if row.clicked() {
+                            self.selected_finding = if selected { None } else { Some(row_index) };
+                        }
+                    }
+                });
+            if indices.is_empty() {
+                ui.label(
+                    egui::RichText::new("No findings match the filter.")
+                        .small()
+                        .color(TEXT_DIM),
+                );
+            }
+        });
+
+        if let Some(row_index) = self.selected_finding
+            && let Some(&index) = indices.get(row_index)
+            && let Some(finding) = report.findings.get(index)
+        {
+            ui.add_space(8.0);
+            egui::Frame::new()
+                .fill(BG_CARD)
+                .stroke(stroke(1.0, ACCENT_BORDER))
+                .corner_radius(8)
+                .inner_margin(egui::Margin::same(12))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            egui::RichText::new(&finding.rule_id)
+                                .strong()
+                                .size(13.5)
+                                .color(TEXT),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if button(ui, "Close", Btn::Quiet).clicked() {
+                                self.selected_finding = None;
+                            }
+                        });
+                    });
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "{} · {} · {}",
+                            severity_label(finding.severity),
+                            category_label(finding.category),
+                            confidence_label(finding.confidence)
+                        ))
+                        .small()
+                        .color(severity_color(finding.severity)),
+                    );
+                    ui.label(
+                        egui::RichText::new(format_location(finding.location.as_ref()))
+                            .small()
+                            .monospace()
+                            .color(TEXT_SOFT),
+                    );
+                    ui.add_space(2.0);
+                    detail_line(ui, "Evidence", &finding.evidence);
+                    detail_line(ui, "Explanation", &finding.explanation);
+                    detail_line(ui, "Why it matters", &finding.why_it_matters);
+                    detail_line(ui, "Recommendation", &finding.recommendation);
+                    if !finding.limitations.is_empty() {
+                        detail_line(ui, "Limitations", &finding.limitations.join("; "));
+                    }
+                });
+        }
     }
-    let scanning = selected.is_some_and(|project| vm.is_scanning(project.id));
-    app_ui.set_settings_has_active_scan(scanning);
-    app_ui.set_settings_delete_enabled(selected.is_some() && !scanning);
+
+    // Dependencies -------------------------------------------------------------
+
+    fn draw_dependencies(&mut self, ui: &mut egui::Ui) {
+        page_header(ui, "Dependencies", |_ui| {});
+        if !self.report_gate(ui) {
+            return;
+        }
+        let Some(summary) = self.dependency.clone() else {
+            ui.label(
+                egui::RichText::new("No dependency table is available for this report.")
+                    .color(TEXT_DIM),
+            );
+            return;
+        };
+
+        ui.horizontal(|ui| {
+            if chip(ui, "All", summary.rows.len(), self.dep_filter.is_none()).clicked() {
+                self.dep_filter = None;
+            }
+            for resolution in [
+                Resolution::Resolved,
+                Resolution::Ambiguous,
+                Resolution::Unresolved,
+            ] {
+                let count = summary
+                    .rows
+                    .iter()
+                    .filter(|row| row.resolution == resolution)
+                    .count();
+                let selected = self.dep_filter == Some(resolution);
+                if chip(ui, resolution_label(resolution), count, selected).clicked() {
+                    self.dep_filter = if selected { None } else { Some(resolution) };
+                }
+            }
+        });
+        ui.add_space(4.0);
+        ui.label(
+            egui::RichText::new(format!(
+                "{} rows · {} formula-reference edges{}{}",
+                format_count_usize(summary.rows.len()),
+                format_count_usize(summary.formula_edges_total),
+                if summary.truncated {
+                    " · table truncated"
+                } else {
+                    ""
+                },
+                if summary.graph_truncated {
+                    " · graph truncated"
+                } else {
+                    ""
+                },
+            ))
+            .small()
+            .color(TEXT_DIM),
+        );
+        ui.add_space(4.0);
+
+        let shown: Vec<&_> = summary
+            .rows
+            .iter()
+            .filter(|row| self.dep_filter.is_none_or(|f| row.resolution == f))
+            .collect();
+
+        card(ui, egui::Margin::symmetric(10, 8), |ui| {
+            ui.set_width(ui.available_width());
+            let width = ui.available_width();
+            let (src_w, sheet_w, kind_w, res_w, refs_w) = (160.0, 100.0, 110.0, 100.0, 44.0);
+            let target_w = width - src_w - sheet_w - kind_w - res_w - refs_w - 20.0;
+            table_header(
+                ui,
+                width,
+                &[
+                    ("Source workbook", src_w),
+                    ("Source sheet", sheet_w),
+                    ("Target kind", kind_w),
+                    ("Target", target_w),
+                    ("Resolution", res_w),
+                    ("Refs", refs_w),
+                ],
+            );
+            egui::ScrollArea::vertical()
+                .auto_shrink(false)
+                .id_salt("dependencies-rows")
+                .show_rows(ui, 22.0, shown.len(), |ui, range| {
+                    for index in range {
+                        let row = shown[index];
+                        let (rect, _) = ui.allocate_exact_size(
+                            egui::vec2(width - 20.0, 22.0),
+                            egui::Sense::hover(),
+                        );
+                        let painter = ui.painter();
+                        let cy = rect.center().y;
+                        let mut x = rect.left() + 10.0;
+                        for (value, w, color) in [
+                            (row.source_workbook.clone(), src_w, TEXT),
+                            (
+                                row.source_sheet.clone().unwrap_or_else(|| "-".to_string()),
+                                sheet_w,
+                                TEXT_DIM,
+                            ),
+                            (
+                                dependency_target_kind_label(row.target_kind).to_string(),
+                                kind_w,
+                                TEXT_DIM,
+                            ),
+                            (row.target_label.clone(), target_w, TEXT),
+                        ] {
+                            painter.text(
+                                egui::pos2(x, cy),
+                                egui::Align2::LEFT_CENTER,
+                                value,
+                                egui::FontId::proportional(12.5),
+                                color,
+                            );
+                            x += w;
+                        }
+                        painter.circle_filled(
+                            egui::pos2(x + 4.0, cy),
+                            4.0,
+                            resolution_color(row.resolution),
+                        );
+                        painter.text(
+                            egui::pos2(x + 14.0, cy),
+                            egui::Align2::LEFT_CENTER,
+                            resolution_label(row.resolution),
+                            egui::FontId::proportional(12.5),
+                            resolution_color(row.resolution),
+                        );
+                        x += res_w;
+                        painter.text(
+                            egui::pos2(x, cy),
+                            egui::Align2::LEFT_CENTER,
+                            format_count_usize(row.reference_count),
+                            egui::FontId::proportional(12.5),
+                            TEXT,
+                        );
+                        painter.line_segment(
+                            [
+                                egui::pos2(rect.left(), rect.bottom()),
+                                egui::pos2(rect.right(), rect.bottom()),
+                            ],
+                            stroke(1.0, STROKE),
+                        );
+                    }
+                });
+            if shown.is_empty() {
+                ui.label(
+                    egui::RichText::new("No rows match the filter.")
+                        .small()
+                        .color(TEXT_DIM),
+                );
+            }
+        });
+    }
+
+    // Settings ---------------------------------------------------------------
+
+    fn draw_settings(&mut self, ui: &mut egui::Ui) {
+        page_header(ui, "Settings", |_ui| {});
+
+        let info = self.state.app_info();
+        card(ui, egui::Margin::same(12), |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(egui::RichText::new("Storage").strong().size(13.5));
+            ui.add_space(4.0);
+            egui::Grid::new("settings-storage")
+                .num_columns(2)
+                .spacing([24.0, 4.0])
+                .show(ui, |ui| {
+                    metric(ui, "Version", info.version);
+                    metric(ui, "Database size", &format_bytes(info.database_size_bytes));
+                    metric(
+                        ui,
+                        "Status",
+                        if info.database_ready {
+                            "Ready (encrypted, local only)"
+                        } else {
+                            info.database_error.as_deref().unwrap_or("Unavailable")
+                        },
+                    );
+                    ui.label(egui::RichText::new("Database").small().color(TEXT_DIM));
+                    ui.label(
+                        egui::RichText::new(&info.database_path)
+                            .size(12.5)
+                            .monospace()
+                            .color(TEXT),
+                    );
+                    ui.end_row();
+                });
+            if let Some(error) = &info.database_error {
+                ui.label(egui::RichText::new(error).color(DANGER));
+            }
+        });
+        ui.add_space(10.0);
+
+        card(ui, egui::Margin::same(12), |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(egui::RichText::new("Privacy").strong().size(13.5));
+            ui.add_space(4.0);
+            for line in [
+                "Reads workbook structure only: raw formulas, cell values, and VBA are never stored or displayed.",
+                "Project names, paths, and results stay in the local encrypted database.",
+                "No network connections. Nothing leaves this machine.",
+            ] {
+                ui.horizontal_top(|ui| {
+                    ui.painter().circle_filled(
+                        egui::pos2(ui.cursor().left() + 3.0, ui.cursor().top() + 8.0),
+                        2.5,
+                        TEXT_SOFT,
+                    );
+                    ui.add_space(10.0);
+                    ui.label(egui::RichText::new(line).size(12.5).color(TEXT_DIM));
+                });
+            }
+            ui.add_space(4.0);
+            ui.label(
+                egui::RichText::new(limits_sentence(&info))
+                    .small()
+                    .color(TEXT_SOFT),
+            );
+        });
+        ui.add_space(10.0);
+
+        egui::Frame::new()
+            .fill(DANGER_BG)
+            .stroke(stroke(1.0, DANGER))
+            .corner_radius(8)
+            .inner_margin(egui::Margin::same(12))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(
+                    egui::RichText::new("Danger zone")
+                        .strong()
+                        .size(13.5)
+                        .color(DANGER_TEXT),
+                );
+                ui.add_space(2.0);
+                match &self.selected {
+                    Some(project) => {
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "Delete {} and its stored scan history. Workbook files on disk are not touched.",
+                                project.name
+                            ))
+                            .small()
+                            .color(TEXT_DIM),
+                        );
+                        ui.add_space(4.0);
+                        if button(ui, "Delete project", Btn::Danger).clicked() {
+                            self.delete_target = Some(project.clone());
+                            self.delete_error = None;
+                        }
+                    }
+                    None => {
+                        ui.label(
+                            egui::RichText::new("Open a project to delete it here.")
+                                .small()
+                                .color(TEXT_DIM),
+                        );
+                    }
+                }
+            });
+    }
+
+    // Modals + toasts -----------------------------------------------------------
+
+    fn draw_delete_modal(&mut self, ctx: &egui::Context) {
+        let Some(target) = self.delete_target.clone() else {
+            return;
+        };
+        #[derive(PartialEq)]
+        enum Action {
+            None,
+            Cancel,
+            Confirm,
+        }
+        let mut action = Action::None;
+        let response = egui::Modal::new(egui::Id::new("delete-project-modal"))
+            .backdrop_color(egui::Color32::from_black_alpha(190))
+            .show(ctx, |ui| {
+                ui.set_width(380.0);
+                ui.label(
+                    egui::RichText::new("Delete project")
+                        .strong()
+                        .size(16.0)
+                        .color(TEXT),
+                );
+                ui.add_space(4.0);
+                ui.label(
+                    egui::RichText::new(format!(
+                        "Delete {} and its stored scan history?",
+                        target.name
+                    ))
+                    .size(13.0),
+                );
+                ui.label(
+                    egui::RichText::new(
+                        "The workbook files on disk are not touched. This cannot be undone.",
+                    )
+                    .small()
+                    .color(TEXT_DIM),
+                );
+                if let Some(error) = &self.delete_error {
+                    ui.label(egui::RichText::new(error).color(DANGER));
+                }
+                ui.add_space(10.0);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if button(ui, "Delete project", Btn::Danger).clicked() {
+                        action = Action::Confirm;
+                    }
+                    ui.add_space(8.0);
+                    if button(ui, "Cancel", Btn::Secondary).clicked() {
+                        action = Action::Cancel;
+                    }
+                });
+            });
+        if action == Action::Confirm {
+            self.confirm_delete();
+        }
+        if action != Action::None || response.should_close() {
+            self.delete_target = None;
+            self.delete_error = None;
+        }
+    }
+
+    fn draw_toasts(&mut self, ctx: &egui::Context) {
+        let now = now();
+        self.toasts
+            .retain(|toast| now.duration_since(toast.born) < TOAST_LIFETIME);
+        if self.toasts.is_empty() {
+            return;
+        }
+        let mut dismissed: Option<usize> = None;
+        egui::Area::new(egui::Id::new("toasts"))
+            .anchor(egui::Align2::CENTER_TOP, [0.0, 12.0])
+            .order(egui::Order::Foreground)
+            .movable(false)
+            .show(ctx, |ui| {
+                for (index, toast) in self.toasts.iter().enumerate() {
+                    let tone_color = match toast.tone {
+                        Tone::Ok => ACCENT,
+                        Tone::Error => DANGER,
+                    };
+                    let response = egui::Frame::new()
+                        .fill(BG_CARD)
+                        .stroke(stroke(1.0, tone_color))
+                        .corner_radius(8)
+                        .inner_margin(egui::Margin::symmetric(12, 8))
+                        .shadow(egui::Shadow::NONE)
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.painter().circle_filled(
+                                    ui.cursor().left_top() + egui::vec2(6.0, 10.0),
+                                    4.0,
+                                    tone_color,
+                                );
+                                ui.add_space(10.0);
+                                ui.label(
+                                    egui::RichText::new(&toast.message).size(12.5).color(TEXT),
+                                );
+                            })
+                        })
+                        .response
+                        .interact(egui::Sense::click());
+                    if response.clicked() {
+                        dismissed = Some(index);
+                    }
+                    ui.add_space(6.0);
+                }
+            });
+        if let Some(index) = dismissed {
+            self.toasts.remove(index);
+        }
+    }
+}
+
+// Small drawing helpers ------------------------------------------------------
+
+fn metric(ui: &mut egui::Ui, label: &str, value: &str) {
+    ui.label(egui::RichText::new(label).small().color(TEXT_DIM));
+    ui.label(egui::RichText::new(value).size(12.5).color(TEXT));
+    ui.end_row();
+}
+
+/// Column captions painted at the same x offsets as the rows below them.
+fn table_header(ui: &mut egui::Ui, width: f32, columns: &[(&str, f32)]) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width - 20.0, 20.0), egui::Sense::hover());
+    let painter = ui.painter();
+    let mut x = rect.left() + 10.0;
+    for (label, w) in columns {
+        if *w <= 0.0 {
+            continue;
+        }
+        painter.text(
+            egui::pos2(x, rect.center().y),
+            egui::Align2::LEFT_CENTER,
+            *label,
+            egui::FontId::proportional(11.0),
+            TEXT_DIM,
+        );
+        x += w;
+    }
+    painter.line_segment(
+        [
+            egui::pos2(rect.left(), rect.bottom()),
+            egui::pos2(rect.right(), rect.bottom()),
+        ],
+        stroke(1.0, STROKE_STRONG),
+    );
+}
+
+fn project_meta(project: &ProjectSummary) -> String {
+    match project.latest_run.as_ref() {
+        Some(run) => {
+            let totals = run.totals.as_ref();
+            format!(
+                "{} · {} · {} workbooks · {} findings",
+                scan_status_label(run.status),
+                format_timestamp(run.finished_at.or(Some(run.started_at))),
+                totals
+                    .map(|totals| format_count_usize(totals.candidate_files))
+                    .unwrap_or_else(|| "-".to_string()),
+                totals
+                    .map(|totals| format_count_usize(totals.findings_total))
+                    .unwrap_or_else(|| "-".to_string()),
+            )
+        }
+        None => "Not scanned yet".to_string(),
+    }
+}
+
+fn limits_sentence(info: &gridloom_app::AppInfo) -> String {
+    let limits = &info.limits;
+    format!(
+        "Scans read at most {} workbooks ({} per file), walk {} folder levels and {} directory entries, and cap the dependency graph at {} edges.",
+        format_count_usize(limits.max_files),
+        format_bytes(Some(limits.max_file_bytes)),
+        format_count_usize(limits.max_depth),
+        format_count_usize(limits.max_entries),
+        format_count_usize(limits.max_graph_edges),
+    )
+}
+
+fn main() -> eframe::Result<()> {
+    let events = Arc::new(EventQueue::default());
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_title("GridLoom")
+        .with_inner_size([1180.0, 780.0])
+        .with_min_inner_size([860.0, 560.0]);
+    if let Some(icon) = app_icon() {
+        viewport = viewport.with_icon(icon);
+    }
+    let options = eframe::NativeOptions {
+        viewport,
+        ..Default::default()
+    };
+    eframe::run_native("GridLoom", options, {
+        let events = events.clone();
+        Box::new(move |cc| {
+            apply_theme(&cc.egui_ctx);
+            events.set_context(cc.egui_ctx.clone());
+            let mut app = GridLoomApp::new(initialize_default(), events);
+            if app.database_ready()
+                && let Err(message) = app.refresh_projects()
+            {
+                app.push_toast(message, Tone::Error);
+            }
+            Ok(Box::new(app))
+        })
+    })
 }

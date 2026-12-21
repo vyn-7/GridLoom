@@ -56,6 +56,12 @@ This file records substantial AI assistance on GridLoom for CS50x disclosure and
 - **Verification claimed only from actual runs:** the build, formatting, automated tests, desktop launch, and click-through captures recorded in the session handoff. Linux was the only runtime platform available; reduced-motion reporting by the Linux winit backend is an upstream limitation.
 - **Student responsibility:** review every AI-generated file, be able to explain the architecture, privacy boundaries, and UI state flow, and modify the implementation as needed for the final submission.
 
+### 2026-12-20: egui port and design alignment
+
+- **AI-produced (agent session 1):** replaced the Slint shell with an eframe/egui 0.33 desktop app wired to the same `gridloom-app` layer; deleted the Slint UI files, build script, and dependency graph view. This port dropped the setup wizard, Guide dialog, and CSV export surface from the shell.
+- **AI-produced (agent session 2):** new workbook-file app mark (`assets/icon.svg` plus `assets/icon.png`, window icon from the PNG); realigned the shell with `DESIGN.md`: fixed light paper theme with navy rail and workbook-green accent, compact density (28px controls, 22px table rows), working path, severity, and resolution filters, aligned table headers and rows, shortened copy, and removal of an em dash from UI text; documentation updated to describe the egui build.
+- **Recorded verification:** `cargo fmt`, `cargo clippy`, workspace tests, a desktop launch on Linux, and per-view screenshots with a scripted mouse/keyboard click-through of the controls named in the delivery notes.
+
 ## What the student should be able to explain
 
 - Why workbook bytes are treated as untrusted and how the parser caps and isolation work.
@@ -63,5 +69,5 @@ This file records substantial AI assistance on GridLoom for CS50x disclosure and
 - What data is stored versus excluded, and the SQLCipher key-file limitation.
 - How scan progress, cancellation, partial results, and error states are derived from real events.
 - How findings, confidence levels, limitations, and dependency resolutions avoid overclaiming certainty.
-- How the Slint UI boundary separates display values in `AppUi` from actions in `UiActions`, and how Rust validates and presents every state.
+- How the egui UI boundary keeps all validation in Rust: the shell renders display-ready state and calls typed `AppState` methods, and never validates paths or authorizes actions itself.
 - Which parts of the code were AI-assisted and how they were tested or changed.
