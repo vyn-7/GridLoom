@@ -190,16 +190,16 @@ enum View {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum IconKind {
     Projects,
-    Overview,
     Workbooks,
     Findings,
     Dependencies,
     Settings,
 }
 
-const NAV_ITEMS: [(View, IconKind, &str); 6] = [
+/// Tabs in top-bar order. The Overview is deliberately not a tab: it opens
+/// with its project, which keeps the flow linear (open a project, see it).
+const NAV_ITEMS: [(View, IconKind, &str); 5] = [
     (View::Projects, IconKind::Projects, "Projects"),
-    (View::Overview, IconKind::Overview, "Overview"),
     (View::Workbooks, IconKind::Workbooks, "Workbooks"),
     (View::Findings, IconKind::Findings, "Findings"),
     (View::Dependencies, IconKind::Dependencies, "Dependencies"),
@@ -228,11 +228,6 @@ fn draw_icon(painter: &egui::Painter, rect: egui::Rect, kind: IconKind, color: e
                 1.0 * u,
                 color,
             );
-        }
-        IconKind::Overview => {
-            painter.circle_stroke(c, 6.0 * u, stroke);
-            painter.line_segment([c, c + egui::vec2(3.2 * u, -3.2 * u)], stroke);
-            painter.circle_filled(c, 1.3 * u, color);
         }
         IconKind::Workbooks => {
             let r = egui::Rect::from_center_size(c, egui::vec2(10.0 * u, 12.0 * u));
@@ -424,6 +419,7 @@ struct GridLoomApp {
     guide_page: Option<usize>,
     flow_started: Instant,
     tour_until: Option<Instant>,
+    welcome_done: bool,
 }
 
 impl GridLoomApp {
@@ -455,6 +451,7 @@ impl GridLoomApp {
             guide_page: None,
             flow_started: Instant::now(),
             tour_until: None,
+            welcome_done: false,
         }
     }
 
@@ -573,6 +570,9 @@ impl GridLoomApp {
                 let id = summary.id;
                 self.open_project(id);
                 self.push_toast("Project created", Tone::Ok);
+                if self.guide_page == Some(1) {
+                    self.guide_page = Some(2);
+                }
             }
             Err(error) => self.form_error = Some(error.message),
         }
@@ -721,21 +721,23 @@ impl eframe::App for GridLoomApp {
             None
         } else {
             ctx.input(|i| {
-                for (index, (view, _, _)) in NAV_ITEMS.into_iter().enumerate() {
+                let visible: Vec<View> = NAV_ITEMS
+                    .into_iter()
+                    .filter(|(view, _, _)| {
+                        matches!(view, View::Projects | View::Settings) || self.selected.is_some()
+                    })
+                    .map(|(view, _, _)| view)
+                    .collect();
+                for (index, view) in visible.iter().enumerate() {
                     let key = match index {
                         0 => egui::Key::Num1,
                         1 => egui::Key::Num2,
                         2 => egui::Key::Num3,
                         3 => egui::Key::Num4,
-                        4 => egui::Key::Num5,
-                        _ => egui::Key::Num6,
+                        _ => egui::Key::Num5,
                     };
-                    let blocked = matches!(
-                        view,
-                        View::Overview | View::Workbooks | View::Findings | View::Dependencies
-                    ) && self.selected.is_none();
-                    if i.key_pressed(key) && !blocked {
-                        return Some(view);
+                    if i.key_pressed(key) {
+                        return Some(*view);
                     }
                 }
                 None
@@ -766,6 +768,15 @@ impl eframe::App for GridLoomApp {
             }
         }
 
+        if !self.welcome_done && self.projects.is_empty() {
+            self.draw_welcome(ctx);
+            self.draw_delete_modal(ctx);
+            self.draw_about_modal(ctx);
+            self.draw_guide_card(ctx);
+            self.draw_toasts(ctx);
+            return;
+        }
+
         egui::TopBottomPanel::top("topbar")
             .exact_height(46.0)
             .frame(
@@ -792,7 +803,7 @@ impl eframe::App for GridLoomApp {
 
         self.draw_delete_modal(ctx);
         self.draw_about_modal(ctx);
-        self.draw_guide_modal(ctx);
+        self.draw_guide_card(ctx);
         self.draw_toasts(ctx);
 
         // Keep animating/toasting until the next deadline without busy redraw.
@@ -847,6 +858,7 @@ impl GridLoomApp {
                 .as_ref()
                 .map(|report| report.files.len() + report.unsupported_files.len());
             let mut projects_tab = egui::Rect::NOTHING;
+            let mut findings_tab = egui::Rect::NOTHING;
             for (view, icon, label) in NAV_ITEMS.into_iter() {
                 let count = match view {
                     View::Findings => findings_count,
@@ -868,10 +880,25 @@ impl GridLoomApp {
                 if view == View::Projects {
                     projects_tab = tab_rect;
                 }
+                if view == View::Findings {
+                    findings_tab = tab_rect;
+                }
                 if clicked {
                     self.view = view;
+                    if self.guide_page == Some(0) && view == View::Projects {
+                        self.guide_page = Some(1);
+                    } else if self.guide_page == Some(3) && view == View::Findings {
+                        self.guide_page = None;
+                    }
                 }
                 ui.add_space(2.0);
+            }
+            let guide = self.guide_page;
+            let elapsed = now().duration_since(self.flow_started).as_secs_f32();
+            if guide == Some(0) {
+                pulse_ring(ui, projects_tab, "Projects tab", elapsed);
+            } else if guide == Some(3) {
+                pulse_ring(ui, findings_tab, "Findings tab", elapsed);
             }
             // Where-to-click guidance: pulse the Projects tab while no project
             // is open, or while a guided tour step asks for it.
@@ -1277,8 +1304,12 @@ impl GridLoomApp {
         }
 
         page_header(ui, "Projects", |ui| {
-            if button(ui, "New project", Btn::Primary).clicked() {
+            let resp = button(ui, "New project", Btn::Primary);
+            if resp.clicked() {
                 self.open_create_form();
+                if self.guide_page == Some(0) {
+                    self.guide_page = Some(1);
+                }
             }
         });
 
@@ -1399,7 +1430,12 @@ impl GridLoomApp {
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if button(ui, "Create project", Btn::Primary).clicked() {
+                        let create = button(ui, "Create project", Btn::Primary);
+                        if self.guide_page == Some(1) {
+                            let elapsed = now().duration_since(self.flow_started).as_secs_f32();
+                            pulse_ring(ui, create.rect, "Create project button", elapsed);
+                        }
+                        if create.clicked() {
                             self.submit_create();
                         }
                         ui.add_space(8.0);
@@ -1518,6 +1554,13 @@ impl GridLoomApp {
                 );
                 if scan_enabled && scan_button.clicked() {
                     self.start_scan();
+                    if self.guide_page == Some(2) {
+                        self.guide_page = Some(3);
+                    }
+                }
+                if self.guide_page == Some(2) {
+                    let elapsed = now().duration_since(self.flow_started).as_secs_f32();
+                    pulse_ring(ui, scan_button.rect, "Run scan button", elapsed);
                 }
                 ui.add_space(8.0);
                 if button(ui, "Refresh", Btn::Quiet).clicked() {
@@ -3007,64 +3050,67 @@ impl GridLoomApp {
         }
     }
 
-    fn draw_guide_modal(&mut self, ctx: &egui::Context) {
+    /// The guided flow, drawn as a floating card instead of a modal so the
+    /// real UI stays visible and each step's target pulses underneath.
+    fn draw_guide_card(&mut self, ctx: &egui::Context) {
         let Some(page) = self.guide_page else {
             return;
         };
-        const PAGES: [(&str, &str, [&str; 6], &str); 4] = [
+        const STEPS: [(&str, &str, [&str; 6], &str); 4] = [
             (
                 "Open a project",
-                "A project is a folder of workbooks you want to review together.",
+                "A project is a folder of workbooks you review together.",
                 [
-                    "Go to the Projects tab (or press 1).",
+                    "Click the pulsing Projects tab.",
                     "Press the green New project button, top right.",
-                    "Type a name so you recognise it later.",
-                    "Press Choose folder and pick a folder of .xlsx or .xlsm files.",
-                    "Press Create project: the overview opens with your folder path.",
-                    "Scans read the folder read-only; files are never modified.",
+                    "Name it so you recognise it later.",
+                    "Press Choose folder and pick .xlsx or .xlsm files.",
+                    "Press Create project: its overview opens.",
+                    "Scans read the folder read-only; nothing is modified.",
                 ],
                 "Projects tab",
             ),
             (
-                "Run a scan",
-                "The scan walks the folder and builds the report, one file at a time.",
+                "Create the project",
+                "The form is open under this card.",
                 [
-                    "On the overview press the green Run scan button, top right.",
+                    "Type a project name in the Name box.",
+                    "Press Choose folder and pick the folder to review.",
+                    "The chosen folder appears beside the button.",
+                    "Press the green Create project button.",
+                    "The overview opens for the new project.",
+                    "Delete a project from its row; files stay untouched.",
+                ],
+                "Create project button",
+            ),
+            (
+                "Run the first scan",
+                "The scan reads every workbook and builds the report.",
+                [
+                    "Press the green Run scan button, top right.",
+                    "Watch the progress card: stage, count, current file.",
                     "Stages run in order: discover, inspect, finalize, save.",
-                    "The progress card shows the current stage and file.",
-                    "Press Cancel scan to stop; finished work is kept.",
-                    "A partial ribbon appears if some files could not be read.",
-                    "One scan runs at a time per window.",
+                    "Cancel scan stops the run; finished work is kept.",
+                    "A partial ribbon appears if some files cannot be read.",
+                    "Press Refresh after editing workbooks to reload.",
                 ],
                 "Run scan button",
             ),
             (
-                "Read findings",
-                "Findings are structural review hints, not verdicts.",
+                "Read the results",
+                "Findings are structural hints, never verdicts.",
                 [
-                    "Open the Findings tab (or press 4).",
-                    "Severity chips filter the list; the box searches rule and text.",
-                    "Click a row: the detail card opens below with location and advice.",
-                    "Confidence shows how the finding was derived: confirmed means parsed.",
-                    "The severity bar on the overview shows the mix at a glance.",
+                    "The overview tiles are clickable and jump to each view.",
+                    "Open Findings to see every rule that matched.",
+                    "Click a row for location, evidence, and advice.",
+                    "Filter with the severity chips or the search box.",
+                    "Dependencies shows which workbooks reference which.",
                     "A missing finding is not proof that a workbook is safe.",
                 ],
                 "Findings tab",
             ),
-            (
-                "Sharing and safety",
-                "Everything stays on this machine, always.",
-                [
-                    "Results are stored in the local encrypted database.",
-                    "Re-run a scan after changing workbook files; Refresh reloads.",
-                    "Raw cell values and VBA source are never stored or shown.",
-                    "No network access exists anywhere in the app.",
-                    "Deleting a project removes its history, never your files.",
-                    "Dependencies shows which workbooks reference which.",
-                ],
-                "Settings tab",
-            ),
         ];
+        let page = page.min(STEPS.len() - 1);
         #[derive(PartialEq)]
         enum Action {
             None,
@@ -3073,82 +3119,132 @@ impl GridLoomApp {
             Close,
         }
         let mut action = Action::None;
-        let response = egui::Modal::new(egui::Id::new("guide-modal"))
-            .backdrop_color(modal_scrim())
+        egui::Area::new(egui::Id::new("guide-card"))
+            .anchor(egui::Align2::RIGHT_TOP, [-14.0, 64.0])
+            .order(egui::Order::Foreground)
+            .movable(false)
             .show(ctx, |ui| {
-                ui.set_width(440.0);
-                let (title, intro, bullets, where_to) = &PAGES[page.min(PAGES.len() - 1)];
-                ui.label(
-                    egui::RichText::new(format!("Guide · {}", title))
-                        .strong()
-                        .size(13.5)
-                        .color(TEXT),
-                );
-                ui.add_space(2.0);
-                ui.label(egui::RichText::new(*intro).size(11.5).color(TEXT_DIM));
-                ui.add_space(8.0);
-                for (step, bullet) in bullets.iter().enumerate() {
+                card(ui, egui::Margin::same(12), |ui| {
+                    ui.set_width(380.0);
+                    let (title, intro, bullets, where_to) = &STEPS[page];
                     ui.horizontal(|ui| {
-                        ui.painter().circle_filled(
-                            ui.cursor().left_top() + egui::vec2(4.0, 8.0),
-                            2.5,
-                            ACCENT_INK,
+                        ui.label(
+                            egui::RichText::new(format!("Step {} of {}", page + 1, STEPS.len()))
+                                .size(10.5)
+                                .color(ACCENT_INK),
                         );
-                        ui.add_space(11.0);
-                        ui.label(egui::RichText::new(*bullet).size(11.5).color(TEXT));
-                        let _ = step;
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if button(ui, "Close", Btn::Quiet).clicked() {
+                                action = Action::Close;
+                            }
+                        });
                     });
+                    ui.add_space(2.0);
+                    ui.label(egui::RichText::new(*title).strong().size(14.0).color(TEXT));
+                    ui.add_space(2.0);
+                    ui.label(egui::RichText::new(*intro).size(12.0).color(TEXT_DIM));
+                    ui.add_space(6.0);
+                    for bullet in bullets.iter() {
+                        ui.horizontal(|ui| {
+                            ui.painter().circle_filled(
+                                ui.cursor().left_top() + egui::vec2(4.0, 8.0),
+                                2.5,
+                                ACCENT_INK,
+                            );
+                            ui.add_space(11.0);
+                            ui.label(egui::RichText::new(*bullet).size(12.0).color(TEXT));
+                        });
+                        ui.add_space(4.0);
+                    }
                     ui.add_space(4.0);
-                }
-                ui.add_space(6.0);
-                ui.horizontal(|ui| {
                     ui.label(
                         egui::RichText::new(format!("Where to click: {}", where_to))
                             .size(11.0)
                             .color(ACCENT_INK),
                     );
-                    if button(ui, "Show me", Btn::Secondary).clicked() {
-                        self.tour_until = Some(now() + Duration::from_secs(12));
-                        self.view = View::Projects;
-                    }
-                });
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    for (index, _) in PAGES.iter().enumerate() {
-                        ui.painter().circle_filled(
-                            ui.cursor().left_top() + egui::vec2(3.0, 4.0),
-                            3.0,
-                            if index == page { ACCENT } else { STROKE_STRONG },
-                        );
-                        ui.add_space(10.0);
-                    }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if page + 1 >= PAGES.len() {
-                            if button(ui, "Finish", Btn::Primary).clicked() {
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        if page > 0 && button(ui, "Back", Btn::Quiet).clicked() {
+                            action = Action::Prev;
+                        }
+                        if page + 1 >= STEPS.len() {
+                            ui.add_space(8.0);
+                            if button(ui, "Finish tour", Btn::Primary).clicked() {
                                 action = Action::Close;
                             }
-                        } else if button(ui, "Next", Btn::Secondary).clicked() {
+                        } else if button(ui, "Next step", Btn::Secondary).clicked() {
                             action = Action::Next;
-                        }
-                        if page > 0 {
-                            ui.add_space(8.0);
-                            if button(ui, "Back", Btn::Quiet).clicked() {
-                                action = Action::Prev;
-                            }
                         }
                     });
                 });
             });
         match action {
             Action::Next => self.guide_page = Some(page + 1),
-            Action::Close => self.guide_page = None,
-            Action::Prev => self.guide_page = Some(page - 1),
-            Action::None => {
-                if response.should_close() {
-                    self.guide_page = None;
-                }
+            Action::Close => {
+                self.guide_page = None;
+                self.welcome_done = true;
             }
+            Action::Prev => self.guide_page = Some(page - 1),
+            Action::None => {}
         }
+    }
+
+    /// First-launch welcome: choose the guided tour or skip to the projects.
+    fn draw_welcome(&mut self, ctx: &egui::Context) {
+        let t = ctx.animate_value_with_time(egui::Id::new("welcome-in"), 1.0, 0.5);
+        egui::CentralPanel::default()
+            .frame(egui::Frame::new().fill(BG).inner_margin(egui::Margin::same(16)))
+            .show(ctx, |ui| {
+                ui.vertical_centered(|ui| {
+                    ui.add_space(ui.available_height() * 0.18);
+                    let size = 88.0 * (0.6 + 0.4 * t);
+                    let (rect, _) = ui.allocate_exact_size(
+                        egui::vec2(size, size),
+                        egui::Sense::hover(),
+                    );
+                    let r = egui::Rect::from_center_size(rect.center(), egui::vec2(size, size));
+                    let clip = egui::Rect::from_min_max(
+                        egui::pos2(r.left(), r.bottom() - size * (0.08 + 0.92 * t)),
+                        egui::pos2(r.right(), r.bottom()),
+                    );
+                    let p = ui.painter().with_clip_rect(clip);
+                    draw_workbook_mark(&p, r);
+                    ui.add_space(18.0);
+                    ui.label(
+                        egui::RichText::new("Welcome to GridLoom")
+                            .strong()
+                            .size(17.0)
+                            .color(TEXT),
+                    );
+                    ui.add_space(4.0);
+                    ui.label(
+                        egui::RichText::new(
+                            "Review workbook folders without opening Excel. Pick a folder, scan it, read what the structure says.",
+                        )
+                        .size(12.5)
+                        .color(TEXT_DIM),
+                    );
+                    ui.add_space(22.0);
+                    ui.horizontal(|ui| {
+                        ui.add_space((ui.available_width() - 460.0) / 2.0);
+                        if button_sized(ui, "Take the guided tour", Btn::Primary, 190.0).clicked()
+                        {
+                            self.welcome_done = true;
+                            self.guide_page = Some(0);
+                        }
+                        ui.add_space(12.0);
+                        if button_sized(ui, "Skip to projects", Btn::Secondary, 160.0).clicked() {
+                            self.welcome_done = true;
+                        }
+                    });
+                    ui.add_space(10.0);
+                    ui.label(
+                        egui::RichText::new("Scans run locally. Nothing is uploaded.")
+                            .small()
+                            .color(TEXT_DIM),
+                    );
+                });
+            });
     }
 
     fn draw_toasts(&mut self, ctx: &egui::Context) {
