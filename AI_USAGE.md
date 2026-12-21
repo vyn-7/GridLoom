@@ -62,6 +62,12 @@ This file records substantial AI assistance on GridLoom for CS50x disclosure and
 - **AI-produced (agent session 2):** new workbook-file app mark (`assets/icon.svg` plus `assets/icon.png`, window icon from the PNG); realigned the shell with `DESIGN.md`: fixed light paper theme with navy rail and workbook-green accent, compact density (28px controls, 22px table rows), working path, severity, and resolution filters, aligned table headers and rows, shortened copy, and removal of an em dash from UI text; documentation updated to describe the egui build.
 - **Recorded verification:** `cargo fmt`, `cargo clippy`, workspace tests, a desktop launch on Linux, and per-view screenshots with a scripted mouse/keyboard click-through of the controls named in the delivery notes.
 
+### 2026-12-21: dark theme round, loading screen, merged severity bar, About and Guide dialogs
+
+- **AI-produced:** flipped the shell to the fixed dark theme the author requested (dark ink surfaces with workbook-green accents), replaced the five severity rows with one merged proportional bar sized by real counts plus a dot-label-count legend and an explicit zero track, added a startup loading view (animated workbook mark that reveals bottom-up, wordmark, caption, and one indeterminate track for about 1.8 seconds before the shell appears), and added About and four-page Guide dialogs reachable from the rail.
+- **Review fixes during the session:** loading dismissal originally cleared its flag and returned without scheduling a repaint, freezing the window on the loading frame; fixed so the dismissing frame renders the shell. Removed an unused severity-description helper, raised `ink-soft` to `#7C8EA2` after it failed the AA contrast check on the dark surface, and matched the modal scrim to `DESIGN.md`.
+- **Recorded verification:** `cargo fmt`, `cargo clippy` with no warnings, 122 workspace tests passing, a desktop launch on Linux with scripted click-through of the loading-to-shell transition, the merged bar segment proportions, Guide page navigation (Next through Finish), and About open and close.
+
 ## What the student should be able to explain
 
 - Why workbook bytes are treated as untrusted and how the parser caps and isolation work.

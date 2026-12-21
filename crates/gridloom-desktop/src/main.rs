@@ -5,8 +5,8 @@
 //! forward progress through the `EventSink` trait into the egui event loop;
 //! no workbook content is ever executed, and source files are only read.
 //!
-//! Visual system: DESIGN.md. Light paper workspace, deep ink rail, one
-//! workbook-green accent carried by the app mark.
+//! Visual system: DESIGN.md. Dark ink workspace, one workbook-green accent
+//! carried by the app mark.
 //!
 //! AI assistance: see `AI_USAGE.md`.
 
@@ -25,39 +25,45 @@ use gridloom_core::persistence::RunStatus;
 use format::{
     SCAN_STAGES, SEVERITIES, category_label, confidence_label, dependency_target_kind_label,
     file_status_label, format_bytes, format_count_usize, format_location, format_timestamp,
-    resolution_label, scan_stage_index, scan_stage_label, scan_status_label, severity_description,
-    severity_label, source_format_label,
+    resolution_label, scan_stage_index, scan_stage_label, scan_status_label, severity_label,
+    source_format_label,
 };
 
-// DESIGN.md tokens: cool paper workspace, deep ink rail, workbook green accent.
-const BG: egui::Color32 = egui::Color32::from_rgb(0xF1, 0xF4, 0xF7);
-const BG_CARD: egui::Color32 = egui::Color32::from_rgb(0xFF, 0xFF, 0xFF);
-const BG_SUNK: egui::Color32 = egui::Color32::from_rgb(0xE9, 0xEE, 0xF3);
-const BG_HOVER: egui::Color32 = egui::Color32::from_rgb(0xEC, 0xF0, 0xF4);
-const STROKE: egui::Color32 = egui::Color32::from_rgb(0xD6, 0xDF, 0xE8);
-const STROKE_STRONG: egui::Color32 = egui::Color32::from_rgb(0xB8, 0xC5, 0xD3);
-const TEXT: egui::Color32 = egui::Color32::from_rgb(0x13, 0x20, 0x2D);
-const TEXT_DIM: egui::Color32 = egui::Color32::from_rgb(0x4C, 0x5D, 0x6E);
-const TEXT_SOFT: egui::Color32 = egui::Color32::from_rgb(0x5C, 0x6C, 0x7C);
-const ACCENT: egui::Color32 = egui::Color32::from_rgb(0x21, 0x73, 0x46);
-const ACCENT_HOVER: egui::Color32 = egui::Color32::from_rgb(0x1B, 0x5E, 0x3A);
-const ACCENT_SOFT: egui::Color32 = egui::Color32::from_rgb(0xE7, 0xF3, 0xEA);
-const ACCENT_BORDER: egui::Color32 = egui::Color32::from_rgb(0xC6, 0xE0, 0xD2);
-const ACCENT_INK: egui::Color32 = egui::Color32::from_rgb(0x16, 0x4A, 0x2E);
-const RAIL: egui::Color32 = egui::Color32::from_rgb(0x12, 0x20, 0x2F);
-const RAIL_RAISED: egui::Color32 = egui::Color32::from_rgb(0x1B, 0x2E, 0x41);
-const RAIL_ACTIVE: egui::Color32 = egui::Color32::from_rgb(0x23, 0x40, 0x5A);
-const RAIL_TEXT: egui::Color32 = egui::Color32::from_rgb(0xF2, 0xF7, 0xFC);
-const RAIL_MUTED: egui::Color32 = egui::Color32::from_rgb(0xA9, 0xBC, 0xCF);
-const DANGER: egui::Color32 = egui::Color32::from_rgb(0x9E, 0x26, 0x26);
-const DANGER_TEXT: egui::Color32 = egui::Color32::from_rgb(0x7A, 0x15, 0x15);
-const DANGER_BG: egui::Color32 = egui::Color32::from_rgb(0xFB, 0xEA, 0xEA);
-const WARNING_BG: egui::Color32 = egui::Color32::from_rgb(0xFB, 0xF3, 0xD9);
-const FOCUS: egui::Color32 = egui::Color32::from_rgb(0x1F, 0x6F, 0xB2);
+// DESIGN.md tokens: dark ink workspace, workbook green accent (fixed dark default).
+const BG: egui::Color32 = egui::Color32::from_rgb(0x10, 0x14, 0x1A);
+const BG_CARD: egui::Color32 = egui::Color32::from_rgb(0x16, 0x1C, 0x24);
+const BG_SUNK: egui::Color32 = egui::Color32::from_rgb(0x0B, 0x0E, 0x13);
+const BG_HOVER: egui::Color32 = egui::Color32::from_rgb(0x1B, 0x22, 0x2C);
+const STROKE: egui::Color32 = egui::Color32::from_rgb(0x2A, 0x33, 0x40);
+const STROKE_STRONG: egui::Color32 = egui::Color32::from_rgb(0x3B, 0x46, 0x55);
+const TEXT: egui::Color32 = egui::Color32::from_rgb(0xE6, 0xEC, 0xF3);
+const TEXT_DIM: egui::Color32 = egui::Color32::from_rgb(0x8F, 0xA3, 0xB8);
+const TEXT_SOFT: egui::Color32 = egui::Color32::from_rgb(0x7C, 0x8E, 0xA2);
+const ACCENT: egui::Color32 = egui::Color32::from_rgb(0x2E, 0x7D, 0x4F);
+const ACCENT_HOVER: egui::Color32 = egui::Color32::from_rgb(0x26, 0x6A, 0x43);
+const ACCENT_SOFT: egui::Color32 = egui::Color32::from_rgb(0x1B, 0x2B, 0x20);
+const ACCENT_BORDER: egui::Color32 = egui::Color32::from_rgb(0x2E, 0x55, 0x38);
+const ACCENT_INK: egui::Color32 = egui::Color32::from_rgb(0x7C, 0xCF, 0x9B);
+const RAIL: egui::Color32 = egui::Color32::from_rgb(0x0C, 0x0F, 0x14);
+const RAIL_RAISED: egui::Color32 = egui::Color32::from_rgb(0x15, 0x1A, 0x22);
+const RAIL_ACTIVE: egui::Color32 = egui::Color32::from_rgb(0x1F, 0x62, 0x3D);
+const RAIL_TEXT: egui::Color32 = egui::Color32::from_rgb(0xED, 0xF2, 0xF7);
+const RAIL_MUTED: egui::Color32 = egui::Color32::from_rgb(0x8F, 0xA3, 0xB8);
+const DANGER: egui::Color32 = egui::Color32::from_rgb(0xC7, 0x38, 0x40);
+const DANGER_TEXT: egui::Color32 = egui::Color32::from_rgb(0xFF, 0xB3, 0xB6);
+const DANGER_BG: egui::Color32 = egui::Color32::from_rgb(0x2B, 0x14, 0x16);
+const WARNING_TEXT: egui::Color32 = egui::Color32::from_rgb(0xFF, 0xE0, 0x8B);
+const WARNING_BG: egui::Color32 = egui::Color32::from_rgb(0x2B, 0x22, 0x0E);
+const FOCUS: egui::Color32 = egui::Color32::from_rgb(0x6F, 0xBF, 0xE0);
+// Scrim matches DESIGN.md: #0E1622 at 190 alpha over the dark workspace.
+const fn modal_scrim() -> egui::Color32 {
+    egui::Color32::from_rgba_premultiplied(0x0E, 0x16, 0x22, 190)
+}
 
 const NAV_WIDTH: f32 = 200.0;
 const TOAST_LIFETIME: Duration = Duration::from_secs(4);
 const BTN_H: f32 = 28.0;
+const LOADING_MIN: Duration = Duration::from_millis(1800);
 
 fn stroke(width: f32, color: egui::Color32) -> egui::Stroke {
     egui::Stroke::new(width, color)
@@ -79,38 +85,38 @@ fn mix(a: egui::Color32, b: egui::Color32, t: f32) -> egui::Color32 {
 
 fn severity_color(severity: Severity) -> egui::Color32 {
     match severity {
-        Severity::Critical => egui::Color32::from_rgb(0x9E, 0x26, 0x26),
-        Severity::High => egui::Color32::from_rgb(0xB4, 0x47, 0x0B),
-        Severity::Medium => egui::Color32::from_rgb(0x8A, 0x6A, 0x00),
-        Severity::Low => egui::Color32::from_rgb(0x35, 0x61, 0x8F),
+        Severity::Critical => egui::Color32::from_rgb(0xF2, 0x66, 0x6B),
+        Severity::High => egui::Color32::from_rgb(0xF7, 0x8D, 0x3A),
+        Severity::Medium => egui::Color32::from_rgb(0xE3, 0xB3, 0x4D),
+        Severity::Low => egui::Color32::from_rgb(0x7E, 0xB3, 0xE8),
         Severity::Info => TEXT_DIM,
     }
 }
 
 fn file_status_color(status: FileStatus) -> egui::Color32 {
     match status {
-        FileStatus::Parsed => ACCENT,
-        FileStatus::Partial => egui::Color32::from_rgb(0x8A, 0x6A, 0x00),
-        FileStatus::Failed => DANGER,
+        FileStatus::Parsed => ACCENT_INK,
+        FileStatus::Partial => egui::Color32::from_rgb(0xE3, 0xB3, 0x4D),
+        FileStatus::Failed => egui::Color32::from_rgb(0xF2, 0x66, 0x6B),
         FileStatus::Skipped | FileStatus::Unsupported => TEXT_SOFT,
     }
 }
 
 fn run_status_color(status: RunStatus) -> egui::Color32 {
     match status {
-        RunStatus::Running => egui::Color32::from_rgb(0x35, 0x61, 0x8F),
-        RunStatus::Completed => ACCENT,
-        RunStatus::Partial => egui::Color32::from_rgb(0x8A, 0x6A, 0x00),
+        RunStatus::Running => egui::Color32::from_rgb(0x7E, 0xB3, 0xE8),
+        RunStatus::Completed => ACCENT_INK,
+        RunStatus::Partial => egui::Color32::from_rgb(0xE3, 0xB3, 0x4D),
         RunStatus::Cancelled => TEXT_SOFT,
-        RunStatus::Failed => DANGER,
+        RunStatus::Failed => egui::Color32::from_rgb(0xF2, 0x66, 0x6B),
     }
 }
 
 fn resolution_color(resolution: Resolution) -> egui::Color32 {
     match resolution {
-        Resolution::Resolved => ACCENT,
-        Resolution::Ambiguous => egui::Color32::from_rgb(0x8A, 0x6A, 0x00),
-        Resolution::Unresolved => DANGER,
+        Resolution::Resolved => ACCENT_INK,
+        Resolution::Ambiguous => egui::Color32::from_rgb(0xE3, 0xB3, 0x4D),
+        Resolution::Unresolved => egui::Color32::from_rgb(0xF2, 0x66, 0x6B),
     }
 }
 
@@ -356,13 +362,14 @@ fn draw_workbook_mark(painter: &egui::Painter, rect: egui::Rect) {
 fn apply_theme(ctx: &egui::Context) {
     let mut style = (*ctx.style()).clone();
     let v = &mut style.visuals;
-    *v = egui::Visuals::light();
+    *v = egui::Visuals::dark();
+    v.override_text_color = Some(TEXT);
     v.panel_fill = BG;
     v.window_fill = BG_CARD;
     v.extreme_bg_color = BG_SUNK;
     v.faint_bg_color = BG_SUNK;
-    v.selection.bg_fill = ACCENT.gamma_multiply(0.28);
-    v.selection.stroke = stroke(1.0, ACCENT);
+    v.selection.bg_fill = ACCENT.gamma_multiply(0.35);
+    v.selection.stroke = stroke(1.0, ACCENT_INK);
     v.window_stroke = stroke(1.0, STROKE);
     v.widgets.noninteractive.bg_stroke = stroke(1.0, STROKE);
     v.widgets.noninteractive.fg_stroke = stroke(1.0, TEXT_DIM);
@@ -413,6 +420,9 @@ struct GridLoomApp {
     finding_filter: Option<Severity>,
     finding_search: String,
     dep_filter: Option<Resolution>,
+    loading_started: Option<Instant>,
+    show_about: bool,
+    guide_page: Option<usize>,
 }
 
 impl GridLoomApp {
@@ -439,6 +449,9 @@ impl GridLoomApp {
             finding_filter: None,
             finding_search: String::new(),
             dep_filter: None,
+            loading_started: Some(Instant::now()),
+            show_about: false,
+            guide_page: None,
         }
     }
 
@@ -695,6 +708,27 @@ impl eframe::App for GridLoomApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.drain_events();
 
+        if let Some(started) = self.loading_started {
+            let elapsed = now().duration_since(started);
+            if elapsed >= LOADING_MIN {
+                // Dismiss now: fall through and draw the real UI this frame, so
+                // the loop keeps painting instead of sleeping on a stale screen.
+                self.loading_started = None;
+            } else {
+                egui::CentralPanel::default()
+                    .frame(
+                        egui::Frame::new()
+                            .fill(BG)
+                            .inner_margin(egui::Margin::same(16)),
+                    )
+                    .show(ctx, |ui| self.draw_loading(ui, elapsed));
+                ctx.request_repaint_after(Duration::from_millis(16));
+                self.draw_delete_modal(ctx);
+                self.draw_toasts(ctx);
+                return;
+            }
+        }
+
         egui::SidePanel::left("sidebar")
             .resizable(false)
             .exact_width(NAV_WIDTH)
@@ -721,6 +755,8 @@ impl eframe::App for GridLoomApp {
             });
 
         self.draw_delete_modal(ctx);
+        self.draw_about_modal(ctx);
+        self.draw_guide_modal(ctx);
         self.draw_toasts(ctx);
 
         // Keep animating/toasting until the next deadline without busy redraw.
@@ -783,6 +819,13 @@ impl GridLoomApp {
                     .small()
                     .color(RAIL_MUTED),
             );
+            ui.add_space(6.0);
+            if button_sized(ui, "About", Btn::Quiet, ui.available_width() - 4.0).clicked() {
+                self.show_about = true;
+            }
+            if button_sized(ui, "Guide", Btn::Quiet, ui.available_width() - 4.0).clicked() {
+                self.guide_page = Some(0);
+            }
         });
     }
 
@@ -1110,7 +1153,7 @@ impl GridLoomApp {
                     );
                     ui.label(egui::RichText::new(project_meta(project)).small().color(
                         if self.is_scanning(project.id) {
-                            egui::Color32::from_rgb(0x35, 0x61, 0x8F)
+                            egui::Color32::from_rgb(0x7E, 0xB3, 0xE8)
                         } else {
                             TEXT_DIM
                         },
@@ -1408,14 +1451,12 @@ impl GridLoomApp {
                 if partial {
                     egui::Frame::new()
                         .fill(WARNING_BG)
-                        .stroke(stroke(1.0, egui::Color32::from_rgb(0x8A, 0x6A, 0x00)))
+                        .stroke(stroke(1.0, WARNING_TEXT))
                         .corner_radius(6)
                         .inner_margin(egui::Margin::same(10))
                         .show(ui, |ui| {
                             ui.label(
-                                egui::RichText::new("Partial scan results").color(
-                                    egui::Color32::from_rgb(0x8A, 0x6A, 0x00),
-                                ),
+                                egui::RichText::new("Partial scan results").color(WARNING_TEXT),
                             );
                             ui.label(
                                 egui::RichText::new(
@@ -1431,7 +1472,7 @@ impl GridLoomApp {
                 let report = self.report.clone();
                 let error = self.report_error.clone();
                 match report {
-                    Some(report) => self.draw_report_body(ui, ctx, &report),
+                    Some(report) => self.draw_report_body(ui, &report),
                     None => {
                         if let Some(error) = error {
                             ui.label(
@@ -1570,7 +1611,7 @@ impl GridLoomApp {
         });
     }
 
-    fn draw_report_body(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, report: &ScanReport) {
+    fn draw_report_body(&mut self, ui: &mut egui::Ui, report: &ScanReport) {
         let totals = &report.totals;
         let gap = 8.0;
         let tile_w = ((ui.available_width() - gap * 4.0) / 5.0).max(104.0);
@@ -1659,94 +1700,98 @@ impl GridLoomApp {
                 });
             });
             ui.add_space(8.0);
+            // One merged bar: segments sized by their real counts; zero-count
+            // severities are omitted, an empty scan shows an explicit zero track.
             let counts = &totals.findings_by_severity;
             let total: usize =
                 counts.critical + counts.high + counts.medium + counts.low + counts.info;
-            let run_id = self
-                .selected
-                .as_ref()
-                .and_then(|p| p.latest_run.as_ref())
-                .map(|run| run.id)
-                .unwrap_or(0);
-            for (index, severity) in SEVERITIES.iter().enumerate() {
-                let count = match severity {
-                    Severity::Critical => counts.critical,
-                    Severity::High => counts.high,
-                    Severity::Medium => counts.medium,
-                    Severity::Low => counts.low,
-                    Severity::Info => counts.info,
-                };
-                let share = if total > 0 {
-                    count as f32 / total as f32
-                } else {
-                    0.0
-                };
-                // Bars ease in per report so the shape is readable.
-                let anim = ctx.animate_value_with_time(
-                    egui::Id::new(("sev-bar", run_id, index)),
-                    share,
-                    0.25,
-                );
-                let row = ui
-                    .horizontal(|ui| {
-                        ui.painter().circle_filled(
-                            egui::pos2(ui.cursor().left() + 4.0, ui.cursor().center().y),
-                            4.5,
-                            severity_color(*severity),
-                        );
-                        ui.add_space(12.0);
-                        ui.add_sized(
-                            [54.0, 16.0],
-                            egui::Label::new(
-                                egui::RichText::new(severity_label(*severity))
-                                    .size(12.5)
-                                    .color(TEXT),
-                            ),
-                        );
-                        let bar_rect = ui
-                            .allocate_exact_size(
-                                egui::vec2(ui.available_width() - 46.0, 10.0),
-                                egui::Sense::hover(),
-                            )
-                            .0;
-                        ui.painter().rect_filled(bar_rect, 3, BG_SUNK);
-                        if anim > 0.001 {
-                            ui.painter().rect_filled(
-                                egui::Rect::from_min_size(
-                                    bar_rect.left_top(),
-                                    egui::vec2(bar_rect.width() * anim, bar_rect.height()),
-                                ),
-                                3,
-                                severity_color(*severity),
-                            );
-                        }
-                        let count_galley = ui.painter().layout_no_wrap(
-                            format_count_usize(count),
-                            egui::FontId::proportional(12.5),
-                            if count > 0 { TEXT } else { TEXT_DIM },
-                        );
-                        ui.painter().galley(
-                            egui::pos2(
-                                bar_rect.right() + 8.0 + (38.0 - count_galley.size().x).max(0.0),
-                                bar_rect.center().y - count_galley.size().y / 2.0,
-                            ),
-                            count_galley,
-                            TEXT,
-                        );
-                    })
-                    .response;
-                row.on_hover_text(severity_description(*severity));
-            }
-            if total == 0 {
-                ui.add_space(2.0);
-                ui.label(
-                    egui::RichText::new(
-                        "No findings were recorded. A missing finding is not proof of safety.",
-                    )
-                    .small()
-                    .color(TEXT_DIM),
+            let bar_top = ui.cursor().top();
+            let bar_height = 14.0;
+            let bar_left = ui.cursor().left();
+            let bar_width = ui.available_width();
+            ui.painter().rect_filled(
+                egui::Rect::from_min_size(
+                    egui::pos2(bar_left, bar_top),
+                    egui::vec2(bar_width, bar_height),
+                ),
+                7,
+                BG_SUNK,
+            );
+            if total > 0 {
+                let mut x = bar_left;
+                for severity in SEVERITIES {
+                    let count = match severity {
+                        Severity::Critical => counts.critical,
+                        Severity::High => counts.high,
+                        Severity::Medium => counts.medium,
+                        Severity::Low => counts.low,
+                        Severity::Info => counts.info,
+                    };
+                    if count == 0 {
+                        continue;
+                    }
+                    let seg_w = (bar_width * (count as f32 / total as f32)).max(2.0);
+                    ui.painter().rect_filled(
+                        egui::Rect::from_min_size(
+                            egui::pos2(x, bar_top),
+                            egui::vec2(seg_w, bar_height),
+                        ),
+                        7,
+                        severity_color(severity),
+                    );
+                    x += seg_w;
+                }
+            } else {
+                ui.painter().text(
+                    egui::pos2(bar_left + 8.0, bar_top + bar_height / 2.0),
+                    egui::Align2::LEFT_CENTER,
+                    "0 findings",
+                    egui::FontId::proportional(11.0),
+                    TEXT_DIM,
                 );
             }
+            ui.add_space(bar_height + 10.0);
+            // Adjacent legend: dot + label + count for every nonzero severity.
+            ui.horizontal(|ui| {
+                if total == 0 {
+                    ui.label(
+                        egui::RichText::new(
+                            "No findings were recorded. A missing finding is not proof of safety.",
+                        )
+                        .size(11.5)
+                        .color(TEXT_DIM),
+                    );
+                    return;
+                }
+                for severity in SEVERITIES {
+                    let count = match severity {
+                        Severity::Critical => counts.critical,
+                        Severity::High => counts.high,
+                        Severity::Medium => counts.medium,
+                        Severity::Low => counts.low,
+                        Severity::Info => counts.info,
+                    };
+                    if count == 0 {
+                        continue;
+                    }
+                    ui.painter().circle_filled(
+                        egui::pos2(ui.cursor().left() + 4.0, ui.cursor().top() + 6.0),
+                        4.0,
+                        severity_color(severity),
+                    );
+                    ui.add_space(12.0);
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "{} {}",
+                            severity_label(severity),
+                            format_count_usize(count)
+                        ))
+                        .size(11.5)
+                        .color(TEXT_DIM),
+                    );
+                    ui.add_space(16.0);
+                }
+            });
         });
     }
 
@@ -2501,7 +2546,7 @@ impl GridLoomApp {
         }
         let mut action = Action::None;
         let response = egui::Modal::new(egui::Id::new("delete-project-modal"))
-            .backdrop_color(egui::Color32::from_black_alpha(190))
+            .backdrop_color(modal_scrim())
             .show(ctx, |ui| {
                 ui.set_width(380.0);
                 ui.label(
@@ -2545,6 +2590,230 @@ impl GridLoomApp {
         if action != Action::None || response.should_close() {
             self.delete_target = None;
             self.delete_error = None;
+        }
+    }
+
+    /// Startup loading view: the workbook mark fills upward as the app opens.
+    fn draw_loading(&mut self, ui: &mut egui::Ui, elapsed: Duration) {
+        let t = (elapsed.as_secs_f32() / 1.1).clamp(0.0, 1.0);
+        let ease = 1.0 - (1.0 - t).powi(3);
+        let total = elapsed.as_secs_f32();
+        // Gentle breathing once the mark has assembled.
+        let pulse = if total > 1.1 {
+            ((total - 1.1) * 3.0).sin()
+        } else {
+            0.0
+        };
+        let size = 96.0 * (0.55 + 0.45 * ease) + pulse * 3.0;
+        ui.vertical_centered(|ui| {
+            ui.add_space(((ui.available_height() - 220.0) * 0.45).max(12.0));
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
+            let r = egui::Rect::from_center_size(rect.center(), egui::vec2(size, size));
+            // Reveal bottom-up so the mark reads as filling in, not fading in.
+            let clip = egui::Rect::from_min_max(
+                egui::pos2(r.left(), r.bottom() - size * (0.06 + 0.94 * ease)),
+                egui::pos2(r.right(), r.bottom()),
+            );
+            let p = ui.painter().with_clip_rect(clip);
+            draw_workbook_mark(&p, r);
+            ui.add_space(18.0);
+            ui.label(
+                egui::RichText::new("GridLoom")
+                    .strong()
+                    .size(20.0)
+                    .color(TEXT),
+            );
+            ui.add_space(6.0);
+            let dots = ".".repeat(1 + (total * 2.2) as usize % 3);
+            ui.label(
+                egui::RichText::new(format!("Opening your workbooks{dots}"))
+                    .size(12.5)
+                    .color(TEXT_DIM),
+            );
+            ui.add_space(10.0);
+            // Thin indeterminate track under the caption.
+            let bar_w = 180.0;
+            let (bar, _) = ui.allocate_exact_size(egui::vec2(bar_w, 4.0), egui::Sense::hover());
+            let sweep = (total * 1.4).fract();
+            let seg = 0.4_f32;
+            let x0 = bar.left() + (bar_w + seg * bar_w) * sweep - seg * bar_w;
+            let a = x0.clamp(bar.left(), bar.right());
+            let b = (x0 + seg * bar_w).clamp(bar.left(), bar.right());
+            if b > a {
+                ui.painter().rect_filled(
+                    egui::Rect::from_min_max(egui::pos2(a, bar.top()), egui::pos2(b, bar.bottom())),
+                    2,
+                    ACCENT,
+                );
+            }
+            ui.painter()
+                .rect_stroke(bar, 2, stroke(1.0, STROKE), egui::StrokeKind::Inside);
+        });
+    }
+
+    fn draw_about_modal(&mut self, ctx: &egui::Context) {
+        if !self.show_about {
+            return;
+        }
+        let mut closed = false;
+        let response = egui::Modal::new(egui::Id::new("about-modal"))
+            .backdrop_color(modal_scrim())
+            .show(ctx, |ui| {
+                ui.set_width(340.0);
+                ui.vertical_centered(|ui| {
+                    let (rect, _) =
+                        ui.allocate_exact_size(egui::vec2(56.0, 56.0), egui::Sense::hover());
+                    draw_workbook_mark(ui.painter(), rect);
+                    ui.add_space(8.0);
+                    ui.label(
+                        egui::RichText::new("GridLoom")
+                            .strong()
+                            .size(17.0)
+                            .color(TEXT),
+                    );
+                    ui.label(
+                        egui::RichText::new(format!("Version {}", self.state.app_info().version))
+                            .size(12.0)
+                            .color(TEXT_DIM),
+                    );
+                    ui.add_space(8.0);
+                    ui.label(
+                        egui::RichText::new(
+                            "Local inspection of Excel workbook structure. Files are only read; \
+                             nothing is executed and nothing leaves this machine.",
+                        )
+                        .size(12.0)
+                        .color(TEXT_DIM),
+                    );
+                });
+                ui.add_space(10.0);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if button(ui, "Close", Btn::Secondary).clicked() {
+                        closed = true;
+                    }
+                });
+            });
+        if closed || response.should_close() {
+            self.show_about = false;
+        }
+    }
+
+    fn draw_guide_modal(&mut self, ctx: &egui::Context) {
+        let Some(page) = self.guide_page else {
+            return;
+        };
+        const PAGES: [(&str, &str, [&str; 4]); 4] = [
+            (
+                "Open a project",
+                "Pick a folder of .xlsx or .xlsm workbooks and name the project.",
+                [
+                    "Choose a folder on Projects. Scan reads it read-only.",
+                    "Every file inside is indexed by relative path.",
+                    "Nothing is modified, executed, or uploaded.",
+                    "Return here any time from the sidebar.",
+                ],
+            ),
+            (
+                "Run a scan",
+                "One scan runs at a time; you can cancel it.",
+                [
+                    "Press Run scan on the overview.",
+                    "Stages: discover, parse, formulas, graph, report.",
+                    "Progress shows the file being read right now.",
+                    "Cancel stops the scan; finished work is kept.",
+                ],
+            ),
+            (
+                "Read findings",
+                "Findings describe structure, never values.",
+                [
+                    "Filter by severity chip or search text.",
+                    "Select a row for location and recommendation.",
+                    "Confidence is explicit: confirmed means parsed.",
+                    "No finding is not proof that a workbook is safe.",
+                ],
+            ),
+            (
+                "Sharing and safety",
+                "Everything stays on this machine.",
+                [
+                    "Reports are stored in the local app data folder.",
+                    "Re-run a scan after changing workbook files.",
+                    "Cell values are not collected by default.",
+                    "The UI never launches office apps or commands.",
+                ],
+            ),
+        ];
+        #[derive(PartialEq)]
+        enum Action {
+            None,
+            Prev,
+            Next,
+            Close,
+        }
+        let mut action = Action::None;
+        let response = egui::Modal::new(egui::Id::new("guide-modal"))
+            .backdrop_color(modal_scrim())
+            .show(ctx, |ui| {
+                ui.set_width(420.0);
+                let (title, intro, bullets) = &PAGES[page.min(PAGES.len() - 1)];
+                ui.label(
+                    egui::RichText::new(format!("Guide · {}", title))
+                        .strong()
+                        .size(15.0)
+                        .color(TEXT),
+                );
+                ui.add_space(2.0);
+                ui.label(egui::RichText::new(*intro).size(12.5).color(TEXT_DIM));
+                ui.add_space(8.0);
+                for bullet in bullets {
+                    ui.horizontal(|ui| {
+                        ui.painter().circle_filled(
+                            ui.cursor().left_top() + egui::vec2(4.0, 9.0),
+                            3.0,
+                            ACCENT_INK,
+                        );
+                        ui.add_space(12.0);
+                        ui.label(egui::RichText::new(*bullet).size(12.5).color(TEXT));
+                    });
+                    ui.add_space(4.0);
+                }
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    for (index, _) in PAGES.iter().enumerate() {
+                        ui.painter().circle_filled(
+                            ui.cursor().left_top() + egui::vec2(3.0, 4.0),
+                            3.0,
+                            if index == page { ACCENT } else { STROKE_STRONG },
+                        );
+                        ui.add_space(10.0);
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if page + 1 >= PAGES.len() {
+                            if button(ui, "Finish", Btn::Primary).clicked() {
+                                action = Action::Close;
+                            }
+                        } else if button(ui, "Next", Btn::Secondary).clicked() {
+                            action = Action::Next;
+                        }
+                        if page > 0 {
+                            ui.add_space(8.0);
+                            if button(ui, "Back", Btn::Quiet).clicked() {
+                                action = Action::Prev;
+                            }
+                        }
+                    });
+                });
+            });
+        match action {
+            Action::Next => self.guide_page = Some(page + 1),
+            Action::Close => self.guide_page = None,
+            Action::Prev => self.guide_page = Some(page - 1),
+            Action::None => {
+                if response.should_close() {
+                    self.guide_page = None;
+                }
+            }
         }
     }
 

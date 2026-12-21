@@ -4,7 +4,7 @@ This file is the visual and interaction contract for the GridLoom desktop app. I
 
 ## 1. Design read
 
-GridLoom is a working instrument for people who inherit folders of business-critical spreadsheets. The interface should feel calm, exact, and inspectable: a dark navy navigation rail holding a bright, paper-like workspace where the workbook mark, status dots, and honest state panels do most of the explaining. Information density is medium: show the signal as numbers, bars, and buttons; let the user open the evidence.
+GridLoom is a working instrument for people who inherit folders of business-critical spreadsheets. The interface should feel calm, exact, and inspectable: a dark ink workspace with green accent highlights where the workbook mark, status dots, and honest state panels do most of the explaining. Information density is medium: show the signal as numbers, bars, and buttons; let the user open the evidence.
 
 Dials:
 
@@ -15,15 +15,15 @@ Dials:
 | Motion | 3/10 | Short state transitions and one live-scan indicator, never decorative loops |
 | Ornament | 2/10 | Hairline borders, flat panels, no glows, gradients, or left stripes |
 | Radius | Subtle | 8px panels, 6px controls and chips; no pill-everything |
-| Theme | Fixed light | Deep ink rail plus cool paper workspace; no theme toggle |
+| Theme | Fixed dark | Deep ink workspace, green accent highlights; no theme toggle |
 
 ## 2. Identity from `assets/icon.svg`
 
 The app icon is a rounded Excel-green tile holding a white workbook sheet with a folded corner and a green spreadsheet table. That mark supplies the whole palette and visual vocabulary.
 
-- **Navy ink:** the rail and body ink. `#12202F` rail, `#23405A` selected rail item, `#13202D` body ink.
-- **Workbook green:** the single accent. `#217346` fills and active states, `#1B5E3A` hover, `#E7F3EA` selected surfaces, `#C6E0D2` accent borders, `#164A2E` accent text.
-- **Paper mist:** the workspace. `#F1F4F7` canvas, `#FFFFFF` panels, `#E9EEF3` inset areas and tracks.
+- **Dark ink:** the workspace. `#10141A` canvas, `#161C24` panels, `#0B0E13` inset areas and tracks, `#1B222C` hover.
+- **Workbook green:** the single accent. `#2E7D4F` fills and active states, `#266A43` hover, `#1B2B20` selected surfaces, `#2E5538` accent borders, `#7CCF9B` accent text on dark.
+- **Rail:** near-black `#0C0F14` with `#1F623D` selected item and `#EDF2F7` text.
 - **Status tones** keep the tinted-background plus dark-ink pairs defined in section 3.
 
 Logo usage:
@@ -46,47 +46,47 @@ All text and meaningful indicator colors meet WCAG AA contrast on their stated s
 
 | Token | Value | Use | Contrast check |
 |---|---|---|---|
-| `canvas` | `#F1F4F7` | Workspace background | `#13202D` on canvas 14.9:1 |
-| `surface` | `#FFFFFF` | Panels, dialogs, inputs | `#13202D` on surface 16.5:1 |
-| `surface-alt` | `#F6F8FB` | Inset rows, detail blocks | `#4C5D6E` on alt 6.3:1 |
-| `surface-sunken` | `#E9EEF3` | Tracks, dividers, skeleton strips | decorative |
-| `border` | `#D6DFE8` | Hairline panel and row borders | decorative |
-| `border-strong` | `#B8C5D3` | Input and secondary button borders | decorative |
-| `ink` | `#13202D` | Headings and body text | 16.5:1 on white |
-| `ink-muted` | `#4C5D6E` | Secondary copy and captions | 6.8:1 on white, 6.1:1 on canvas |
-| `ink-soft` | `#5C6C7C` | Disabled-adjacent labels, non-critical metadata | 5.3:1 on white |
-| `rail` | `#12202F` | Navigation rail | text `#F2F7FC` 15.3:1 |
-| `rail-raised` | `#1B2E41` | Rail hover and brand tile backing | `#A9BCCF` 7.1:1 |
-| `rail-active` | `#23405A` | Selected navigation item | `#FFFFFF` 10.8:1 |
-| `rail-ink` | `#F2F7FC` | Rail primary text | 15.3:1 on rail |
-| `rail-muted` | `#A9BCCF` | Rail secondary text | 8.5:1 on rail |
-| `accent` | `#217346` | Primary button fill, active accents, mark green | `#FFFFFF` on accent 5.8:1 |
-| `accent-hover` | `#1B5E3A` | Primary hover | `#FFFFFF` 7.7:1 |
-| `accent-ink` | `#164A2E` | Accent text on light surfaces and on accent-soft | 10.2:1 on white, 9.0:1 on `#E7F3EA` |
-| `accent-soft` | `#E7F3EA` | Selected row, active chip, success ribbon | `#164A2E` 9.0:1 |
-| `accent-border` | `#C6E0D2` | Accent panel borders | decorative |
-| `running` | `#35618F` | Running status and in-process indicators | 6.4:1 on white |
-| `focus` | `#1F6FB2` | Focus outline on light surfaces | >3:1 against white |
-| `danger` | `#9E2626` | Destructive button fill | `#FFFFFF` 7.6:1 |
-| `danger-text` | `#7A1515` | Error text on light | 10.8:1 on `#FBEAEA` |
-| `danger-bg` | `#FBEAEA` | Error ribbon | `#7A1515` 9.3:1 |
-| `warning-text` | `#5A4700` | Warning text | 8.1:1 on `#FBF3D9` |
-| `warning-bg` | `#FBF3D9` | Partial or caution ribbon | `#5A4700` 8.1:1 |
-| `ok-text` | `#1F4E2D` | Success text | 8.4:1 on `#E7F3EA` |
-| `ok-bg` | `#E7F3EA` | Completed or resolved ribbon | `#1F4E2D` 8.4:1 |
+| `canvas` | `#10141A` | Workspace background | `#E6ECF3` on canvas 15.5:1 |
+| `surface` | `#161C24` | Panels, dialogs, inputs | `#E6ECF3` on surface 14.4:1 |
+| `surface-alt` | `#1B222C` | Hover fill, raised rows | decorative |
+| `surface-sunken` | `#0B0E13` | Tracks, dividers, bar tracks | decorative |
+| `border` | `#2A3340` | Hairline panel and row borders | decorative |
+| `border-strong` | `#3B4655` | Input and secondary button borders | decorative |
+| `ink` | `#E6ECF3` | Headings and body text | 14.4:1 on surface |
+| `ink-muted` | `#8FA3B8` | Secondary copy and captions | 6.6:1 on surface, 7.1:1 on canvas |
+| `ink-soft` | `#7C8EA2` | Disabled-adjacent labels, non-critical metadata | 5.1:1 on surface |
+| `rail` | `#0C0F14` | Navigation rail | text `#EDF2F7` on rail >15:1 |
+| `rail-raised` | `#151A22` | Rail hover and brand tile backing | decorative |
+| `rail-active` | `#1F623D` | Selected navigation item | `#EDF2F7` 6.5:1 |
+| `rail-ink` | `#EDF2F7` | Rail primary text | >15:1 on rail |
+| `rail-muted` | `#8FA3B8` | Rail secondary text | 6.6:1 on rail |
+| `accent` | `#2E7D4F` | Primary button fill, active accents, bar green | `#FFFFFF` on accent 5.0:1 |
+| `accent-hover` | `#266A43` | Primary hover | `#FFFFFF` >5:1 |
+| `accent-ink` | `#7CCF9B` | Accent text on dark surfaces and on accent-soft | 9.2:1 on surface, 8.0:1 on `#1B2B20` |
+| `accent-soft` | `#1B2B20` | Selected row, active chip, success ribbon | `#7CCF9B` 8.0:1 |
+| `accent-border` | `#2E5538` | Accent panel borders | decorative |
+| `running` | `#7EB3E8` | Running status and in-process indicators | >6:1 on surface |
+| `focus` | `#6FBFE0` | Focus outline on dark surfaces | >3:1 against surface |
+| `danger` | `#C73840` | Destructive button fill | `#FFFFFF` 5.2:1 |
+| `danger-text` | `#FFB3B6` | Error text on dark | 10.2:1 on `#2B1416` |
+| `danger-bg` | `#2B1416` | Error ribbon | `#FFB3B6` 10.2:1 |
+| `warning-text` | `#FFE08B` | Warning text | 12.2:1 on `#2B220E` |
+| `warning-bg` | `#2B220E` | Partial or caution ribbon | `#FFE08B` 12.2:1 |
+| `ok-text` | `#7CCF9B` | Success text | 8.0:1 on `#1B2B20` |
+| `ok-bg` | `#1B2B20` | Completed or resolved ribbon | `#7CCF9B` 8.0:1 |
 
-Status and severity tones use a tinted background, a darker border, a dark ink, and a small colored dot. Text labels always accompany color. Tone keys map to both badges and bars:
+Status and severity tones use bright dots and matching text on dark surfaces, always paired with a text label. The severity bar and legend use the same tones:
 
-- `critical`: deep red ink on pale red
-- `high`: burnt orange ink on pale cream
-- `medium`: ochre ink on pale straw
-- `low`: steel blue ink on pale blue
-- `info`: slate ink on pale slate
-- `running`: steel blue ink on pale blue
-- `completed`, `parsed`, `resolved`: green ink on pale green
-- `partial`, `ambiguous`: brown ink on pale straw
-- `failed`, `unresolved`: red ink on pale red
-- `cancelled`, `unsupported`, `skipped`, `pending`: slate ink on pale slate
+- `critical`: bright red `#F2666B`
+- `high`: orange `#F78D3A`
+- `medium`: ochre `#E3B34D`
+- `low`: steel blue `#7EB3E8`
+- `info`: slate `#8FA3B8`
+- `running`: steel blue `#7EB3E8`
+- `completed`, `parsed`, `resolved`: green `#7CCF9B`
+- `partial`, `ambiguous`: ochre `#E3B34D`
+- `failed`, `unresolved`: bright red `#F2666B`
+- `cancelled`, `unsupported`, `skipped`, `pending`: slate `#8FA3B8`
 
 ## 4. Typography, spacing, and shape
 
@@ -114,7 +114,8 @@ Motion explains state change; it never performs fake activity.
 
 - Duration: 120ms for hover and press color changes, 180ms for selected navigation and panel entrance fades, 240ms for progress width and stage transitions, 900ms for the single live-scan pulse.
 - Easing: `ease-out` for entrances and width changes, `ease-in-out` for the live-scan pulse.
-- Allowed loops: only the indeterminate scan indicator and the active scan stage pulse, and only while a scan is actually running. Nothing idles on static pages.
+- Startup loading: the first ~1.1s of launch draws the workbook mark revealing bottom-up with a scale-in, then a gentle breathing pulse while a wordmark, a short caption, and one indeterminate track show; the shell appears at ~1.8s. The loading view is a real state gate, not a fake progress bar.
+- Allowed loops: only the startup loading animation, the indeterminate scan indicator, and the active scan stage pulse, and only while the app is opening or a scan is actually running. Nothing idles on static pages.
 - No animated counters, no parallax, no infinite ambient motion on onboarding, no marquee text.
 - egui animations run through `animate_bool_with_time` and are gated by their state (hover, selection, live scan). egui does not currently gate on the OS reduced-motion preference; this upstream limitation is recorded in `README.md`, not hidden.
 
@@ -126,7 +127,7 @@ Motion explains state change; it never performs fake activity.
 - `Ribbon`: tinted state band for partial scans and failures: pale tone background, tone border, short heading and body, no left border stripe.
 - `Chip`: 24px toggleable filter with a real count; selected state uses `accent-soft` fill, `accent-border` stroke, and `accent-ink` text.
 - `StatTile`: white tile with a 20px numeral, optional 10.5px qualifier line, and an 11px label. Numbers come from real scan totals only.
-- `MixBar`: horizontal bar with real proportions. Zero-count rows stay dim; if every count is zero, an explicit zero note is shown.
+- `MixBar`: one horizontal bar with segments sized by real counts; zero-count severities are omitted, an adjacent dot-label-count legend follows, and an all-zero scan shows an explicit zero track with the safety note.
 - `ThreadSteps`: horizontal stage rail with filled nodes for completed or active stages, hollow nodes for upcoming ones, and a text label per stage.
 - `Modal`: dark scrim (`#0E1622` at 190 alpha), centered surface, Escape closes, destructive dialog forwards focus to Cancel.
 - Inputs: egui `TextEdit` with a visible label beside or above it and hint text when empty; read-only paths render as monospace text. Disabled states are real.
@@ -142,13 +143,11 @@ Motion explains state change; it never performs fake activity.
 - **Findings:** severity chips with counts plus a text filter, then a virtualized table (severity dot, rule, category, location, explanation) and a detail card with evidence, explanation, why it matters, recommendation, and limitations. Confidence label is part of the detail meta line.
 - **Dependencies:** resolution chips with counts, a count and truncation line, and a virtualized table (source workbook, sheet, target kind, target, resolution dot, refs). An explicit filtered-empty row.
 - **Settings / Privacy:** storage facts (version, size, status, database path), three short privacy lines with dots plus the limits sentence, and a danger zone with confirmed deletion.
-- **Dialogs in the current shell:** delete confirmation only, with Escape close and accessible button roles. About, Guide, and CSV preview dialogs are not yet part of the egui shell; any future dialog keeps one primary action and minimal copy.
+- **Dialogs in the current shell:** delete confirmation with Escape close and accessible button roles, About (mark, version, local-only line, Close), and a four-page Guide with Back, Next, Finish, and page dots reachable from the rail. Any future dialog keeps one primary action and minimal copy. CSV preview dialogs are not yet part of the egui shell.
 
 ## 8. Onboarding and empty states
 
-First launch (no projects on disk): the compact hero with the workbook mark, the headline "Inspect workbooks without running them", one subline, three numbered steps, the "Add your first project" CTA, and the local-only note. The inline create panel appears in place; creating a project opens its Overview.
-
-The multi-step setup wizard and the four-page Guide dialog from the Slint shell are not yet ported; the hero and the privacy card carry their essential content. Do not reintroduce them as decorative steps without real content.
+First launch (no projects on disk): the compact hero with the workbook mark, the headline "Inspect workbooks without running them", one subline, three numbered steps, the "Add your first project" CTA, and the local-only note. The inline create panel appears in place; creating a project opens its Overview. The four-page Guide dialog from the rail replaces the unported wizard; the hero and the privacy card carry its essential content. Do not reintroduce decorative steps without real content.
 
 Overview with no runs yet: a single card ("No scans yet") with the one-line read-only assurance. The header Run scan button is the primary action.
 

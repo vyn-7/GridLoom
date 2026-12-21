@@ -140,26 +140,6 @@ pub fn severity_label(severity: Severity) -> &'static str {
     }
 }
 
-pub fn severity_description(severity: Severity) -> &'static str {
-    match severity {
-        Severity::Critical => {
-            "A severe review signal, such as a workbook-wide integrity problem. Review before relying on the workbook."
-        }
-        Severity::High => {
-            "A strong review candidate that may affect trust or operation. Inspect it before handoff or migration."
-        }
-        Severity::Medium => {
-            "A review candidate worth checking manually. It is not proof of a defect or malicious behavior."
-        }
-        Severity::Low => {
-            "A structural clue that may matter in context, such as a hidden sheet or external reference."
-        }
-        Severity::Info => {
-            "Context or coverage information. Informational findings are not risk claims."
-        }
-    }
-}
-
 pub fn category_label(category: FindingCategory) -> &'static str {
     match category {
         FindingCategory::File => "File",
