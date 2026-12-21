@@ -68,6 +68,13 @@ This file records substantial AI assistance on GridLoom for CS50x disclosure and
 - **Review fixes during the session:** loading dismissal originally cleared its flag and returned without scheduling a repaint, freezing the window on the loading frame; fixed so the dismissing frame renders the shell. Removed an unused severity-description helper, raised `ink-soft` to `#7C8EA2` after it failed the AA contrast check on the dark surface, and matched the modal scrim to `DESIGN.md`.
 - **Recorded verification:** `cargo fmt`, `cargo clippy` with no warnings, 122 workspace tests passing, a desktop launch on Linux with scripted click-through of the loading-to-shell transition, the merged bar segment proportions, Guide page navigation (Next through Finish), and About open and close.
 
+### 2026-12-21: top command bar replaces the sidebar, layout hardening, interactive tiles
+
+- **AI-produced:** replaced the left navigation rail with a 46px top command bar (brand, six view tabs with live count badges and an animated accent underline, Guide and About on the right) at the author's request to drop sidebars; added number-key view switching (1-6, ignored while a text field or dialog holds focus) and clickable stat tiles that navigate with a pointing-hand cursor and hover veil.
+- **Layout hardening:** capped every in-card table scroll area at 320px so detail panels stay on screen; wrapped the tiles and bar legends so narrow windows wrap instead of overflowing; subtracted card inner margins from tile widths so the fifth tile stays inside the window; replaced painter-drawn status dots that did not advance the cursor (labels rendered on top of them) with a cursor-advancing `status_dot` helper on the project rows, overview status line, and bar legends.
+- **Review fixes during the session:** an initial keyboard shortcut guarded with `ctx.memory` inside `ctx.input` self-deadlocked (egui `input()` takes a write lock); split into separate reads. A two-column overview experiment built on `allocate_ui`/`new_child` clipped its own content and was reverted to a single stacked column with wrapped rows.
+- **Recorded verification:** `cargo fmt`, `cargo clippy` with no warnings, 122 workspace tests passing, and a scripted desktop click-through covering the top bar tabs, number-key navigation, tile click navigation, merged severity and file-outcome bars staying inside the window, and the collision fix.
+
 ## What the student should be able to explain
 
 - Why workbook bytes are treated as untrusted and how the parser caps and isolation work.

@@ -122,8 +122,8 @@ Motion explains state change; it never performs fake activity.
 ## 6. Component contracts
 
 - `Button`: egui custom button with `primary`, `secondary`, `quiet`, and `danger` variants plus quiet-danger for row-level delete. Height 28px, 12px horizontal padding, 6px radius, animated hover and pressed fills, visible 2px focus ring, disabled fill with readable text. Label from text; Enter and Space activate a focused button.
-- `NavButton`: 30px navigation row on the rail with a drawn glyph, label, optional live count badge, selected fill (`rail-active`), hover fill (`rail-raised`), and focus ring. Selected state is expressed by fill plus a small endpoint dot and lighter text, not by color alone.
-- `Panel`: flat white surface, 1px `border` stroke, 8px radius, 12px padding, no shadow. Used for grouped content, never as a wall of identical tiles.
+- `NavTab`: horizontal tab on the top command bar with a drawn glyph, label, optional live count badge, selected fill (`rail-active`), hover fill (`rail-raised`), an animated accent underline under the selected tab, and a focus ring. Selection is fill plus underline, never color alone. Number keys 1-6 switch views and are ignored while a text field or dialog holds focus.
+- `Panel`: flat white surface, 1px `border` stroke, 8px radius, 12px padding, no shadow. Used for grouped content, never as a wall of identical tiles. In-card tables and lists scroll inside a capped height (320px) so everything below stays on screen; no page content may exceed the window, and wrapped rows (legend, tiles) are the fallback for narrow widths.
 - `Ribbon`: tinted state band for partial scans and failures: pale tone background, tone border, short heading and body, no left border stripe.
 - `Chip`: 24px toggleable filter with a real count; selected state uses `accent-soft` fill, `accent-border` stroke, and `accent-ink` text.
 - `StatTile`: white tile with a 20px numeral, optional 10.5px qualifier line, and an 11px label. Numbers come from real scan totals only.
@@ -135,6 +135,7 @@ Motion explains state change; it never performs fake activity.
 
 ## 7. Low-text page patterns
 
+- **Top command bar:** 46px rail-colored bar with the workbook mark, the wordmark, six view tabs (glyph, label, live count badge, keyboard shortcut via tooltip), and Guide and About on the right. No left sidebar; content uses the full window width.
 - **Page header:** title plus at most one short subtitle sentence. Actions sit on the right; a page has one primary action.
 - **Overview:** visual report. Header carries the project name, path, Refresh, and Run scan. A completed scan shows a status dot line, five stat tiles (workbooks, parsed, findings, formulas, graph edges), a partial ribbon when applicable, and one severity bar card whose header holds the next-step button. Long explanations live behind finding details.
 - **Scan progress:** one compact card: stage title with live count, determinate bar only when files seen is above zero, current relative path in monospace, the four-stage thread rail, and Cancel. Cancel turns into a disabled state while cancellation is requested.

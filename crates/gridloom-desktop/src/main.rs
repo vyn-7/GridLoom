@@ -60,7 +60,6 @@ const fn modal_scrim() -> egui::Color32 {
     egui::Color32::from_rgba_premultiplied(0x0E, 0x16, 0x22, 190)
 }
 
-const NAV_WIDTH: f32 = 200.0;
 const TOAST_LIFETIME: Duration = Duration::from_secs(4);
 const BTN_H: f32 = 28.0;
 const LOADING_MIN: Duration = Duration::from_millis(1800);
@@ -708,6 +707,36 @@ impl eframe::App for GridLoomApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.drain_events();
 
+        // Number keys switch views; Escape closes dialogs (Modal handles it).
+        // Guards run before ctx.input because input() takes a write lock:
+        // nesting ctx.memory inside it deadlocks.
+        let typing = ctx.memory(|m| m.focused().is_some());
+        let dialog_open =
+            self.delete_target.is_some() || self.show_about || self.guide_page.is_some();
+        let key_view = if typing || dialog_open {
+            None
+        } else {
+            ctx.input(|i| {
+                for (index, (view, _, _)) in NAV_ITEMS.into_iter().enumerate() {
+                    let key = match index {
+                        0 => egui::Key::Num1,
+                        1 => egui::Key::Num2,
+                        2 => egui::Key::Num3,
+                        3 => egui::Key::Num4,
+                        4 => egui::Key::Num5,
+                        _ => egui::Key::Num6,
+                    };
+                    if i.key_pressed(key) {
+                        return Some(view);
+                    }
+                }
+                None
+            })
+        };
+        if let Some(view) = key_view {
+            self.view = view;
+        }
+
         if let Some(started) = self.loading_started {
             let elapsed = now().duration_since(started);
             if elapsed >= LOADING_MIN {
@@ -729,15 +758,14 @@ impl eframe::App for GridLoomApp {
             }
         }
 
-        egui::SidePanel::left("sidebar")
-            .resizable(false)
-            .exact_width(NAV_WIDTH)
+        egui::TopBottomPanel::top("topbar")
+            .exact_height(46.0)
             .frame(
                 egui::Frame::new()
                     .fill(RAIL)
-                    .inner_margin(egui::Margin::same(10)),
+                    .inner_margin(egui::Margin::symmetric(14, 0)),
             )
-            .show(ctx, |ui| self.draw_sidebar(ui));
+            .show(ctx, |ui| self.draw_topbar(ui));
 
         egui::CentralPanel::default()
             .frame(
@@ -776,61 +804,65 @@ fn now() -> Instant {
 }
 
 impl GridLoomApp {
-    // Sidebar ----------------------------------------------------------------
+    // Top command bar ---------------------------------------------------------
 
-    fn draw_sidebar(&mut self, ui: &mut egui::Ui) {
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            let (rect, _) = ui.allocate_exact_size(egui::vec2(28.0, 28.0), egui::Sense::hover());
+    /// Horizontal command bar: brand, view tabs, Guide and About. Replaces the
+    /// former left rail so content gets the full window width.
+    fn draw_topbar(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal_centered(|ui| {
+            ui.add_space(2.0);
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(24.0, 24.0), egui::Sense::hover());
             draw_workbook_mark(ui.painter(), rect);
             ui.label(
                 egui::RichText::new("GridLoom")
                     .strong()
-                    .size(16.0)
+                    .size(15.0)
                     .color(RAIL_TEXT),
             );
-        });
-        ui.add_space(14.0);
-
-        let findings_count = self
-            .report
-            .as_ref()
-            .map(|report| report.totals.findings_total);
-        let workbooks_count = self
-            .report
-            .as_ref()
-            .map(|report| report.files.len() + report.unsupported_files.len());
-        for (view, icon, label) in NAV_ITEMS {
-            let count = match view {
-                View::Findings => findings_count,
-                View::Workbooks => workbooks_count,
-                _ => None,
-            };
-            let selected = self.view == view;
-            if self.nav_button(ui, icon, label, selected, count.filter(|count| *count > 0)) {
-                self.view = view;
-            }
-        }
-
-        ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
-            ui.add_space(6.0);
-            ui.label(
-                egui::RichText::new(format!("v{}", self.state.app_info().version))
-                    .small()
-                    .color(RAIL_MUTED),
+            // Hairline separator between the brand and the tabs.
+            let sep_top = ui.cursor().top() + 6.0;
+            ui.painter().line_segment(
+                [
+                    egui::pos2(ui.cursor().left() + 6.0, sep_top),
+                    egui::pos2(ui.cursor().left() + 6.0, sep_top + 22.0),
+                ],
+                stroke(1.0, STROKE),
             );
-            ui.add_space(6.0);
-            if button_sized(ui, "About", Btn::Quiet, ui.available_width() - 4.0).clicked() {
-                self.show_about = true;
+            ui.add_space(18.0);
+
+            let findings_count = self
+                .report
+                .as_ref()
+                .map(|report| report.totals.findings_total);
+            let workbooks_count = self
+                .report
+                .as_ref()
+                .map(|report| report.files.len() + report.unsupported_files.len());
+            for (view, icon, label) in NAV_ITEMS.into_iter() {
+                let count = match view {
+                    View::Findings => findings_count,
+                    View::Workbooks => workbooks_count,
+                    _ => None,
+                };
+                if self.nav_tab(ui, icon, label, self.view == view, count.filter(|c| *c > 0)) {
+                    self.view = view;
+                }
+                ui.add_space(2.0);
             }
-            if button_sized(ui, "Guide", Btn::Quiet, ui.available_width() - 4.0).clicked() {
-                self.guide_page = Some(0);
-            }
+
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if button(ui, "About", Btn::Quiet).clicked() {
+                    self.show_about = true;
+                }
+                if button(ui, "Guide", Btn::Quiet).clicked() {
+                    self.guide_page = Some(0);
+                }
+            });
         });
     }
 
-    /// Animated sidebar entry: hover and selection ease over ~150ms.
-    fn nav_button(
+    /// Animated top-bar tab: hover and selection ease over ~150ms.
+    fn nav_tab(
         &mut self,
         ui: &mut egui::Ui,
         icon: IconKind,
@@ -838,9 +870,18 @@ impl GridLoomApp {
         selected: bool,
         count: Option<usize>,
     ) -> bool {
-        let id = ui.id().with(("nav", label));
+        let id = ui.id().with(("tab", label));
+        // Measure the label first so the tab sizes to icon, text, and badge.
+        let text_color_base = mix(RAIL_MUTED, RAIL_TEXT, 0.0);
+        let galley = ui.painter().layout_no_wrap(
+            label.to_owned(),
+            egui::FontId::proportional(13.0),
+            text_color_base,
+        );
+        let badge_w = if count.is_some() { 8.0 + 24.0 } else { 0.0 };
+        let width = 8.0 + 16.0 + 6.0 + galley.size().x + badge_w;
         let (rect, response) =
-            ui.allocate_exact_size(egui::vec2(ui.available_width(), 30.0), egui::Sense::click());
+            ui.allocate_exact_size(egui::vec2(width, 46.0), egui::Sense::click());
         let hover = response.hovered() || response.has_focus();
         let hover_t = ui
             .ctx()
@@ -849,50 +890,56 @@ impl GridLoomApp {
             .ctx()
             .animate_bool_with_time(id.with("sel"), selected, 0.15);
 
+        // Selected tabs get a green fill; hovered ones a raised ink. The
+        // underline is the second, non-color signal.
         if hover_t > 0.01 || sel_t > 0.01 {
             let target = if selected { RAIL_ACTIVE } else { RAIL_RAISED };
             let bg = mix(RAIL, target, hover_t.max(sel_t));
             ui.painter().rect_filled(rect, 6, bg);
         }
-        // Selected marker: fill plus a small endpoint dot, never color alone.
-        if selected && sel_t > 0.5 {
-            ui.painter().circle_filled(
-                egui::pos2(rect.right() - 9.0, rect.center().y),
-                2.5,
-                RAIL_TEXT,
+        if selected {
+            ui.painter().rect_filled(
+                egui::Rect::from_min_size(
+                    egui::pos2(rect.left() + 10.0, rect.bottom() - 2.0),
+                    egui::vec2((rect.width() - 20.0) * sel_t, 2.0),
+                ),
+                1,
+                ACCENT_INK,
             );
         }
 
+        // Icon, text, and badge share the measured row from the top of the tab.
+        let text_color = mix(RAIL_MUTED, RAIL_TEXT, sel_t.max(hover_t * 0.6));
+        let galley = ui.painter().layout_no_wrap(
+            label.to_owned(),
+            egui::FontId::proportional(13.0),
+            text_color,
+        );
+        let row = rect;
+
         let icon_rect = egui::Rect::from_center_size(
-            egui::pos2(rect.left() + 20.0, rect.center().y),
+            egui::pos2(row.left() + 8.0, rect.center().y),
             egui::vec2(16.0, 16.0),
         );
         let icon_color = mix(RAIL_MUTED, RAIL_TEXT, sel_t.max(hover_t * 0.5));
         draw_icon(ui.painter(), icon_rect, icon, icon_color);
-        ui.painter().text(
-            egui::pos2(rect.left() + 36.0, rect.center().y),
-            egui::Align2::LEFT_CENTER,
-            label,
-            egui::FontId::proportional(13.5),
-            mix(RAIL_MUTED, RAIL_TEXT, sel_t.max(hover_t * 0.6)),
+        ui.painter().galley(
+            egui::pos2(row.left() + 22.0, rect.center().y - galley.size().y / 2.0),
+            galley,
+            text_color,
         );
         if let Some(count) = count {
-            let galley = ui.painter().layout_no_wrap(
-                format_count_usize(count),
-                egui::FontId::proportional(11.0),
-                RAIL_TEXT,
-            );
-            let size = galley.size() + egui::vec2(12.0, 2.0);
+            let text = format_count_usize(count);
+            let g = ui
+                .painter()
+                .layout_no_wrap(text, egui::FontId::proportional(10.5), RAIL_TEXT);
             let badge = egui::Rect::from_center_size(
-                egui::pos2(
-                    rect.right() - (if selected { 20.0 } else { 10.0 }) - size.x / 2.0,
-                    rect.center().y,
-                ),
-                size,
+                egui::pos2(row.right() - 16.0, rect.center().y),
+                g.size() + egui::vec2(12.0, 2.0),
             );
             ui.painter().rect_filled(badge, 7, RAIL_ACTIVE);
             ui.painter()
-                .galley(badge.center() - galley.size() / 2.0, galley, RAIL_TEXT);
+                .galley(badge.center() - g.size() / 2.0, g, RAIL_TEXT);
         }
         if response.has_focus() {
             ui.painter().rect_stroke(
@@ -902,7 +949,7 @@ impl GridLoomApp {
                 egui::StrokeKind::Outside,
             );
         }
-        response.clicked()
+        response.on_hover_text(format!("Open {}", label)).clicked()
     }
 }
 
@@ -1062,7 +1109,15 @@ fn card(ui: &mut egui::Ui, margin: egui::Margin, add: impl FnOnce(&mut egui::Ui)
         .show(ui, add);
 }
 
-fn stat_tile(ui: &mut egui::Ui, width: f32, value: &str, sub: &str, label: &str) {
+fn stat_tile(
+    ui: &mut egui::Ui,
+    width: f32,
+    value: &str,
+    sub: &str,
+    label: &str,
+    go: Option<View>,
+) -> bool {
+    let mut tile = egui::Rect::NOTHING;
     card(ui, egui::Margin::symmetric(12, 9), |ui| {
         ui.set_width(width);
         ui.label(egui::RichText::new(value).strong().size(20.0).color(TEXT));
@@ -1070,7 +1125,28 @@ fn stat_tile(ui: &mut egui::Ui, width: f32, value: &str, sub: &str, label: &str)
             ui.label(egui::RichText::new(sub).size(10.5).color(TEXT_SOFT));
         }
         ui.label(egui::RichText::new(label).size(11.0).color(TEXT_DIM));
+        tile = ui.min_rect();
     });
+    if go.is_none() {
+        return false;
+    }
+    let response = ui.interact(tile, egui::Id::new(("tile", label)), egui::Sense::click());
+    if response.hovered() {
+        ui.painter()
+            .rect_filled(tile, 8, egui::Color32::from_black_alpha(14));
+    }
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    response.clicked()
+}
+
+/// A status dot that properly advances the cursor, so a following label never
+/// lands on top of it.
+fn status_dot(ui: &mut egui::Ui, color: egui::Color32, radius: f32) {
+    let (rect, _) = ui.allocate_exact_size(
+        egui::vec2(radius * 2.0 + 8.0, radius * 2.0 + 8.0),
+        egui::Sense::hover(),
+    );
+    ui.painter().circle_filled(rect.center(), radius, color);
 }
 
 fn detail_line(ui: &mut egui::Ui, label: &str, text: &str) {
@@ -1138,11 +1214,7 @@ impl GridLoomApp {
                     .as_ref()
                     .map(|run| run_status_color(run.status))
                     .unwrap_or(STROKE_STRONG);
-                ui.painter().circle_filled(
-                    egui::pos2(ui.cursor().left() + 4.0, ui.cursor().center().y),
-                    4.0,
-                    dot_color,
-                );
+                status_dot(ui, dot_color, 4.0);
                 ui.vertical(|ui| {
                     ui.label(egui::RichText::new(&project.name).strong().size(14.0));
                     ui.label(
@@ -1382,11 +1454,7 @@ impl GridLoomApp {
         };
 
         ui.horizontal(|ui| {
-            ui.painter().circle_filled(
-                egui::pos2(ui.cursor().left() + 4.0, ui.cursor().center().y),
-                5.0,
-                run_status_color(run.status),
-            );
+            status_dot(ui, run_status_color(run.status), 5.0);
             ui.label(
                 egui::RichText::new(scan_status_label(run.status))
                     .color(run_status_color(run.status)),
@@ -1614,15 +1682,21 @@ impl GridLoomApp {
     fn draw_report_body(&mut self, ui: &mut egui::Ui, report: &ScanReport) {
         let totals = &report.totals;
         let gap = 8.0;
-        let tile_w = ((ui.available_width() - gap * 4.0) / 5.0).max(104.0);
-        ui.horizontal(|ui| {
-            stat_tile(
+        // Card inner margins (12 left + 12 right) count toward the row width,
+        // so subtract them or the fifth tile runs past the window edge.
+        let tile_w = ((ui.available_width() - gap * 4.0) / 5.0 - 24.0).max(84.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.y = 8.0;
+            if stat_tile(
                 ui,
                 tile_w,
                 &format_count_usize(totals.candidate_files),
                 "",
                 "Workbooks",
-            );
+                Some(View::Workbooks),
+            ) {
+                self.view = View::Workbooks;
+            }
             let parsed_sub = if totals.partial_files + totals.failed_files > 0 {
                 format!(
                     "{} partial · {} failed",
@@ -1632,20 +1706,26 @@ impl GridLoomApp {
             } else {
                 String::new()
             };
-            stat_tile(
+            if stat_tile(
                 ui,
                 tile_w,
                 &format_count_usize(totals.parsed_files),
                 &parsed_sub,
                 "Parsed",
-            );
-            stat_tile(
+                None,
+            ) {
+                self.view = View::Workbooks;
+            }
+            if stat_tile(
                 ui,
                 tile_w,
                 &format_count_usize(totals.findings_total),
                 "",
                 "Findings",
-            );
+                Some(View::Findings),
+            ) {
+                self.view = View::Findings;
+            }
             let formula_sub = if totals.formulas_partial + totals.formulas_unresolved > 0 {
                 format!(
                     "{} partial · {} unresolved",
@@ -1655,13 +1735,16 @@ impl GridLoomApp {
             } else {
                 String::new()
             };
-            stat_tile(
+            if stat_tile(
                 ui,
                 tile_w,
                 &format_count_usize(totals.formulas_total),
                 &formula_sub,
                 "Formulas",
-            );
+                None,
+            ) {
+                self.view = View::Findings;
+            }
             let graph_sub = format!(
                 "{} nodes{}",
                 format_count_usize(totals.graph_nodes),
@@ -1671,16 +1754,37 @@ impl GridLoomApp {
                     ""
                 }
             );
-            stat_tile(
+            if stat_tile(
                 ui,
                 tile_w,
                 &format_count_usize(totals.graph_edges),
                 &graph_sub,
                 "Graph edges",
-            );
+                Some(View::Dependencies),
+            ) {
+                self.view = View::Dependencies;
+            }
         });
         ui.add_space(10.0);
+        self.draw_severity_card(ui, report);
+        ui.add_space(10.0);
+        self.draw_files_card(ui, report);
+        ui.add_space(10.0);
+        card(ui, egui::Margin::same(12), |ui| {
+            ui.label(egui::RichText::new("Scan limits").strong().size(13.0));
+            ui.add_space(4.0);
+            ui.label(
+                egui::RichText::new(limits_sentence(&self.state.app_info()))
+                    .small()
+                    .color(TEXT_SOFT),
+            );
+        });
+    }
 
+    /// The one merged severity bar: segments sized by their real counts;
+    /// zero-count severities are omitted, an empty scan shows a zero track.
+    fn draw_severity_card(&mut self, ui: &mut egui::Ui, report: &ScanReport) {
+        let totals = &report.totals;
         card(ui, egui::Margin::same(12), |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
@@ -1700,8 +1804,6 @@ impl GridLoomApp {
                 });
             });
             ui.add_space(8.0);
-            // One merged bar: segments sized by their real counts; zero-count
-            // severities are omitted, an empty scan shows an explicit zero track.
             let counts = &totals.findings_by_severity;
             let total: usize =
                 counts.critical + counts.high + counts.medium + counts.low + counts.info;
@@ -1751,8 +1853,10 @@ impl GridLoomApp {
                 );
             }
             ui.add_space(bar_height + 10.0);
-            // Adjacent legend: dot + label + count for every nonzero severity.
-            ui.horizontal(|ui| {
+            // Adjacent legend: dot + label + count for every nonzero severity,
+            // wrapped so a narrow window never pushes it out of the card.
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.y = 4.0;
                 if total == 0 {
                     ui.label(
                         egui::RichText::new(
@@ -1774,12 +1878,7 @@ impl GridLoomApp {
                     if count == 0 {
                         continue;
                     }
-                    ui.painter().circle_filled(
-                        egui::pos2(ui.cursor().left() + 4.0, ui.cursor().top() + 6.0),
-                        4.0,
-                        severity_color(severity),
-                    );
-                    ui.add_space(12.0);
+                    status_dot(ui, severity_color(severity), 4.0);
                     ui.label(
                         egui::RichText::new(format!(
                             "{} {}",
@@ -1789,7 +1888,108 @@ impl GridLoomApp {
                         .size(11.5)
                         .color(TEXT_DIM),
                     );
-                    ui.add_space(16.0);
+                    ui.add_space(14.0);
+                }
+            });
+        });
+    }
+
+    /// File-outcome strip: one merged bar of parsed / partial / failed /
+    /// unsupported shares with a legend, mirroring the severity card.
+    fn draw_files_card(&mut self, ui: &mut egui::Ui, report: &ScanReport) {
+        let mut parsed = 0usize;
+        let mut partial = 0usize;
+        let mut failed = 0usize;
+        let mut skipped = 0usize;
+        for file in &report.files {
+            match file.status {
+                FileStatus::Parsed => parsed += 1,
+                FileStatus::Partial => partial += 1,
+                FileStatus::Failed => failed += 1,
+                FileStatus::Skipped => skipped += 1,
+                FileStatus::Unsupported => {}
+            }
+        }
+        let unsupported = report.unsupported_files.len();
+        let entries: [(egui::Color32, usize, &str); 5] = [
+            (file_status_color(FileStatus::Parsed), parsed, "Parsed"),
+            (file_status_color(FileStatus::Partial), partial, "Partial"),
+            (file_status_color(FileStatus::Failed), failed, "Failed"),
+            (file_status_color(FileStatus::Skipped), skipped, "Skipped"),
+            (TEXT_SOFT, unsupported, "Unsupported"),
+        ];
+        let total: usize = entries.iter().map(|(_, count, _)| *count).sum();
+        card(ui, egui::Margin::same(12), |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new("File outcomes").strong().size(13.5));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if button(ui, "Open workbooks", Btn::Secondary).clicked() {
+                        self.view = View::Workbooks;
+                    }
+                });
+            });
+            ui.add_space(8.0);
+            let bar_top = ui.cursor().top();
+            let bar_height = 14.0;
+            let bar_left = ui.cursor().left();
+            let bar_width = ui.available_width();
+            ui.painter().rect_filled(
+                egui::Rect::from_min_size(
+                    egui::pos2(bar_left, bar_top),
+                    egui::vec2(bar_width, bar_height),
+                ),
+                7,
+                BG_SUNK,
+            );
+            if total > 0 {
+                let mut x = bar_left;
+                for (color, count, _) in entries {
+                    if count == 0 {
+                        continue;
+                    }
+                    let seg_w = (bar_width * (count as f32 / total as f32)).max(2.0);
+                    ui.painter().rect_filled(
+                        egui::Rect::from_min_size(
+                            egui::pos2(x, bar_top),
+                            egui::vec2(seg_w, bar_height),
+                        ),
+                        7,
+                        color,
+                    );
+                    x += seg_w;
+                }
+            } else {
+                ui.painter().text(
+                    egui::pos2(bar_left + 8.0, bar_top + bar_height / 2.0),
+                    egui::Align2::LEFT_CENTER,
+                    "0 workbooks",
+                    egui::FontId::proportional(11.0),
+                    TEXT_DIM,
+                );
+            }
+            ui.add_space(bar_height + 10.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.y = 4.0;
+                if total == 0 {
+                    ui.label(
+                        egui::RichText::new("No workbooks were found in this folder.")
+                            .size(11.5)
+                            .color(TEXT_DIM),
+                    );
+                    return;
+                }
+                for (color, count, label) in entries {
+                    if count == 0 {
+                        continue;
+                    }
+                    status_dot(ui, color, 4.0);
+                    ui.label(
+                        egui::RichText::new(format!("{} {}", label, format_count_usize(count)))
+                            .size(11.5)
+                            .color(TEXT_DIM),
+                    );
+                    ui.add_space(14.0);
                 }
             });
         });
@@ -1950,6 +2150,7 @@ impl GridLoomApp {
             );
             egui::ScrollArea::vertical()
                 .auto_shrink(false)
+                .max_height(320.0)
                 .id_salt("workbooks-rows")
                 .show_rows(ui, 22.0, shown.len(), |ui, range| {
                     for index in range {
@@ -2114,6 +2315,7 @@ impl GridLoomApp {
             );
             egui::ScrollArea::vertical()
                 .auto_shrink(false)
+                .max_height(320.0)
                 .id_salt("findings-rows")
                 .show_rows(ui, 22.0, indices.len(), |ui, range| {
                     for row_index in range {
@@ -2350,6 +2552,7 @@ impl GridLoomApp {
             );
             egui::ScrollArea::vertical()
                 .auto_shrink(false)
+                .max_height(320.0)
                 .id_salt("dependencies-rows")
                 .show_rows(ui, 22.0, shown.len(), |ui, range| {
                     for index in range {
