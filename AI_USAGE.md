@@ -159,6 +159,12 @@ This file records substantial AI assistance on GridLoom for CS50x disclosure and
 - **AI-produced:** `GridValue::Formula` became a struct carrying the formula source plus the workbook file's own cached result (`GridValue::Formula { src, cached }`); the reader keeps that cached value instead of discarding it, the writer emits the formula without a stale cached value (Excel recomputes on open), and a new "Showing values / Showing formulas" toggle in the editor switches the grid between the file's cached results and the raw formulas. The formula bar always shows the raw text. The app still never recalculates. The workbook detail card's action buttons moved into its header so they stay on screen now that the card carries findings and connections.
 - **Recorded verification:** `cargo fmt`, `cargo clippy` with no warnings, 130 workspace tests passing, and a scripted desktop run: editor opens from the detail header, the toggle chip renders at the right of the sheet tabs and toggles state.
 
+### 2026-12-21: sheet management and in-cell editing (plan step 2)
+
+- **AI-produced:** the editor's sheet tabs gained add (unique auto-names), inline rename on double-click (empty and duplicate names rejected with a toast), and remove via an x on the active tab that asks for confirmation when the sheet holds rows - at least one sheet always remains. All sheet mutations are copy-only and mark the working copy dirty; the save path already writes every sheet of the edited grid.
+- **AI-produced (in-cell editing):** double-clicking a cell opens a text field over the cell itself (auto-focused); Enter commits through the same parse path as the formula bar and steps the selection down; Escape discards. Single click keeps its select behavior; the keyboard navigation pauses while any text field holds focus.
+- **Recorded verification:** `cargo fmt`, `cargo clippy` with no warnings, 130 workspace tests passing, and a scripted desktop run: add sheet created a second selected tab with the edited dot showing, and a double-click cell edit typed "hello world" and committed it into the grid.
+
 ## What the student should be able to explain
 
 - Why workbook bytes are treated as untrusted and how the parser caps and isolation work.

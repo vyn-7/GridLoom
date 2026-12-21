@@ -767,6 +767,16 @@ fn apply_fonts(ctx: &egui::Context) {
     ctx.set_fonts(defs);
 }
 
+/// A fresh empty sheet for the editor's add-sheet action.
+fn egui_grid_sheet(name: &str) -> gridloom_core::edit::SheetGrid {
+    gridloom_core::edit::SheetGrid {
+        name: name.to_string(),
+        rows: (0..8)
+            .map(|_| vec![gridloom_core::edit::GridValue::Empty; 12])
+            .collect(),
+    }
+}
+
 /// Hand a file to the operating system's default spreadsheet application.
 /// The handler is spawned directly (no shell string), and the app does not
 /// wait on it: what the OS does with the file afterwards is the user's own
@@ -901,6 +911,15 @@ struct EditorState {
     show_formulas: bool,
     dirty: bool,
     saved_copy_name: Option<String>,
+    /// In-cell edit: the cell being typed into directly.
+    cell_edit: Option<(usize, usize)>,
+    cell_edit_buffer: String,
+    cell_edit_focus_pending: bool,
+    /// Sheet rename in progress: the tab index and its edit buffer.
+    renaming_sheet: Option<usize>,
+    rename_buffer: String,
+    /// Sheet pending removal confirmation (only asked when it has rows).
+    remove_sheet_confirm: Option<usize>,
 }
 
 #[derive(Clone)]
@@ -1460,6 +1479,7 @@ impl eframe::App for GridLoomApp {
 
         self.draw_create_modal(ctx);
         self.draw_delete_modal(ctx);
+        self.draw_remove_sheet_modal(ctx);
         self.draw_open_external_modal(ctx);
         self.draw_result_dialog(ctx);
         self.draw_about_modal(ctx);
@@ -1798,6 +1818,33 @@ fn icon_button(
 }
 
 /// A toggleable filter chip with a real count and an optional status dot.
+/// The little × at a sheet tab's right edge. First click arms the pending
+/// field; clicking again (or removing an empty sheet) returns true and the
+/// caller removes the sheet. Painted only when armed or hovered.
+fn small_close(ui: &mut egui::Ui, armed: bool, row_count: usize) -> bool {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::click());
+    let painter = ui.painter();
+    if armed || response.hovered() {
+        painter.rect_filled(rect, 4, if armed { DANGER_BG } else { BG_RAISED });
+        draw_icon(
+            painter,
+            rect.shrink(4.0),
+            Glyph::X,
+            if armed { DANGER_TEXT } else { TEXT_DIM },
+            RAIL,
+        );
+    }
+    response
+        .on_hover_text(if armed {
+            "Click again to remove this sheet"
+        } else {
+            "Remove sheet"
+        })
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked()
+        && (armed || row_count == 0)
+}
+
 fn chip(
     ui: &mut egui::Ui,
     label: &str,
@@ -2521,12 +2568,97 @@ impl GridLoomApp {
         ui.horizontal(|ui| {
             for (index, sheet) in state.grid.sheets.iter().enumerate() {
                 let selected = state.sheet == index;
-                if chip(ui, &sheet.name, 0, selected, None).clicked()
+                if state.renaming_sheet == Some(index) {
+                    // Inline rename: the tab becomes a text field.
+                    let response = ui.add(
+                        egui::TextEdit::singleline(&mut self.editor.as_mut().expect("editor").rename_buffer)
+                            .desired_width(90.0)
+                            .font(egui::FontId::proportional(11.0)),
+                    );
+                    let commit = response.lost_focus()
+                        || ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    let cancel = ui.input(|i| i.key_pressed(egui::Key::Escape));
+                    if commit || cancel {
+                        let name = state.rename_buffer.trim().to_string();
+                        let duplicate = state
+                            .grid
+                            .sheets
+                            .iter()
+                            .enumerate()
+                            .any(|(i, s)| i != index && s.name == name);
+                        let message = if name.is_empty() {
+                            Some("The sheet name cannot be empty.")
+                        } else if duplicate {
+                            Some("A sheet with that name already exists.")
+                        } else {
+                            None
+                        };
+                        if let Some(message) = commit.then_some(()).and(message) {
+                            self.push_toast(message, Tone::Error);
+                        }
+                        if let Some(editor) = self.editor.as_mut() {
+                            if commit && message.is_none() {
+                                editor.grid.sheets[index].name = name;
+                                editor.dirty = true;
+                            }
+                            editor.renaming_sheet = None;
+                        }
+                    }
+                    continue;
+                }
+                let tab_response = chip(ui, &sheet.name, 0, selected, None);
+                if tab_response.double_clicked()
+                    && let Some(editor) = self.editor.as_mut()
+                {
+                    editor.renaming_sheet = Some(index);
+                    editor.rename_buffer = sheet.name.clone();
+                }
+                if tab_response.clicked()
                     && let Some(editor) = self.editor.as_mut() {
                         editor.sheet = index;
                         editor.selected = None;
                         editor.formula_buffer.clear();
+                        editor.cell_edit = None;
                     }
+                // Remove control on the active tab only; at least one sheet
+                // must remain in the copy.
+                if selected && state.grid.sheets.len() > 1 {
+                    let armed = state.remove_sheet_confirm == Some(index);
+                    if small_close(ui, armed, sheet.rows.len()) {
+                        if let Some(editor) = self.editor.as_mut() {
+                            editor.remove_sheet_confirm = None;
+                            if armed || sheet.rows.is_empty() {
+                                editor.grid.sheets.remove(index);
+                                editor.sheet = index.saturating_sub(1);
+                                editor.selected = None;
+                                editor.cell_edit = None;
+                                editor.dirty = true;
+                            } else {
+                                editor.remove_sheet_confirm = Some(index);
+                            }
+                        }
+                        continue;
+                    }
+                } else if let Some(editor) = self.editor.as_mut() {
+                    editor.remove_sheet_confirm = None;
+                }
+            }
+            if button_icon(ui, "Add sheet", Btn::Quiet, Glyph::Plus, 0.0).clicked()
+                && let Some(editor) = self.editor.as_mut()
+            {
+                let mut n = editor.grid.sheets.len() + 1;
+                let mut name = format!("Sheet{n}");
+                let taken: Vec<String> =
+                    editor.grid.sheets.iter().map(|s| s.name.clone()).collect();
+                while taken.contains(&name) {
+                    n += 1;
+                    name = format!("Sheet{n}");
+                }
+                editor.grid.sheets.push(egui_grid_sheet(&name));
+                editor.sheet = editor.grid.sheets.len() - 1;
+                editor.selected = None;
+                editor.cell_edit = None;
+                editor.dirty = true;
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let label = if state.show_formulas {
@@ -2602,6 +2734,11 @@ impl GridLoomApp {
         ui.add_space(8.0);
 
         let editor_show_formulas = state.show_formulas;
+        if state.cell_edit.is_none()
+            && let Some(editor) = self.editor.as_mut()
+        {
+            editor.cell_edit_focus_pending = false;
+        }
 
         // Keyboard grid navigation, Excel-style: arrows move the selection,
         // Enter commits and steps down, Escape discards the buffer. Only
@@ -2720,6 +2857,50 @@ impl GridLoomApp {
                                         painter.rect_filled(rect, 3, BG_RAISED);
                                     }
                                     let value = sheet.cell(r, c);
+                                    // In-cell editing: the double-clicked cell
+                                    // becomes a text field over its rect.
+                                    if state.cell_edit == Some((r, c)) {
+                                        let mut buffer = state.cell_edit_buffer.clone();
+                                        let edit_response = ui.put(
+                                            rect,
+                                            egui::TextEdit::singleline(&mut buffer)
+                                                .desired_width(rect.width())
+                                                .font(egui::FontId::monospace(11.0)),
+                                        );
+                                        if state.cell_edit_focus_pending {
+                                            edit_response.request_focus();
+                                        }
+                                        let committed = edit_response.lost_focus()
+                                            || ui.input(|i| i.key_pressed(egui::Key::Enter));
+                                        if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                                            if let Some(editor) = self.editor.as_mut() {
+                                                editor.cell_edit = None;
+                                                editor.cell_edit_focus_pending = false;
+                                            }
+                                        } else if committed
+                                            && let Some(editor) = self.editor.as_mut()
+                                        {
+                                            let parsed =
+                                                gridloom_core::edit::GridValue::parse_edit_text(
+                                                    &buffer,
+                                                );
+                                            let sheet_mut = &mut editor.grid.sheets[editor.sheet];
+                                            sheet_mut.ensure(r, c);
+                                            sheet_mut.rows[r][c] = parsed;
+                                            editor.dirty = true;
+                                            let next_row =
+                                                (r + 1).min(sheet_mut.rows.len().saturating_sub(1));
+                                            editor.selected = Some((next_row, c));
+                                            editor.formula_buffer =
+                                                sheet_mut.cell(next_row, c).edit_text();
+                                            editor.cell_edit = None;
+                                            editor.cell_edit_focus_pending = false;
+                                        } else if let Some(editor) = self.editor.as_mut() {
+                                            editor.cell_edit_buffer = buffer;
+                                            editor.cell_edit_focus_pending = false;
+                                        }
+                                        return;
+                                    }
                                     let is_formula = value.is_formula();
                                     // Values view (default): the file's cached
                                     // result; formulas view: the raw formula.
@@ -2760,10 +2941,19 @@ impl GridLoomApp {
                                             text_color,
                                         );
                                     }
-                                    if response.clicked()
+                                    if response.double_clicked()
                                         && let Some(editor) = self.editor.as_mut()
                                     {
                                         editor.selected = Some((r, c));
+                                        editor.cell_edit = Some((r, c));
+                                        editor.cell_edit_buffer = sheet.cell(r, c).edit_text();
+                                        editor.cell_edit_focus_pending = true;
+                                        editor.formula_buffer = sheet.cell(r, c).edit_text();
+                                    } else if response.clicked()
+                                        && let Some(editor) = self.editor.as_mut()
+                                    {
+                                        editor.selected = Some((r, c));
+                                        editor.cell_edit = None;
                                         editor.formula_buffer = sheet.cell(r, c).edit_text();
                                         editor.formula_focus = true;
                                     }
@@ -4116,6 +4306,12 @@ impl GridLoomApp {
                     show_formulas: false,
                     dirty: false,
                     saved_copy_name: None,
+                    cell_edit: None,
+                    cell_edit_buffer: String::new(),
+                    cell_edit_focus_pending: false,
+                    renaming_sheet: None,
+                    rename_buffer: String::new(),
+                    remove_sheet_confirm: None,
                 });
                 self.screen = Screen::Editor;
             }
@@ -4145,6 +4341,76 @@ impl GridLoomApp {
                 "Could not open {} with the default app: {}",
                 relative_path, message
             )),
+        }
+    }
+
+    fn draw_remove_sheet_modal(&mut self, ctx: &egui::Context) {
+        let Some(index) = self.editor.as_ref().and_then(|e| e.remove_sheet_confirm) else {
+            return;
+        };
+        let rows = self
+            .editor
+            .as_ref()
+            .and_then(|e| e.grid.sheets.get(index))
+            .map(|s| s.rows.len())
+            .unwrap_or(0);
+        let name = self
+            .editor
+            .as_ref()
+            .and_then(|e| e.grid.sheets.get(index))
+            .map(|s| s.name.clone())
+            .unwrap_or_default();
+        #[derive(PartialEq)]
+        enum Action {
+            None,
+            Cancel,
+            Remove,
+        }
+        let mut action = Action::None;
+        let response = egui::Modal::new(egui::Id::new("remove-sheet-modal"))
+            .backdrop_color(modal_scrim())
+            .show(ctx, |ui| {
+                ui.set_width(380.0);
+                ui.label(
+                    egui::RichText::new(format!("Remove sheet {}?", name))
+                        .strong()
+                        .size(13.0)
+                        .color(TEXT),
+                );
+                ui.add_space(4.0);
+                ui.label(
+                    egui::RichText::new(format!(
+                        "{} of data on this sheet are removed from the working copy. The source file is never touched, and nothing is final until you save a copy.",
+                        format_count_usize(rows)
+                    ))
+                    .size(11.0)
+                    .color(TEXT_DIM),
+                );
+                ui.add_space(10.0);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if button(ui, "Remove sheet", Btn::Primary).clicked() {
+                        action = Action::Remove;
+                    }
+                    ui.add_space(8.0);
+                    if button(ui, "Cancel", Btn::Secondary).clicked() {
+                        action = Action::Cancel;
+                    }
+                });
+            });
+        if action == Action::Remove
+            && let Some(editor) = self.editor.as_mut()
+        {
+            editor.remove_sheet_confirm = None;
+            editor.grid.sheets.remove(index);
+            editor.sheet = index.saturating_sub(1);
+            editor.selected = None;
+            editor.cell_edit = None;
+            editor.dirty = true;
+        }
+        if (action != Action::None || response.should_close())
+            && let Some(editor) = self.editor.as_mut()
+        {
+            editor.remove_sheet_confirm = None;
         }
     }
 

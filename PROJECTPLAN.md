@@ -42,6 +42,12 @@ the editor edits copies; the source folder is never written.
 - [x] Window handling: compact default size, WM-native maximize (respects
       the desktop panel), restore to the same compact size, no UI under the
       OS bottom bar.
+- [x] **Editor: sheet management and in-cell editing.** Add sheet (unique
+      auto-names), double-click a tab to rename inline (empty and duplicate
+      names rejected), remove via the tab's x with a confirmation when the
+      sheet holds rows (min one sheet), all copy-only and dirty-tracked.
+      Double-click a cell to type in place: the cell becomes the editor,
+      Enter commits and steps down, Escape discards.
 - [x] **Editor: value view for formulas.** `GridValue::Formula` now carries
       the file's cached result; the grid defaults to values view (cached
       results, formula cells tinted), a "Showing formulas / Showing values"
