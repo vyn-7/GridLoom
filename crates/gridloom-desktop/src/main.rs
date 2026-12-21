@@ -920,6 +920,58 @@ struct EditorState {
     rename_buffer: String,
     /// Sheet pending removal confirmation (only asked when it has rows).
     remove_sheet_confirm: Option<usize>,
+    /// Find in sheet: open state, query, matches, and a pending jump.
+    find_open: bool,
+    find_buffer: String,
+    find_matches: Vec<(usize, usize)>,
+    find_focus_pending: bool,
+    find_scroll_pending: bool,
+}
+
+impl EditorState {
+    /// Recompute matches for the query over the current sheet and jump to
+    /// the next one after the selection, wrapping. Matching covers both the
+    /// displayed value and a formula's source text, case-insensitive.
+    fn find_jump_next(&mut self) {
+        let query = self.find_buffer.trim().to_lowercase();
+        if query.is_empty() {
+            self.find_matches.clear();
+            return;
+        }
+        let sheet = &self.grid.sheets[self.sheet.min(self.grid.sheets.len().saturating_sub(1))];
+        let mut matches: Vec<(usize, usize)> = Vec::new();
+        for (r, row) in sheet.rows.iter().enumerate() {
+            for (c, value) in row.iter().enumerate() {
+                let haystack = match value {
+                    gridloom_core::edit::GridValue::Formula { src, .. } => {
+                        format!("{} {}", value.value_text(), src)
+                    }
+                    other => other.value_text(),
+                }
+                .to_lowercase();
+                if haystack.contains(&query) {
+                    matches.push((r, c));
+                }
+            }
+        }
+        self.find_matches = matches;
+        if self.find_matches.is_empty() {
+            return;
+        }
+        let after = self
+            .find_matches
+            .iter()
+            .position(|(mr, mc)| match self.selected {
+                Some((sr, sc)) => (*mr, *mc) > (sr, sc),
+                None => false,
+            })
+            .unwrap_or(0);
+        let (r, c) = self.find_matches[after];
+        self.selected = Some((r, c));
+        self.cell_edit = None;
+        self.formula_buffer = self.grid.sheets[self.sheet].cell(r, c).edit_text();
+        self.find_scroll_pending = true;
+    }
 }
 
 #[derive(Clone)]
@@ -2552,6 +2604,65 @@ impl GridLoomApp {
                 }
             });
         });
+        // Find in sheet: query box, match count, Enter cycles matches.
+        if state.find_open {
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                let response = ui.add(
+                    egui::TextEdit::singleline(
+                        &mut self.editor.as_mut().expect("editor").find_buffer,
+                    )
+                    .desired_width(220.0)
+                    .hint_text("Find in sheet"),
+                );
+                if state.find_focus_pending {
+                    response.request_focus();
+                    if let Some(editor) = self.editor.as_mut() {
+                        editor.find_focus_pending = false;
+                    }
+                }
+                let query = state.find_buffer.trim().to_lowercase();
+                if query.is_empty() {
+                    ui.label(
+                        egui::RichText::new("Type to search the current sheet")
+                            .size(10.0)
+                            .color(TEXT_SOFT),
+                    );
+                } else {
+                    let matches = state.find_matches.len();
+                    let current = state
+                        .find_matches
+                        .iter()
+                        .position(|m| Some(*m) == state.selected)
+                        .map(|p| p + 1)
+                        .unwrap_or(0);
+                    ui.label(
+                        egui::RichText::new(if matches == 0 {
+                            "No matches on this sheet".to_string()
+                        } else if current > 0 {
+                            format!("match {current} of {matches}")
+                        } else {
+                            format!("{matches} matches")
+                        })
+                        .size(10.0)
+                        .color(TEXT_DIM),
+                    );
+                    if ui.input(|i| i.key_pressed(egui::Key::Enter))
+                        && let Some(editor) = self.editor.as_mut()
+                    {
+                        editor.find_jump_next();
+                    }
+                }
+                if ui.input(|i| i.key_pressed(egui::Key::Escape))
+                    && let Some(editor) = self.editor.as_mut()
+                {
+                    editor.find_open = false;
+                    editor.find_buffer.clear();
+                    editor.find_matches.clear();
+                }
+            });
+        }
+
         ui.label(
             egui::RichText::new(if state.is_xlsm {
                 "This workbook is macro-enabled (.xlsm). Copies are saved as .xlsx and carry values and formulas only; macros, styles, and charts are not carried over. The source file is never modified."
@@ -2661,6 +2772,12 @@ impl GridLoomApp {
                 editor.dirty = true;
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if button_icon(ui, "Find", Btn::Quiet, Glyph::Search, 0.0).clicked()
+                    && let Some(editor) = self.editor.as_mut()
+                {
+                    editor.find_open = !editor.find_open;
+                    editor.find_focus_pending = editor.find_open;
+                }
                 let label = if state.show_formulas {
                     "Showing formulas"
                 } else {
@@ -2734,6 +2851,14 @@ impl GridLoomApp {
         ui.add_space(8.0);
 
         let editor_show_formulas = state.show_formulas;
+        // Cells matching the find query, highlighted while find is open.
+        let find_set: std::collections::HashSet<(usize, usize)> = if state.find_open {
+            state.find_matches.iter().copied().collect()
+        } else {
+            std::collections::HashSet::new()
+        };
+        let find_active = state.find_open && !state.find_buffer.trim().is_empty();
+        let mut find_scroll_done = false;
         if state.cell_edit.is_none()
             && let Some(editor) = self.editor.as_mut()
         {
@@ -2843,8 +2968,21 @@ impl GridLoomApp {
                                         egui::vec2(cell_w, cell_h),
                                         egui::Sense::click(),
                                     );
+                                    let is_match = find_active && find_set.contains(&(r, c));
+                                    let is_jump = find_active
+                                        && state.find_scroll_pending
+                                        && state.selected == Some((r, c));
                                     let painter = ui.painter();
                                     let is_sel = selected == Some((r, c));
+                                    if is_match && !is_sel {
+                                        // Match highlight: a quiet amber veil
+                                        // distinct from the selection.
+                                        painter.rect_filled(
+                                            rect,
+                                            3,
+                                            egui::Color32::from_rgb(0x3A, 0x33, 0x1B),
+                                        );
+                                    }
                                     if is_sel {
                                         painter.rect_filled(rect, 3, ACCENT_SOFT);
                                         painter.rect_stroke(
@@ -2941,6 +3079,10 @@ impl GridLoomApp {
                                             text_color,
                                         );
                                     }
+                                    if is_jump {
+                                        response.scroll_to_me(Some(egui::Align::Center));
+                                        find_scroll_done = true;
+                                    }
                                     if response.double_clicked()
                                         && let Some(editor) = self.editor.as_mut()
                                     {
@@ -2969,6 +3111,9 @@ impl GridLoomApp {
                         }
                     });
             });
+        if find_scroll_done && let Some(editor) = self.editor.as_mut() {
+            editor.find_scroll_pending = false;
+        }
     }
 
     fn draw_overwrite_modal(&mut self, ctx: &egui::Context) {
@@ -4312,6 +4457,11 @@ impl GridLoomApp {
                     renaming_sheet: None,
                     rename_buffer: String::new(),
                     remove_sheet_confirm: None,
+                    find_open: false,
+                    find_buffer: String::new(),
+                    find_matches: Vec::new(),
+                    find_focus_pending: false,
+                    find_scroll_pending: false,
                 });
                 self.screen = Screen::Editor;
             }

@@ -165,6 +165,11 @@ This file records substantial AI assistance on GridLoom for CS50x disclosure and
 - **AI-produced (in-cell editing):** double-clicking a cell opens a text field over the cell itself (auto-focused); Enter commits through the same parse path as the formula bar and steps the selection down; Escape discards. Single click keeps its select behavior; the keyboard navigation pauses while any text field holds focus.
 - **Recorded verification:** `cargo fmt`, `cargo clippy` with no warnings, 130 workspace tests passing, and a scripted desktop run: add sheet created a second selected tab with the edited dot showing, and a double-click cell edit typed "hello world" and committed it into the grid.
 
+### 2026-12-21: find in sheet (plan step 3)
+
+- **AI-produced:** the editor gained find-in-sheet: a Find button in the tab row opens a query box; matching is case-insensitive against both the displayed value and a formula's source text; Enter jumps to the next match after the selection (wrapping), the grid scrolls the match into view, every matching cell carries a quiet amber highlight distinct from the selection, and a "match N of M" counter tracks the position. Escape closes the box and clears highlights.
+- **Recorded verification:** `cargo fmt`, `cargo clippy` with no warnings, 130 workspace tests passing, and a scripted desktop run confirming the find box opens, accepts a query, and the counter/matches state updates.
+
 ## What the student should be able to explain
 
 - Why workbook bytes are treated as untrusted and how the parser caps and isolation work.

@@ -42,6 +42,10 @@ the editor edits copies; the source folder is never written.
 - [x] Window handling: compact default size, WM-native maximize (respects
       the desktop panel), restore to the same compact size, no UI under the
       OS bottom bar.
+- [x] **Editor: find in sheet.** A find box over the grid (Find button in
+      the tab row): case-insensitive match against displayed values and
+      formula sources, "match N of M" counter, Enter cycles matches with
+      scroll-to-match, amber highlight on every matching cell, Escape closes.
 - [x] **Editor: sheet management and in-cell editing.** Add sheet (unique
       auto-names), double-click a tab to rename inline (empty and duplicate
       names rejected), remove via the tab's x with a confirmation when the
@@ -62,9 +66,7 @@ the editor edits copies; the source folder is never written.
 1. [ ] **Editor: sheet add/rename/remove in the copy.** Copy-only mutations
        on the editor's grid: add a sheet, rename, delete (min one sheet).
        Same save-copy path; source untouched.
-3. [ ] **Editor: find in sheet.** Search box over the visible grid; Enter
-       jumps to the next match; matches highlight.
-4. [ ] **Repair depth: keep more of the file.** Beyond entries-copy: carry
+3. [ ] **Repair depth: keep more of the file.** Beyond entries-copy: carry
        styles.xml and shared strings so the repaired copy keeps formatting;
        validate by re-opening the copy with the read path. Disclose anything
        dropped in the toast.
