@@ -4488,7 +4488,16 @@ impl GridLoomApp {
                 font_strong(13.0),
                 TEXT,
                 (ui.available_width() * 0.35).clamp(70.0, 320.0),
-            );
+            )
+            .on_hover_text(format!(
+                "{} Source file: {}",
+                if state.is_xlsm {
+                    "Macro-enabled workbook. Copies are saved as .xlsx and carry values, formulas, and basic formatting; macros, charts, images, conditional formatting, and data validation are not carried over. The source file is never modified."
+                } else {
+                    "Copies keep values, formulas, and basic formatting; charts, images, macros, conditional formatting, and data validation are not carried over. The source file is never modified."
+                },
+                state.relative_path
+            ));
             // Quick Access undo/redo, the way Excel keeps them top-left.
             // Compact widths skip these text buttons; the ribbon's
             // Clipboard group carries Undo/Redo instead.
@@ -4711,17 +4720,6 @@ impl GridLoomApp {
             }
         }
 
-        ui.label(
-            egui::RichText::new(if state.is_xlsm {
-                "This workbook is macro-enabled (.xlsm). Copies are saved as .xlsx with values, formulas, and basic formatting (fonts, fills, borders, number formats, widths, merges, freeze panes); macros, charts, images, conditional formatting, and data validation are not carried over. The source file is never modified."
-            } else {
-                "Copies keep values, formulas, and basic formatting (fonts, fills, borders, number formats, widths, merges, freeze panes); charts, images, macros, conditional formatting, and data validation are not carried over. The source file is never modified."
-            })
-            .italics()
-            .size(10.0)
-            .color(TEXT_SOFT),
-        );
-        ui.add_space(4.0);
         self.draw_ribbon(ui);
         ui.add_space(4.0);
 
@@ -5335,6 +5333,9 @@ impl GridLoomApp {
         let selected = state.selected;
         egui::ScrollArea::both()
             .auto_shrink(false)
+            // Reserve room for the status bar below; a full-height scroll
+            // area would push it off the window.
+            .max_height((ui.available_height() - 30.0).max(120.0))
             .id_salt("editor-grid")
             .show(ui, |ui| {
                 let header_h = 20.0;
@@ -8746,6 +8747,60 @@ mod editor_grid_render_tests {
         assert_eq!(
             cell_text_color(&CellFormat::default(), &formula, false),
             ACCENT_INK
+        );
+    }
+
+    /// A grid whose cells carry explicit black fonts and white fills
+    /// (typical library-generated .xlsx) must still paint readable text:
+    /// no text section may come out pure black on the dark canvas.
+    /// Regression: at the smallest supported window the grid must still
+    /// reach the lower half of the screen - chrome may never squeeze the
+    /// worksheet out of view (the "cells invisible" report).
+    #[test]
+    fn grid_stays_visible_at_minimum_window() {
+        let data_dir = std::env::temp_dir().join(format!(
+            "gridloom-grid-min-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&data_dir).expect("temp data dir");
+        let state = gridloom_app::initialize_state(&data_dir);
+        let events = std::sync::Arc::new(EventQueue::default());
+        let mut app = GridLoomApp::new(state, events);
+        app.editor = Some(editor_with(fixture_grid()));
+        app.screen = Screen::Editor;
+
+        let ctx = egui::Context::default();
+        apply_fonts(&ctx);
+        apply_theme(&ctx);
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::pos2(0.0, 0.0),
+                egui::vec2(880.0, 600.0),
+            )),
+            ..Default::default()
+        };
+        let _first = ctx.run(input.clone(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| app.draw_editor(ui));
+        });
+        let out = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| app.draw_editor(ui));
+        });
+        let _ = std::fs::remove_dir_all(&data_dir);
+        // Cell text painted in the lower third of the window means the grid
+        // occupies real screen space below the chrome.
+        let lower_text = out
+            .shapes
+            .iter()
+            .filter(|c| matches!(c.shape, egui::Shape::Text(_)))
+            .filter(|c| c.clip_rect.top() > 380.0 && c.clip_rect.bottom() <= 600.0)
+            .count();
+        assert!(
+            lower_text >= 6,
+            "at 880x600 only {lower_text} text shapes painted in the grid band; the worksheet is being pushed off screen"
         );
     }
 
