@@ -185,6 +185,11 @@ This file records substantial AI assistance on GridLoom for CS50x disclosure and
 - **AI-produced:** the editor takes a grid snapshot before every mutation (cell edits, formula-bar commits, sheet add/rename/remove) and replays it on Ctrl+Z / Ctrl+Y (Shift swaps the direction), capped at 50 steps and covered by two unit tests. Columns auto-size to their content between 64 and 220 pixels so text is readable without resize handles, and every sheet draws a minimum 40x16 cell canvas around its data so a two-row sheet still looks like a worksheet instead of a few floating marks. After Enter in the formula bar or an in-cell editor, focus is surrendered back to the grid - the Excel behavior - so undo, redo, and navigation keys work immediately.
 - **Recorded verification:** `cargo fmt`, `cargo clippy` with no warnings, 132 workspace tests passing (including the two new undo/redo tests), and a live run confirming the full 40x16 canvas renders.
 
+### 2026-12-21: repair package hygiene, CF/DV painting, subagent cleanup
+
+- **AI-produced:** finished the repair-depth work a failed subagent left half-done: `RepairReport` gained real `skipped_part_names`/`skipped_parts_total` (capped, sanitized package paths) and `ensure_content_type_overrides` now rewrites the copy's `[Content_Types].xml` with the overrides Excel requires for worksheet, styles, and shared-strings parts - salvaged packages that calamine tolerates but Excel rejects now open in Excel. The repair toast discloses the re-registered parts and any nameless skipped parts. On the editor side, conditional-formatting `cellIs` fills/fonts now overlay the stored format in the cell painter and data-validated cells carry a corner dot; `distinct_values` skips a configurable number of header rows so filter lists exclude headers. Fixed the subagent's three broken tests (they assumed `ensure` pads a full grid; it grows one cell) and gave the two clippy-complex types names.
+- **Recorded verification:** `cargo fmt` clean, `cargo clippy` with no warnings, all workspace tests passing (49 core including the repaired autofilter/text-to-columns tests; desktop render tests proving black-font grids paint readable text).
+
 ## What the student should be able to explain
 
 - Why workbook bytes are treated as untrusted and how the parser caps and isolation work.

@@ -14,8 +14,10 @@ eframe = "0.33.3"
 egui = "0.33.3"
 image = { version = "0.25", default-features = false, features = ["png"] }
 
-[target.'cfg(target_os = "linux")'.dependencies]
+# rfd has no Android/iOS backend; mobile builds go through the cfg-gated
+# dialog helpers in main.rs (system picker arrives with packaging).
+[target.'cfg(all(not(any(target_os = "android", target_os = "ios")), target_os = "linux"))'.dependencies]
 rfd = { version = "0.18.0", default-features = false, features = ["gtk3"] }
 
-[target.'cfg(not(target_os = "linux"))'.dependencies]
+[target.'cfg(all(not(any(target_os = "android", target_os = "ios")), not(target_os = "linux")))'.dependencies]
 rfd = { version = "0.18.0", default-features = false }

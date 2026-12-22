@@ -429,6 +429,155 @@ pub fn feature_vba_unreadable(relative_path: &str) -> Finding {
     )
 }
 
+pub fn feature_conditional_formatting(relative_path: &str, count: usize) -> Finding {
+    make(
+        ANALYSIS_FEATURE_UNINSPECTED,
+        Severity::Info,
+        Confidence::Confirmed,
+        Some(relative_path.to_string()),
+        None,
+        format!(
+            "{count} conditional formatting rule(s) are present. Their rules were not evaluated."
+        ),
+        "Conditional formatting is present; its rules were not evaluated. The scanner counts cfRule elements in worksheet XML but does not apply, validate, or interpret any rule.",
+        "Formatting rules can highlight or hide patterns in cells during review. A static formula scan does not explain why those cells were emphasized.",
+        vec![
+            "Rules were counted from worksheet XML; their priorities, ranges, formulas, and effects were not evaluated."
+                .to_string(),
+            "Cell values and cached results were not inspected.".to_string(),
+        ],
+        "Review conditional formatting in a copy of the workbook if the highlighted cells matter.",
+        Vec::new(),
+    )
+}
+
+pub fn feature_data_validations(relative_path: &str, count: usize) -> Finding {
+    make(
+        ANALYSIS_FEATURE_UNINSPECTED,
+        Severity::Info,
+        Confidence::Confirmed,
+        Some(relative_path.to_string()),
+        None,
+        format!("{count} data validation(s) are present. Their conditions were not evaluated."),
+        "Data validations are present; their conditions were not evaluated. The scanner counts dataValidation elements in worksheet XML but does not check any cell against them.",
+        "Input restrictions that look enforced in a spreadsheet application are not verified here, and cell values are not read against them.",
+        vec![
+            "Validation types, ranges, lists, and error behaviour were not evaluated.".to_string(),
+            "Cell values were not inspected or checked against the validations.".to_string(),
+        ],
+        "Review data validations in a copy of the workbook if input restrictions matter.",
+        Vec::new(),
+    )
+}
+
+pub fn feature_tables(relative_path: &str, count: usize) -> Finding {
+    make(
+        ANALYSIS_FEATURE_UNINSPECTED,
+        Severity::Info,
+        Confidence::Confirmed,
+        Some(relative_path.to_string()),
+        None,
+        format!(
+            "{count} worksheet table part(s) are present. Their definitions were not validated."
+        ),
+        "Worksheet tables (ListObject parts) are present in the package. The scanner counts the parts but does not validate their definitions.",
+        "Structured references are mapped by table name and marked ambiguous in the dependency graph, so table-based dependencies are not fully resolved.",
+        vec![
+            "Table definitions, columns, and ranges were not validated against the worksheets.".to_string(),
+            "Presence of a table part is confirmed; whether any formula uses it is reported separately in the graph.".to_string(),
+        ],
+        "Review table definitions in a copy of the workbook if structured references matter.",
+        Vec::new(),
+    )
+}
+
+pub fn feature_pivot_caches(relative_path: &str, count: usize) -> Finding {
+    make(
+        ANALYSIS_FEATURE_UNINSPECTED,
+        Severity::Info,
+        Confidence::Confirmed,
+        Some(relative_path.to_string()),
+        None,
+        format!(
+            "{count} pivot cache definition(s) are present. Cached pivot data was not inspected or refreshed."
+        ),
+        "Pivot cache definitions are present in the package. The scanner does not inspect cached pivot records and never refreshes them.",
+        "Pivot results displayed from a cache can be stale relative to their source data, and that freshness is not checked here.",
+        vec![
+            "Only pivot cache definition parts were counted; cached records and pivot tables were not inspected."
+                .to_string(),
+            "No recalculation was performed.".to_string(),
+        ],
+        "Refresh and review pivot tables in a copy of the workbook if their current values matter.",
+        Vec::new(),
+    )
+}
+
+pub fn feature_merged_cells(relative_path: &str, count: usize) -> Finding {
+    make(
+        ANALYSIS_FEATURE_UNINSPECTED,
+        Severity::Info,
+        Confidence::Confirmed,
+        Some(relative_path.to_string()),
+        None,
+        format!("{count} merged cell range(s) are present. The merged ranges were counted, not interpreted."),
+        "Merged cells are present; the merged ranges were counted, not interpreted. The scanner counts mergeCell elements in worksheet XML but does not use them to interpret values or references.",
+        "Merged ranges change which cell anchors a value and can make row-and-column review misleading.",
+        vec![
+            "Merged ranges were counted from worksheet XML; their anchors and contents were not interpreted."
+                .to_string(),
+            "Cell values were not inspected.".to_string(),
+        ],
+        "Review merged ranges in a copy of the workbook if cell layout matters.",
+        Vec::new(),
+    )
+}
+
+pub fn feature_comments(relative_path: &str) -> Finding {
+    make(
+        ANALYSIS_FEATURE_UNINSPECTED,
+        Severity::Info,
+        Confidence::Confirmed,
+        Some(relative_path.to_string()),
+        None,
+        "Comment parts are present. Comment content was not read.".to_string(),
+        "Comment parts are present in the package. The scanner only notes their presence from part names; comment text, authors, and threads were not read.",
+        "Reviewer notes in comments may contain explanations or warnings that this report does not show.",
+        vec![
+            "Comment content was not read, extracted, or reported.".to_string(),
+            "Absence of comment parts in this inventory does not prove a workbook has no annotations elsewhere.".to_string(),
+        ],
+        "Read comments in a copy of the workbook if reviewer notes matter.",
+        Vec::new(),
+    )
+}
+
+pub fn feature_drawing_parts(
+    relative_path: &str,
+    charts_count: usize,
+    images_count: usize,
+    drawings_count: usize,
+) -> Finding {
+    make(
+        ANALYSIS_FEATURE_UNINSPECTED,
+        Severity::Info,
+        Confidence::Confirmed,
+        Some(relative_path.to_string()),
+        None,
+        format!(
+            "Chart parts: {charts_count}. Image parts: {images_count}. Drawing parts: {drawings_count}. Their contents were not inspected."
+        ),
+        "Chart, image, or drawing parts are present in the package. The scanner counts the parts but does not inspect what they display.",
+        "Values presented only in charts or drawings are not represented in cell or formula findings, so a missing finding here is not proof that the workbook shows nothing extra.",
+        vec![
+            "Part contents were not parsed or read; only part counts are reported.".to_string(),
+            "Chart data ranges may point at worksheet cells, but those links are not resolved by this inventory.".to_string(),
+        ],
+        "Review charts and drawings in a copy of the workbook if what they display matters.",
+        Vec::new(),
+    )
+}
+
 pub fn feature_graph_truncated(limit: usize) -> Finding {
     make(
         ANALYSIS_FEATURE_UNINSPECTED,
@@ -487,5 +636,28 @@ mod tests {
         );
         assert!(finding.evidence.contains("very hidden"));
         assert_eq!(finding.related_nodes, vec!["sheet:id".to_string()]);
+    }
+
+    #[test]
+    fn feature_presence_findings_are_info_without_certainty_claims() {
+        let finding = feature_conditional_formatting("book.xlsx", 3);
+        assert_eq!(finding.rule_id, "ANALYSIS.FEATURE_UNINSPECTED");
+        assert_eq!(finding.severity, Severity::Info);
+        assert_eq!(finding.confidence, Confidence::Confirmed);
+        assert!(
+            finding
+                .evidence
+                .contains("3 conditional formatting rule(s)")
+        );
+        assert!(finding.evidence.contains("not evaluated"));
+        assert!(finding.explanation.contains("not evaluated"));
+
+        let comments = feature_comments("book.xlsx");
+        assert_eq!(comments.severity, Severity::Info);
+        assert!(comments.evidence.contains("not read"));
+
+        let drawings = feature_drawing_parts("book.xlsx", 1, 2, 3);
+        assert!(drawings.evidence.contains("Chart parts: 1"));
+        assert!(drawings.why_it_matters.contains("not proof"));
     }
 }

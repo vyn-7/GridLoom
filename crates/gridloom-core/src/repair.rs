@@ -22,6 +22,12 @@ use zip::write::SimpleFileOptions;
 use crate::limits::AnalysisLimits;
 use crate::text::sanitize_reason;
 
+/// Maximum number of skipped part names retained in a [`RepairReport`]
+/// (and in [`RepairReport::content_type_override_part_names`]). The total
+/// counts are always reported separately, so capping the names never hides
+/// how many entries were affected.
+pub const MAX_SKIPPED_PART_NAMES: usize = 20;
+
 /// Outcome of a successful repair copy.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RepairReport {
@@ -29,6 +35,20 @@ pub struct RepairReport {
     pub entries_copied: usize,
     /// Entries present in the source that could not be recovered.
     pub entries_skipped: usize,
+    /// Sanitized package part paths of skipped entries, capped at
+    /// [`MAX_SKIPPED_PART_NAMES`]. Paths only — never entry contents.
+    /// Entries skipped without a readable name are counted in
+    /// `entries_skipped`/`skipped_parts_total` but cannot be named here.
+    pub skipped_part_names: Vec<String>,
+    /// Total number of skipped parts. Matches `entries_skipped`; kept as
+    /// its own field so the capped name list is never read as the total.
+    pub skipped_parts_total: usize,
+    /// Number of `[Content_Types].xml` overrides added for recovered
+    /// styles, shared-strings, and worksheet parts that had none.
+    pub content_type_overrides_added: usize,
+    /// Sanitized part paths that gained a content-type override, capped
+    /// at [`MAX_SKIPPED_PART_NAMES`].
+    pub content_type_override_part_names: Vec<String>,
     /// Whether a stale calcChain part (and its references) was removed.
     pub removed_calc_chain: bool,
     /// Sheets the validated copy opens with.
@@ -36,6 +56,15 @@ pub struct RepairReport {
     /// True when recovery scanned local file headers because the central
     /// directory was unusable.
     pub recovered_from_local_headers: bool,
+    /// Whether the source package carried a styles part into the copy, so
+    /// formatting survives the rebuild.
+    pub styles_preserved: bool,
+    /// Whether the source package carried its shared-strings part into
+    /// the copy.
+    pub shared_strings_preserved: bool,
+    /// Findings from re-scanning the repaired copy on its own. None when
+    /// the re-check could not run; the copy still validated by opening.
+    pub remaining_findings: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -77,7 +106,62 @@ impl std::error::Error for RepairError {}
 pub(crate) struct SalvageOutcome {
     pub entries: Vec<(String, Vec<u8>)>,
     pub skipped: usize,
+    /// Sanitized names of skipped entries, capped at
+    /// [`MAX_SKIPPED_PART_NAMES`]. `skipped` remains the authoritative total.
+    pub skipped_names: Vec<String>,
     pub via_local_headers: bool,
+}
+
+/// Bound a raw package entry name for disclosure.
+///
+/// Entry names are untrusted workbook content, so the result is a package
+/// path only: backslashes become `/`, absolute/drive prefixes and `.`/`..`
+/// components are dropped, control characters are stripped, and the length
+/// is capped. Returns `None` when nothing path-like remains.
+fn sanitize_part_name(raw: &str) -> Option<String> {
+    const MAX_PART_NAME_CHARS: usize = 200;
+    let mut parts: Vec<String> = Vec::new();
+    for (index, component) in raw.replace('\\', "/").split('/').enumerate() {
+        if component.is_empty() || component == "." || component == ".." {
+            continue;
+        }
+        // Drop a leading drive-like component such as `C:`.
+        if index == 0
+            && component.len() == 2
+            && component.ends_with(':')
+            && component[..1].chars().all(|c| c.is_ascii_alphabetic())
+        {
+            continue;
+        }
+        let cleaned: String = component
+            .chars()
+            .filter(|c| !c.is_control())
+            .collect::<String>()
+            .trim()
+            .to_string();
+        if cleaned.is_empty() || cleaned == "." || cleaned == ".." {
+            continue;
+        }
+        parts.push(cleaned);
+    }
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join("/").chars().take(MAX_PART_NAME_CHARS).collect())
+    }
+}
+
+/// Record a skipped entry's sanitized name, honouring the cap and keeping
+/// first-seen order without duplicates.
+fn push_skipped_name(names: &mut Vec<String>, raw_name: &str) {
+    if names.len() >= MAX_SKIPPED_PART_NAMES {
+        return;
+    }
+    if let Some(cleaned) = sanitize_part_name(raw_name)
+        && !names.contains(&cleaned)
+    {
+        names.push(cleaned);
+    }
 }
 
 fn read_source_bytes(source: &Path, limits: &AnalysisLimits) -> Result<Vec<u8>, RepairError> {
@@ -113,6 +197,7 @@ fn salvage_via_central_directory(bytes: &[u8], limits: &AnalysisLimits) -> Optio
     }
     let mut entries: Vec<(String, Vec<u8>)> = Vec::new();
     let mut skipped = 0usize;
+    let mut skipped_names: Vec<String> = Vec::new();
     let mut total: u64 = 0;
     for index in 0..count {
         let mut entry = match archive.by_index(index) {
@@ -129,6 +214,8 @@ fn salvage_via_central_directory(bytes: &[u8], limits: &AnalysisLimits) -> Optio
             Ok(name) => name.into_owned(),
             Err(_) => {
                 skipped += 1;
+                let raw = String::from_utf8_lossy(entry.name_raw()).into_owned();
+                push_skipped_name(&mut skipped_names, &raw);
                 continue;
             }
         };
@@ -140,12 +227,16 @@ fn salvage_via_central_directory(bytes: &[u8], limits: &AnalysisLimits) -> Optio
                 total += data.len() as u64;
                 entries.push((name, data));
             }
-            _ => skipped += 1,
+            _ => {
+                skipped += 1;
+                push_skipped_name(&mut skipped_names, &name);
+            }
         }
     }
     Some(SalvageOutcome {
         entries,
         skipped,
+        skipped_names,
         via_local_headers: false,
     })
 }
@@ -207,6 +298,7 @@ fn salvage_via_local_headers(bytes: &[u8], limits: &AnalysisLimits) -> SalvageOu
     let mut entries: Vec<(String, Vec<u8>)> = Vec::new();
     let mut seen: Vec<String> = Vec::new();
     let mut skipped = 0usize;
+    let mut skipped_names: Vec<String> = Vec::new();
     let mut total: u64 = 0;
     let mut pos = 0usize;
     let mut guard = 0usize;
@@ -272,11 +364,13 @@ fn salvage_via_local_headers(bytes: &[u8], limits: &AnalysisLimits) -> SalvageOu
                     entries.push((name, data));
                 } else {
                     skipped += 1;
+                    push_skipped_name(&mut skipped_names, &name);
                 }
                 pos = end.max(start + 4);
             }
             None => {
                 skipped += 1;
+                push_skipped_name(&mut skipped_names, &name);
                 pos = start + 4;
             }
         }
@@ -285,6 +379,7 @@ fn salvage_via_local_headers(bytes: &[u8], limits: &AnalysisLimits) -> SalvageOu
     SalvageOutcome {
         entries,
         skipped,
+        skipped_names,
         via_local_headers: true,
     }
 }
@@ -314,6 +409,7 @@ pub(crate) fn salvage_entries(
         None => Ok(SalvageOutcome {
             entries: Vec::new(),
             skipped: 0,
+            skipped_names: Vec::new(),
             via_local_headers: true,
         }),
     }
@@ -409,6 +505,61 @@ pub(crate) fn salvage_to_tempfile(
     Some((path, outcome))
 }
 
+/// Add the `[Content_Types].xml` overrides Excel requires for the parts the
+/// copy carries (worksheets, styles, shared strings). Salvaged packages
+/// often lack them; calamine tolerates that, Excel does not. Idempotent.
+/// Returns the addition count and the part names (capped, paths only).
+fn ensure_content_type_overrides(entries: &mut [(String, Vec<u8>)]) -> (usize, Vec<String>) {
+    const WORKSHEET: &str =
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml";
+    const STYLES: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml";
+    const SHARED: &str =
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml";
+    let Some(index) = entries
+        .iter()
+        .position(|(name, _)| name.eq_ignore_ascii_case("[Content_Types].xml"))
+    else {
+        return (0, Vec::new());
+    };
+    let Ok(text) = std::str::from_utf8(&entries[index].1) else {
+        return (0, Vec::new());
+    };
+    let mut types = String::from(text);
+    let mut added = 0usize;
+    let mut names: Vec<String> = Vec::new();
+    for (name, _) in entries.iter() {
+        let lower = name.to_lowercase();
+        let content_type = if lower == "xl/styles.xml" {
+            STYLES
+        } else if lower == "xl/sharedstrings.xml" {
+            SHARED
+        } else if lower.starts_with("xl/worksheets/sheet") && lower.ends_with(".xml") {
+            WORKSHEET
+        } else {
+            continue;
+        };
+        let part = format!("PartName=\"/{lower}\"");
+        if types.contains(&part) {
+            continue;
+        }
+        let Some(cut) = types.rfind("</Types>") else {
+            return (added, names);
+        };
+        types.insert_str(
+            cut,
+            &format!("<Override {part} ContentType=\"{content_type}\"/>"),
+        );
+        added += 1;
+        if names.len() < MAX_SKIPPED_PART_NAMES {
+            names.push(lower);
+        }
+    }
+    if added > 0 {
+        entries[index].1 = types.into_bytes();
+    }
+    (added, names)
+}
+
 /// Repair a damaged workbook into a NEW file at `dest`. The source is only
 /// read. The copy is validated by opening it before it is put in place;
 /// a failed validation leaves no destination file behind.
@@ -442,7 +593,17 @@ pub fn repair_workbook_copy(
     if outcome.entries.is_empty() || !has_workbook_part(&outcome.entries) {
         return Err(RepairError::NoRecoverableEntries);
     }
+    let styles_preserved = outcome
+        .entries
+        .iter()
+        .any(|(name, _)| name.eq_ignore_ascii_case("xl/styles.xml"));
+    let shared_strings_preserved = outcome
+        .entries
+        .iter()
+        .any(|(name, _)| name.eq_ignore_ascii_case("xl/sharedStrings.xml"));
     let removed_calc_chain = strip_calc_chain(&mut outcome.entries);
+    let (content_type_overrides_added, override_names) =
+        ensure_content_type_overrides(&mut outcome.entries);
     let entries_copied = outcome.entries.len();
     let entries_skipped = outcome.skipped;
     let via_local = outcome.via_local_headers;
@@ -473,10 +634,39 @@ pub fn repair_workbook_copy(
     Ok(RepairReport {
         entries_copied,
         entries_skipped,
+        skipped_part_names: outcome.skipped_names,
+        skipped_parts_total: entries_skipped,
+        content_type_overrides_added,
+        content_type_override_part_names: override_names,
         removed_calc_chain,
         sheets_recovered,
         recovered_from_local_headers: via_local,
+        styles_preserved,
+        shared_strings_preserved,
+        remaining_findings: recheck_findings(dest),
     })
+}
+
+/// Re-scan the finished copy alone in a scratch folder and count its
+/// findings, so the report can say how usable the copy is as a number.
+/// Best-effort: any failure (including an unreadable scratch dir) yields
+/// None and never fails the repair. The scratch copy is deleted.
+fn recheck_findings(dest: &Path) -> Option<usize> {
+    use crate::limits::ScanLimits;
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let dir = std::env::temp_dir().join(format!("gridloom-recheck-{}-{nanos}", std::process::id()));
+    std::fs::create_dir_all(&dir).ok()?;
+    let result = (|| -> Option<usize> {
+        let name = dest.file_name()?;
+        std::fs::copy(dest, dir.join(name)).ok()?;
+        let report = crate::scan::scan_directory(&dir, &ScanLimits::default()).ok()?;
+        Some(report.totals.findings_total)
+    })();
+    let _ = std::fs::remove_dir_all(&dir);
+    result
 }
 
 #[cfg(test)]
@@ -512,6 +702,7 @@ mod tests {
                         GridValue::Bool(true),
                     ],
                 ],
+                ..SheetGrid::default()
             }],
             truncated: false,
         };
@@ -532,6 +723,8 @@ mod tests {
             .expect("repair truncated");
         assert!(report.entries_copied >= 4, "report: {report:?}");
         assert!(report.sheets_recovered >= 1);
+        assert!(report.styles_preserved, "report: {report:?}");
+        assert!(report.remaining_findings.is_some(), "report: {report:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
