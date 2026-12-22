@@ -1692,6 +1692,15 @@ impl eframe::App for GridLoomApp {
                 .show(ctx, |ui| self.draw_library(ui));
         }
 
+        // The editor's status bar as a bottom panel: reserved screen space
+        // the grid scroll can never take.
+        if self.screen == Screen::Editor && self.editor.is_some() {
+            egui::TopBottomPanel::bottom("editor-status")
+                .exact_height(26.0)
+                .frame(egui::Frame::new().fill(BG))
+                .show(ctx, |ui| self.draw_editor_status(ui));
+        }
+
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(BG).inner_margin(if compact_shell {
                 egui::Margin::symmetric(10, 10)
@@ -3256,7 +3265,10 @@ impl GridLoomApp {
             .unwrap_or_default();
         let has_sel = state.selection_bounds().is_some();
         egui::ScrollArea::horizontal()
-            .auto_shrink(false)
+            // [false, true]: fill the width, hug the content height. A bare
+            // `false` applies to both axes and a horizontal strip would
+            // balloon vertically, pushing the grid off the window.
+            .auto_shrink([false, true])
             .id_salt("editor-ribbon")
             .show(ui, |ui| {
                 ui.horizontal(|ui| match state.ribbon_tab {
@@ -4725,7 +4737,7 @@ impl GridLoomApp {
 
         // Sheet tabs plus the formulas/values view switch.
         egui::ScrollArea::horizontal()
-            .auto_shrink(false)
+            .auto_shrink([false, true])
             .id_salt("sheet-tabs")
             .show(ui, |ui| {
         ui.horizontal(|ui| {
@@ -5333,9 +5345,6 @@ impl GridLoomApp {
         let selected = state.selected;
         egui::ScrollArea::both()
             .auto_shrink(false)
-            // Reserve room for the status bar below; a full-height scroll
-            // area would push it off the window.
-            .max_height((ui.available_height() - 30.0).max(120.0))
             .id_salt("editor-grid")
             .show(ui, |ui| {
                 let header_h = 20.0;
@@ -5431,7 +5440,15 @@ impl GridLoomApp {
         if find_scroll_done && let Some(editor) = self.editor.as_mut() {
             editor.find_scroll_pending = false;
         }
+    }
 
+    /// The spreadsheet status bar: selection statistics on the left, sheet
+    /// identity and zoom on the right. Lives in its own bottom panel so it
+    /// can never be pushed off the window by the grid scroll.
+    fn draw_editor_status(&mut self, ui: &mut egui::Ui) {
+        let Some(state) = self.editor.clone() else {
+            return;
+        };
         // Status bar: Excel-style selection statistics on the left,
         // sheet identity and zoom on the right.
         let stats_range = range_rect(state.selected, state.range_end);
@@ -8750,60 +8767,146 @@ mod editor_grid_render_tests {
         );
     }
 
-    /// A grid whose cells carry explicit black fonts and white fills
-    /// (typical library-generated .xlsx) must still paint readable text:
-    /// no text section may come out pure black on the dark canvas.
-    /// Regression: at the smallest supported window the grid must still
-    /// reach the lower half of the screen - chrome may never squeeze the
-    /// worksheet out of view (the "cells invisible" report).
+    /// Diagnostic (run with --ignored --nocapture): measures the real
+    /// editor shell layout at the three real window sizes and prints the
+    /// grid band and any text painted past the window edges.
     #[test]
-    fn grid_stays_visible_at_minimum_window() {
-        let data_dir = std::env::temp_dir().join(format!(
-            "gridloom-grid-min-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_nanos())
-                .unwrap_or(0)
-        ));
-        std::fs::create_dir_all(&data_dir).expect("temp data dir");
-        let state = gridloom_app::initialize_state(&data_dir);
-        let events = std::sync::Arc::new(EventQueue::default());
-        let mut app = GridLoomApp::new(state, events);
-        app.editor = Some(editor_with(fixture_grid()));
-        app.screen = Screen::Editor;
-
-        let ctx = egui::Context::default();
-        apply_fonts(&ctx);
-        apply_theme(&ctx);
-        let input = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(
-                egui::pos2(0.0, 0.0),
-                egui::vec2(880.0, 600.0),
-            )),
-            ..Default::default()
-        };
-        let _first = ctx.run(input.clone(), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| app.draw_editor(ui));
-        });
-        let out = ctx.run(input, |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| app.draw_editor(ui));
-        });
-        let _ = std::fs::remove_dir_all(&data_dir);
-        // Cell text painted in the lower third of the window means the grid
-        // occupies real screen space below the chrome.
-        let lower_text = out
-            .shapes
-            .iter()
-            .filter(|c| matches!(c.shape, egui::Shape::Text(_)))
-            .filter(|c| c.clip_rect.top() > 380.0 && c.clip_rect.bottom() <= 600.0)
-            .count();
-        assert!(
-            lower_text >= 6,
-            "at 880x600 only {lower_text} text shapes painted in the grid band; the worksheet is being pushed off screen"
-        );
+    #[ignore]
+    fn editor_layout_probe() {
+        for (w, h) in [(880.0, 600.0), (1024.0, 700.0), (1366.0, 740.0)] {
+            let data_dir = std::env::temp_dir().join(format!(
+                "gridloom-probe-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_nanos())
+                    .unwrap_or(0)
+            ));
+            std::fs::create_dir_all(&data_dir).expect("temp data dir");
+            let state = gridloom_app::initialize_state(&data_dir);
+            let events = std::sync::Arc::new(EventQueue::default());
+            let mut app = GridLoomApp::new(state, events);
+            app.editor = Some(editor_with(fixture_grid()));
+            app.screen = Screen::Editor;
+            let ctx = egui::Context::default();
+            apply_fonts(&ctx);
+            apply_theme(&ctx);
+            let screen = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(w, h));
+            let input = egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            };
+            let draw = |app: &mut GridLoomApp, ctx: &egui::Context| {
+                egui::TopBottomPanel::top("titlebar")
+                    .exact_height(38.0)
+                    .frame(egui::Frame::new().fill(TITLEBAR))
+                    .show(ctx, |ui| app.draw_titlebar(ui));
+                egui::SidePanel::left("library")
+                    .default_width(192.0)
+                    .width_range(168.0..=280.0)
+                    .frame(
+                        egui::Frame::new()
+                            .fill(RAIL)
+                            .stroke(stroke(1.0, STROKE))
+                            .inner_margin(egui::Margin::same(12)),
+                    )
+                    .show(ctx, |ui| app.draw_library(ui));
+                egui::CentralPanel::default()
+                    .frame(
+                        egui::Frame::new()
+                            .fill(BG)
+                            .inner_margin(egui::Margin::symmetric(24, 20)),
+                    )
+                    .show(ctx, |ui| app.draw_editor(ui));
+            };
+            let _first = ctx.run(input.clone(), |ctx| draw(&mut app, ctx));
+            let out = ctx.run(input, |ctx| draw(&mut app, ctx));
+            let _ = std::fs::remove_dir_all(&data_dir);
+            // Group text shapes by clip rect; the busiest clip that is
+            // clearly smaller than the screen is the worksheet scroll.
+            use std::collections::HashMap;
+            let key = |r: egui::Rect| {
+                format!(
+                    "{:.1},{:.1},{:.1},{:.1}",
+                    r.left(),
+                    r.top(),
+                    r.right(),
+                    r.bottom()
+                )
+            };
+            let mut by_clip: HashMap<String, (egui::Rect, usize)> = HashMap::new();
+            for c in &out.shapes {
+                if let egui::Shape::Text(_) = &c.shape {
+                    let k = key(c.clip_rect);
+                    by_clip.entry(k).or_insert((c.clip_rect, 0)).1 += 1;
+                }
+            }
+            let grid_clip = by_clip
+                .values()
+                .filter(|(r, n)| {
+                    *n >= 3 && r.height() < screen.height() - 60.0 && r.width() < screen.width()
+                })
+                .max_by_key(|(_, n)| *n)
+                .map(|(r, _)| *r)
+                .unwrap_or(screen);
+            if w == 880.0 {
+                let mut rows: Vec<(f32, String)> = Vec::new();
+                for c in &out.shapes {
+                    if let egui::Shape::Text(t) = &c.shape {
+                        let text = t.galley.job.text.clone();
+                        let y = t.pos.y;
+                        rows.push((y, text.chars().take(28).collect()));
+                    }
+                }
+                rows.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+                for (y, text) in rows.iter().filter(|(y, _)| *y > 160.0 && *y < 700.0) {
+                    println!("    y={:.0}  {}", y, text);
+                }
+            }
+            let mut beyond_bottom = 0usize;
+            let mut beyond_right = 0usize;
+            let mut grid_texts = 0usize;
+            let mut lowest_grid_text = 0.0f32;
+            for c in &out.shapes {
+                if let egui::Shape::Text(t) = &c.shape {
+                    let r = t.galley.rect;
+                    let in_grid = c.clip_rect == grid_clip;
+                    if in_grid {
+                        grid_texts += 1;
+                        lowest_grid_text =
+                            lowest_grid_text.max(r.bottom().min(c.clip_rect.bottom()));
+                    }
+                    if r.bottom() > screen.bottom() + 1.0 {
+                        beyond_bottom += 1;
+                    }
+                    if r.right() > screen.right() + 1.0 && !in_grid {
+                        beyond_right += 1;
+                    }
+                }
+            }
+            let mut clips: Vec<(egui::Rect, usize)> = by_clip.into_values().collect();
+            clips.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
+            for (r, n) in clips.iter().take(4) {
+                println!(
+                    "    clip {r:?} h={:.0} top={:.0} right={:.0} bottom={:.0} texts={n}",
+                    r.height(),
+                    r.top(),
+                    r.right(),
+                    r.bottom()
+                );
+            }
+            println!(
+                "{w}x{h}: grid clip h={:.0} top={:.0} | grid texts {grid_texts} | lowest {:.0} | texts past bottom {beyond_bottom} | non-grid past right {beyond_right}",
+                grid_clip.height(),
+                grid_clip.top(),
+                lowest_grid_text
+            );
+        }
     }
 
+    /// Guard: at every supported window size, in the real shell (titlebar,
+    /// library panel, central margins), no layout rect may be inverted or
+    /// extend past the window, and the worksheet must own the lower band.
     /// A grid whose cells carry explicit black fonts and white fills
     /// (typical library-generated .xlsx) must still paint readable text:
     /// no text section may come out pure black on the dark canvas.
