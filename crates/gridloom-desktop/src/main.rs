@@ -292,6 +292,7 @@ enum Glyph {
     Undo,
     Redo,
     Copy,
+    Paste,
     Cut,
 }
 
@@ -535,6 +536,23 @@ fn draw_icon(
                 s,
                 egui::StrokeKind::Inside,
             );
+        }
+        Glyph::Paste => {
+            // Clipboard: board, clip tab, and contents lines.
+            painter.rect_stroke(
+                egui::Rect::from_min_size(p(-4.5, -4.5), egui::vec2(9.0, 11.0)),
+                1.5,
+                s,
+                egui::StrokeKind::Inside,
+            );
+            painter.rect_stroke(
+                egui::Rect::from_min_size(p(-2.0, -6.0), egui::vec2(4.0, 3.0)),
+                1.2,
+                s,
+                egui::StrokeKind::Inside,
+            );
+            painter.line_segment([p(-2.2, 1.0), p(2.2, 1.0)], s);
+            painter.line_segment([p(-2.2, 3.4), p(1.4, 3.4)], s);
         }
         Glyph::Cut => {
             // Scissors as two blades crossing with handle rings.
@@ -882,6 +900,11 @@ fn compact_window_size(ctx: &egui::Context) -> egui::Vec2 {
 
 fn apply_theme(ctx: &egui::Context) {
     let mut style = (*ctx.style()).clone();
+    // Floating scroll bars: a 2px hairline that widens only under the
+    // pointer, so strips never grow fat rails.
+    style.spacing.scroll.floating = true;
+    style.spacing.scroll.floating_width = 2.0;
+    style.spacing.scroll.bar_width = 8.0;
     let v = &mut style.visuals;
     *v = egui::Visuals::dark();
     v.override_text_color = Some(TEXT);
@@ -2197,93 +2220,6 @@ fn icon_button(
         .on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-/// A toggleable filter chip with a real count and an optional status dot.
-/// The little × at a sheet tab's right edge. First click arms the pending
-/// field; clicking again (or removing an empty sheet) returns true and the
-/// caller removes the sheet. Painted only when armed or hovered.
-fn small_close(ui: &mut egui::Ui, armed: bool, row_count: usize) -> bool {
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::click());
-    let painter = ui.painter();
-    if armed || response.hovered() {
-        painter.rect_filled(rect, 4, if armed { DANGER_BG } else { BG_RAISED });
-        draw_icon(
-            painter,
-            rect.shrink(4.0),
-            Glyph::X,
-            if armed { DANGER_TEXT } else { TEXT_DIM },
-            RAIL,
-        );
-    }
-    response
-        .on_hover_text(if armed {
-            "Click again to remove this sheet"
-        } else {
-            "Remove sheet"
-        })
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .clicked()
-        && (armed || row_count == 0)
-}
-
-fn chip(
-    ui: &mut egui::Ui,
-    label: &str,
-    count: usize,
-    selected: bool,
-    dot: Option<egui::Color32>,
-) -> egui::Response {
-    let text = if count > 0 || selected {
-        format!("{label} {count}")
-    } else {
-        label.to_owned()
-    };
-    let font = egui::FontId::proportional(11.0);
-    let color = if selected { ACCENT_INK } else { TEXT_DIM };
-    let galley = ui
-        .painter()
-        .layout_no_wrap(text.clone(), font.clone(), color);
-    let dot_w = if dot.is_some() { 14.0 } else { 0.0 };
-    let size = egui::vec2(galley.size().x + dot_w + 20.0, 26.0);
-    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
-    let hover_t =
-        ui.ctx()
-            .animate_bool_with_time(response.id.with("hover"), response.hovered(), 0.10);
-    let press_t = ui.ctx().animate_bool_with_time(
-        response.id.with("press"),
-        response.is_pointer_button_down_on(),
-        0.06,
-    );
-    let fill = if selected {
-        mix(ACCENT_SOFT, BG_RAISED, press_t * 0.4)
-    } else {
-        mix(BG_CARD, BG_RAISED, hover_t.max(press_t))
-    };
-    let line = if selected { ACCENT_BORDER } else { STROKE };
-    let r = rect.shrink(1.2 * press_t);
-    let painter = ui.painter();
-    painter.rect_filled(r, 7, fill);
-    painter.rect_stroke(r, 7, stroke(1.0, line), egui::StrokeKind::Inside);
-    let mut tx = r.left() + 10.0;
-    if let Some(dot_color) = dot {
-        painter.circle_filled(egui::pos2(tx + 4.0, r.center().y), 4.0, dot_color);
-        tx += 14.0;
-    }
-    painter.galley(
-        egui::pos2(tx, r.center().y - galley.size().y / 2.0),
-        galley,
-        color,
-    );
-    if response.has_focus() {
-        painter.rect_stroke(
-            rect.expand(2.0),
-            9,
-            stroke(2.0, FOCUS),
-            egui::StrokeKind::Outside,
-        );
-    }
-    response.on_hover_cursor(egui::CursorIcon::PointingHand)
-}
-
 fn card(ui: &mut egui::Ui, margin: egui::Margin, add: impl FnOnce(&mut egui::Ui)) {
     egui::Frame::new()
         .fill(BG_CARD)
@@ -3333,39 +3269,34 @@ impl GridLoomApp {
             if ribbon_icon_button(ui, Glyph::Copy, false, "Copy").clicked() {
                 self.ribbon_copy(false);
             }
-            ui.menu_button(egui::RichText::new("Paste").size(11.5), |ui| {
-                let mut mode: Option<PasteSpecial> = None;
-                if ui.button("Paste").clicked() {
-                    mode = Some(PasteSpecial::All);
-                }
+            if ribbon_icon_button(ui, Glyph::Paste, false, "Paste").clicked() {
+                self.ribbon_paste_mode(PasteSpecial::All);
+            }
+            // The less-common paste/clear modes collapse into one picker.
+            ui.menu_button(egui::RichText::new("More").size(10.5), |ui| {
                 if ui.button("Paste values").clicked() {
-                    mode = Some(PasteSpecial::Values);
+                    ui.close();
+                    self.ribbon_paste_mode(PasteSpecial::Values);
                 }
                 if ui.button("Paste formats").clicked() {
-                    mode = Some(PasteSpecial::Formats);
+                    ui.close();
+                    self.ribbon_paste_mode(PasteSpecial::Formats);
                 }
                 if ui.button("Paste transposed").clicked() {
-                    mode = Some(PasteSpecial::Transpose);
-                }
-                if let Some(m) = mode {
                     ui.close();
-                    self.ribbon_paste_mode(m);
+                    self.ribbon_paste_mode(PasteSpecial::Transpose);
                 }
-            });
-            ui.menu_button(egui::RichText::new("Clear").size(11.5), |ui| {
-                let mut mode: Option<ClearMode> = None;
                 if ui.button("Clear contents (Delete)").clicked() {
-                    mode = Some(ClearMode::Contents);
+                    ui.close();
+                    self.ribbon_clear(ClearMode::Contents);
                 }
                 if ui.button("Clear formatting").clicked() {
-                    mode = Some(ClearMode::Formats);
+                    ui.close();
+                    self.ribbon_clear(ClearMode::Formats);
                 }
                 if ui.button("Clear all").clicked() {
-                    mode = Some(ClearMode::All);
-                }
-                if let Some(m) = mode {
                     ui.close();
-                    self.ribbon_clear(m);
+                    self.ribbon_clear(ClearMode::All);
                 }
             });
         });
@@ -4810,13 +4741,24 @@ impl GridLoomApp {
                         || ui.input(|i| i.key_pressed(egui::Key::Enter));
                     let cancel = ui.input(|i| i.key_pressed(egui::Key::Escape));
                     if commit || cancel {
-                        let name = state.rename_buffer.trim().to_string();
-                        let duplicate = state
-                            .grid
-                            .sheets
-                            .iter()
-                            .enumerate()
-                            .any(|(i, s)| i != index && s.name == name);
+                        // The live buffer, not the frame-start clone: the
+                        // TextEdit writes into the editor directly.
+                        let name = self
+                            .editor
+                            .as_ref()
+                            .map(|e| e.rename_buffer.trim().to_string())
+                            .unwrap_or_default();
+                        let duplicate = self
+                            .editor
+                            .as_ref()
+                            .map(|e| {
+                                e.grid
+                                    .sheets
+                                    .iter()
+                                    .enumerate()
+                                    .any(|(i, s)| i != index && s.name == name)
+                            })
+                            .unwrap_or(false);
                         let message = if name.is_empty() {
                             Some("The sheet name cannot be empty.")
                         } else if duplicate {
@@ -4838,7 +4780,54 @@ impl GridLoomApp {
                     }
                     continue;
                 }
-                let tab_response = chip(ui, &sheet.name, 0, selected, None);
+                // The tab owns its close mark: the X sits inside the chip's
+                // right edge, so closing never adds a stray element beside
+                // the tab row.
+                let closable = selected && state.grid.sheets.len() > 1;
+                let tab_w = {
+                    let galley = ui.painter().layout_no_wrap(
+                        sheet.name.clone(),
+                        egui::FontId::proportional(11.0),
+                        TEXT,
+                    );
+                    galley.size().x + 22.0 + if closable { 16.0 } else { 0.0 }
+                };
+                let (tab_rect, tab_response) = ui.allocate_exact_size(
+                    egui::vec2(tab_w, 24.0),
+                    egui::Sense::click(),
+                );
+                let painter = ui.painter();
+                let hover_t = ui
+                    .ctx()
+                    .animate_bool_with_time(
+                        tab_response.id.with("tabhover"),
+                        tab_response.hovered(),
+                        0.10,
+                    );
+                let tab_fill = if selected {
+                    ACCENT_SOFT
+                } else {
+                    mix(BG_CARD, BG_RAISED, hover_t)
+                };
+                painter.rect_filled(tab_rect, 6, tab_fill);
+                if selected {
+                    painter.rect_stroke(
+                        tab_rect,
+                        6,
+                        stroke(1.0, ACCENT_BORDER),
+                        egui::StrokeKind::Inside,
+                    );
+                }
+                painter.text(
+                    egui::pos2(
+                        tab_rect.left() + 11.0,
+                        tab_rect.center().y,
+                    ),
+                    egui::Align2::LEFT_CENTER,
+                    &sheet.name,
+                    egui::FontId::proportional(11.0),
+                    if selected { ACCENT_INK } else { TEXT },
+                );
                 if tab_response.double_clicked()
                     && let Some(editor) = self.editor.as_mut()
                 {
@@ -4852,13 +4841,40 @@ impl GridLoomApp {
                         editor.formula_buffer.clear();
                         editor.cell_edit = None;
                     }
-                // Remove control on the active tab only; at least one sheet
-                // must remain in the copy.
-                if selected && state.grid.sheets.len() > 1 {
+                // Close mark inside the tab's right edge: arming turns it
+                // red, a second click within it removes the sheet.
+                if closable {
                     let armed = state.remove_sheet_confirm == Some(index);
-                    if small_close(ui, armed, sheet.rows.len()) {
+                    let x_rect = egui::Rect::from_center_size(
+                        egui::pos2(tab_rect.right() - 9.0, tab_rect.center().y),
+                        egui::vec2(16.0, 16.0),
+                    );
+                    let x_resp = ui.interact(
+                        x_rect,
+                        tab_response.id.with("tabclose"),
+                        egui::Sense::click(),
+                    );
+                    let x_hover = x_resp.hovered() || armed;
+                    painter.rect_filled(
+                        x_rect,
+                        4,
+                        if armed {
+                            DANGER_BG
+                        } else if x_hover {
+                            BG_RAISED
+                        } else {
+                            egui::Color32::TRANSPARENT
+                        },
+                    );
+                    draw_icon(
+                        painter,
+                        x_rect.shrink(3.5),
+                        Glyph::X,
+                        if armed { DANGER_TEXT } else { TEXT_DIM },
+                        BG,
+                    );
+                    if x_resp.clicked() {
                         if let Some(editor) = self.editor.as_mut() {
-                            editor.remove_sheet_confirm = None;
                             if armed || sheet.rows.is_empty() {
                                 editor.begin_mutation();
                                 editor.grid.sheets.remove(index);
@@ -4876,6 +4892,10 @@ impl GridLoomApp {
                     editor.remove_sheet_confirm = None;
                 }
             }
+        });
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            // Add-sheet sits outside the scroll so it is reachable no matter
+            // how many tabs the strip holds.
             if button_icon(ui, "Add sheet", Btn::Quiet, Glyph::Plus, 0.0).clicked()
                 && let Some(editor) = self.editor.as_mut()
             {
@@ -4894,24 +4914,6 @@ impl GridLoomApp {
                 editor.cell_edit = None;
                 editor.dirty = true;
             }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if button_icon(ui, "Find", Btn::Quiet, Glyph::Search, 0.0).clicked()
-                    && let Some(editor) = self.editor.as_mut()
-                {
-                    editor.find_open = !editor.find_open;
-                    editor.find_focus_pending = editor.find_open;
-                }
-                let label = if state.show_formulas {
-                    "Showing formulas"
-                } else {
-                    "Showing values"
-                };
-                if chip(ui, label, 0, state.show_formulas, None).clicked()
-                    && let Some(editor) = self.editor.as_mut()
-                {
-                    editor.show_formulas = !editor.show_formulas;
-                }
-            });
             if state.grid.truncated {
                 ui.label(
                     egui::RichText::new(
