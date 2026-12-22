@@ -190,6 +190,11 @@ This file records substantial AI assistance on GridLoom for CS50x disclosure and
 - **AI-produced:** finished the repair-depth work a failed subagent left half-done: `RepairReport` gained real `skipped_part_names`/`skipped_parts_total` (capped, sanitized package paths) and `ensure_content_type_overrides` now rewrites the copy's `[Content_Types].xml` with the overrides Excel requires for worksheet, styles, and shared-strings parts - salvaged packages that calamine tolerates but Excel rejects now open in Excel. The repair toast discloses the re-registered parts and any nameless skipped parts. On the editor side, conditional-formatting `cellIs` fills/fonts now overlay the stored format in the cell painter and data-validated cells carry a corner dot; `distinct_values` skips a configurable number of header rows so filter lists exclude headers. Fixed the subagent's three broken tests (they assumed `ensure` pads a full grid; it grows one cell) and gave the two clippy-complex types names.
 - **Recorded verification:** `cargo fmt` clean, `cargo clippy` with no warnings, all workspace tests passing (49 core including the repaired autofilter/text-to-columns tests; desktop render tests proving black-font grids paint readable text).
 
+### 2026-12-21: editor layout hardening - nothing may exceed the screen
+
+- **AI-produced:** two layout defects behind the "cells invisible / elements exceed the screen" report are fixed at the root. First, the status bar rendered after a full-height grid scroll area, so egui pushed it below the window; the grid scroll now reserves 30px for it (`.max_height(available - 30)`, floored so the grid keeps at least 120px). Second, the copy-limitation paragraph sat permanently between the toolbar and the ribbon as a two-line wall; it is now a hover tooltip on the file name (which also carries the source path). A headless frame test at the smallest supported window (880x600) renders the real `draw_editor` and asserts text shapes paint in the grid band below y=380, so chrome can never squeeze the worksheet out of view again.
+- **Recorded verification:** `cargo fmt` clean, `cargo clippy` with no warnings, all workspace tests passing including the new minimum-window visibility test.
+
 ## What the student should be able to explain
 
 - Why workbook bytes are treated as untrusted and how the parser caps and isolation work.
