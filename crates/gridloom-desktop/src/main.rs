@@ -1786,7 +1786,6 @@ impl eframe::App for GridLoomApp {
 
         self.draw_create_modal(ctx);
         self.draw_delete_modal(ctx);
-        self.draw_remove_sheet_modal(ctx);
         self.draw_open_external_modal(ctx);
         self.draw_result_dialog(ctx);
         self.draw_about_modal(ctx);
@@ -3164,23 +3163,6 @@ fn ribbon_group(ui: &mut egui::Ui, caption: &str, contents: impl FnOnce(&mut egu
     ui.add_space(6.0);
 }
 
-/// Append the next unique SheetN (shared by the tab strip and ribbon).
-fn add_editor_sheet(editor: &mut EditorState) {
-    let mut n = editor.grid.sheets.len() + 1;
-    let mut name = format!("Sheet{n}");
-    let taken: Vec<String> = editor.grid.sheets.iter().map(|s| s.name.clone()).collect();
-    while taken.contains(&name) {
-        n += 1;
-        name = format!("Sheet{n}");
-    }
-    editor.begin_mutation();
-    editor.grid.sheets.push(egui_grid_sheet(&name));
-    editor.sheet = editor.grid.sheets.len() - 1;
-    editor.selected = None;
-    editor.cell_edit = None;
-    editor.dirty = true;
-}
-
 /// Parameters for painting one editor grid row (shared by pinned freeze
 /// rows and the scrolling body so both render identically).
 struct EditorRowPaint<'a> {
@@ -3259,7 +3241,7 @@ impl GridLoomApp {
         has_sel: bool,
         anchor_merged: bool,
     ) {
-        use gridloom_core::edit::{CellFormat, ClearMode};
+        use gridloom_core::edit::CellFormat;
         // Clipboard group: icons, not words - the meanings are universal
         // and the strip stays thin. Undo/Redo live in the toolbar only.
         ribbon_group(ui, "Clipboard", |ui| {
@@ -3272,33 +3254,6 @@ impl GridLoomApp {
             if ribbon_icon_button(ui, Glyph::Paste, false, "Paste").clicked() {
                 self.ribbon_paste_mode(PasteSpecial::All);
             }
-            // The less-common paste/clear modes collapse into one picker.
-            ui.menu_button(egui::RichText::new("More").size(10.5), |ui| {
-                if ui.button("Paste values").clicked() {
-                    ui.close();
-                    self.ribbon_paste_mode(PasteSpecial::Values);
-                }
-                if ui.button("Paste formats").clicked() {
-                    ui.close();
-                    self.ribbon_paste_mode(PasteSpecial::Formats);
-                }
-                if ui.button("Paste transposed").clicked() {
-                    ui.close();
-                    self.ribbon_paste_mode(PasteSpecial::Transpose);
-                }
-                if ui.button("Clear contents (Delete)").clicked() {
-                    ui.close();
-                    self.ribbon_clear(ClearMode::Contents);
-                }
-                if ui.button("Clear formatting").clicked() {
-                    ui.close();
-                    self.ribbon_clear(ClearMode::Formats);
-                }
-                if ui.button("Clear all").clicked() {
-                    ui.close();
-                    self.ribbon_clear(ClearMode::All);
-                }
-            });
         });
         // Font group: two equal-height pickers, then the toggle glyphs.
         ribbon_group(ui, "Font", |ui| {
@@ -3599,11 +3554,6 @@ impl GridLoomApp {
             }
         });
         ribbon_group(ui, "Sheet", |ui| {
-            if ribbon_button(ui, "Add sheet", false).clicked()
-                && let Some(ed) = self.editor.as_mut()
-            {
-                add_editor_sheet(ed);
-            }
             if ribbon_button(ui, "Duplicate sheet", false).clicked()
                 && let Some(ed) = self.editor.as_mut()
             {
@@ -4224,6 +4174,35 @@ impl GridLoomApp {
                 if width < 4.0 {
                     continue;
                 }
+                // Right-click: the paste-special and clear modes, where
+                // Excel keeps them - the Clipboard group stays three icons.
+                response.context_menu(|ui| {
+                    if ui.button("Paste values").clicked() {
+                        ui.close();
+                        self.ribbon_paste_mode(PasteSpecial::Values);
+                    }
+                    if ui.button("Paste formats").clicked() {
+                        ui.close();
+                        self.ribbon_paste_mode(PasteSpecial::Formats);
+                    }
+                    if ui.button("Paste transposed").clicked() {
+                        ui.close();
+                        self.ribbon_paste_mode(PasteSpecial::Transpose);
+                    }
+                    ui.separator();
+                    if ui.button("Clear contents").clicked() {
+                        ui.close();
+                        self.ribbon_clear(gridloom_core::edit::ClearMode::Contents);
+                    }
+                    if ui.button("Clear formatting").clicked() {
+                        ui.close();
+                        self.ribbon_clear(gridloom_core::edit::ClearMode::Formats);
+                    }
+                    if ui.button("Clear all").clicked() {
+                        ui.close();
+                        self.ribbon_clear(gridloom_core::edit::ClearMode::All);
+                    }
+                });
                 let merge = sheet.merge_at(r, c);
                 let covered = merge.is_some_and(|(r0, c0, _, _)| (r0, c0) != (r, c));
                 let (eff_r, eff_c) = merge.map_or((r, c), |(r0, c0, _, _)| (r0, c0));
@@ -4726,7 +4705,8 @@ impl GridLoomApp {
         // notice stay outside it so neither can crowd the worksheet.
         ui.horizontal(|ui| {
         egui::ScrollArea::horizontal()
-            .auto_shrink([false, true])
+            .auto_shrink([true, true])
+            .max_width(ui.available_width() - 40.0)
             .id_salt("sheet-tabs")
             .show(ui, |ui| {
             for (index, sheet) in state.grid.sheets.iter().enumerate() {
@@ -4841,6 +4821,8 @@ impl GridLoomApp {
                         editor.selected = None;
                         editor.formula_buffer.clear();
                         editor.cell_edit = None;
+                        // Navigating away disarms a pending removal.
+                        editor.remove_sheet_confirm = None;
                     }
                 // Close mark inside the tab's right edge: arming turns it
                 // red, a second click within it removes the sheet.
@@ -4883,40 +4865,19 @@ impl GridLoomApp {
                                 editor.selected = None;
                                 editor.cell_edit = None;
                                 editor.dirty = true;
+                                // A stale arm would pre-arm the next sheet's close mark.
+                                editor.remove_sheet_confirm = None;
                             } else {
                                 editor.remove_sheet_confirm = Some(index);
                             }
                         }
                         continue;
                     }
-                } else if let Some(editor) = self.editor.as_mut() {
-                    editor.remove_sheet_confirm = None;
                 }
             }
         });
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            // Add-sheet sits outside the scroll so it is reachable no matter
-            // how many tabs the strip holds.
-            if button_icon(ui, "Add sheet", Btn::Quiet, Glyph::Plus, 0.0).clicked()
-                && let Some(editor) = self.editor.as_mut()
-            {
-                let mut n = editor.grid.sheets.len() + 1;
-                let mut name = format!("Sheet{n}");
-                let taken: Vec<String> =
-                    editor.grid.sheets.iter().map(|s| s.name.clone()).collect();
-                while taken.contains(&name) {
-                    n += 1;
-                    name = format!("Sheet{n}");
-                }
-                editor.begin_mutation();
-                editor.grid.sheets.push(egui_grid_sheet(&name));
-                editor.sheet = editor.grid.sheets.len() - 1;
-                editor.selected = None;
-                editor.cell_edit = None;
-                editor.dirty = true;
-            }
-        });
-        ui.add_space(10.0);
+        // Add-sheet sits right after the tabs: the scroll hugs its content
+        // and is capped at the row width, so the + never leaves the tabs.
         if button_icon(ui, "", Btn::Quiet, Glyph::Plus, 0.0)
             .on_hover_text("Add sheet")
             .clicked()
@@ -7248,77 +7209,6 @@ impl GridLoomApp {
         }
     }
 
-    fn draw_remove_sheet_modal(&mut self, ctx: &egui::Context) {
-        let Some(index) = self.editor.as_ref().and_then(|e| e.remove_sheet_confirm) else {
-            return;
-        };
-        let rows = self
-            .editor
-            .as_ref()
-            .and_then(|e| e.grid.sheets.get(index))
-            .map(|s| s.rows.len())
-            .unwrap_or(0);
-        let name = self
-            .editor
-            .as_ref()
-            .and_then(|e| e.grid.sheets.get(index))
-            .map(|s| s.name.clone())
-            .unwrap_or_default();
-        #[derive(PartialEq)]
-        enum Action {
-            None,
-            Cancel,
-            Remove,
-        }
-        let mut action = Action::None;
-        let response = egui::Modal::new(egui::Id::new("remove-sheet-modal"))
-            .backdrop_color(modal_scrim())
-            .show(ctx, |ui| {
-                ui.set_width(380.0);
-                ui.label(
-                    egui::RichText::new(format!("Remove sheet {}?", name))
-                        .strong()
-                        .size(13.0)
-                        .color(TEXT),
-                );
-                ui.add_space(4.0);
-                ui.label(
-                    egui::RichText::new(format!(
-                        "{} of data on this sheet are removed from the working copy. The source file is never touched, and nothing is final until you save a copy.",
-                        format_count_usize(rows)
-                    ))
-                    .size(11.0)
-                    .color(TEXT_DIM),
-                );
-                ui.add_space(10.0);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if button(ui, "Remove sheet", Btn::Primary).clicked() {
-                        action = Action::Remove;
-                    }
-                    ui.add_space(8.0);
-                    if button(ui, "Cancel", Btn::Secondary).clicked() {
-                        action = Action::Cancel;
-                    }
-                });
-            });
-        if action == Action::Remove
-            && let Some(editor) = self.editor.as_mut()
-        {
-            editor.remove_sheet_confirm = None;
-            editor.begin_mutation();
-            editor.grid.sheets.remove(index);
-            editor.sheet = index.saturating_sub(1);
-            editor.selected = None;
-            editor.cell_edit = None;
-            editor.dirty = true;
-        }
-        if (action != Action::None || response.should_close())
-            && let Some(editor) = self.editor.as_mut()
-        {
-            editor.remove_sheet_confirm = None;
-        }
-    }
-
     fn draw_open_external_modal(&mut self, ctx: &egui::Context) {
         let Some((project_id, path)) = self.open_external_confirm.clone() else {
             return;
@@ -9107,5 +8997,191 @@ mod editor_grid_render_tests {
             !saw_black_on_dark,
             "a text section painted pure black (invisible on the dark grid)"
         );
+    }
+
+    /// Regression for the sheet tab strip: the add control is the "+" icon
+    /// hugging the tabs (no "Add sheet" words anywhere), the close mark arms
+    /// on the first click, removes on the second, and the arm never leaks
+    /// onto another sheet (stale confirm) — it clears on removal and when
+    /// navigating away.
+    #[test]
+    fn sheet_tab_strip_add_and_close_arm_behavior() {
+        let data_dir = std::env::temp_dir().join(format!("gl-tab-strip-{}", std::process::id()));
+        std::fs::create_dir_all(&data_dir).expect("temp data dir");
+        let state = gridloom_app::initialize_state(&data_dir);
+        let mut app = GridLoomApp::new(state, Arc::new(EventQueue::default()));
+        let mut grid = fixture_grid();
+        grid.sheets.push(egui_grid_sheet("Extra A"));
+        grid.sheets.push(egui_grid_sheet("Extra B"));
+        app.editor = Some(editor_with(grid));
+        app.screen = Screen::Editor;
+
+        let ctx = egui::Context::default();
+        apply_fonts(&ctx);
+        apply_theme(&ctx);
+        let screen = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1195.0, 700.0));
+        let draw = |app: &mut GridLoomApp, ctx: &egui::Context| {
+            egui::TopBottomPanel::top("titlebar")
+                .exact_height(38.0)
+                .frame(egui::Frame::new().fill(TITLEBAR))
+                .show(ctx, |ui| app.draw_titlebar(ui));
+            egui::SidePanel::left("library")
+                .default_width(192.0)
+                .width_range(168.0..=280.0)
+                .frame(
+                    egui::Frame::new()
+                        .fill(RAIL)
+                        .stroke(stroke(1.0, STROKE))
+                        .inner_margin(egui::Margin::same(12)),
+                )
+                .show(ctx, |ui| app.draw_library(ui));
+            egui::CentralPanel::default()
+                .frame(
+                    egui::Frame::new()
+                        .fill(BG)
+                        .inner_margin(egui::Margin::symmetric(24, 20)),
+                )
+                .show(ctx, |ui| app.draw_editor(ui));
+        };
+        let press = |pos| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: Default::default(),
+        };
+        let release = |pos| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: Default::default(),
+        };
+        let run = |app: &mut GridLoomApp, events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                screen_rect: Some(screen),
+                events,
+                ..Default::default()
+            };
+            ctx.run(input, |ctx| draw(app, ctx))
+        };
+        // A click the way egui registers one: hover, press, release.
+        let click = |app: &mut GridLoomApp, pos: egui::Pos2| {
+            let _ = run(app, vec![egui::Event::PointerMoved(pos)]);
+            let _ = run(app, vec![press(pos)]);
+            run(app, vec![release(pos)]);
+        };
+        let texts = |out: &egui::FullOutput| -> Vec<(String, egui::Rect)> {
+            out.shapes
+                .iter()
+                .filter_map(|c| match &c.shape {
+                    // galley.rect is galley-local; the shape's pos anchors it
+                    // on screen.
+                    egui::Shape::Text(t) => Some((
+                        t.galley.job.text.clone(),
+                        t.galley.rect.translate(t.pos.to_vec2()),
+                    )),
+                    _ => None,
+                })
+                .collect()
+        };
+
+        let _ = run(&mut app, vec![]);
+        let out = run(&mut app, vec![]);
+        let all = texts(&out);
+        assert!(
+            !all.iter().any(|(t, _)| t.contains("Add sheet")),
+            "the words 'Add sheet' are painted somewhere: the icon-only add control regressed"
+        );
+
+        // The + button hugs the tabs: a click just right of the last tab's
+        // text adds a sheet. If the button drifted away, this misses.
+        let (_, extra_b) = all
+            .iter()
+            .find(|(t, _)| t == "Extra B")
+            .expect("tab text 'Extra B' painted");
+        let strip_cy = (extra_b.top() + extra_b.bottom()) * 0.5;
+        let sheets_before = app.editor.as_ref().unwrap().grid.sheets.len();
+        let plus = egui::pos2(extra_b.right() + 30.0, strip_cy);
+        click(&mut app, plus);
+        let new_name = {
+            let ed = app.editor.as_ref().unwrap();
+            assert_eq!(
+                ed.grid.sheets.len(),
+                sheets_before + 1,
+                "clicking right of the last tab must add a sheet"
+            );
+            assert_eq!(ed.sheet, sheets_before, "the new sheet becomes active");
+            ed.grid.sheets.last().unwrap().name.clone()
+        };
+
+        // First close-mark click arms; nothing is removed yet, and the mark
+        // paints the danger fill.
+        let out3 = run(&mut app, vec![]);
+        let all3 = texts(&out3);
+        let (_, sel_tab) = all3
+            .iter()
+            .find(|(t, _)| *t == new_name)
+            .expect("selected tab text painted");
+        let x_center = egui::pos2(sel_tab.right() + 18.0, (sel_tab.top() + sel_tab.bottom()) * 0.5);
+        click(&mut app, x_center);
+        {
+            let ed = app.editor.as_ref().unwrap();
+            assert_eq!(
+                ed.remove_sheet_confirm,
+                Some(ed.sheet),
+                "first close-mark click must arm the removal"
+            );
+            assert_eq!(
+                ed.grid.sheets.len(),
+                sheets_before + 1,
+                "an armed close mark must not remove yet"
+            );
+        }
+        let out4 = run(&mut app, vec![]);
+        assert!(
+            out4.shapes.iter().any(|c| matches!(&c.shape,
+                egui::Shape::Rect(r) if r.fill == DANGER_BG && r.rect.contains(x_center))),
+            "the armed close mark must paint the danger fill"
+        );
+
+        // Second click removes; the arm is cleared so the next sheet's close
+        // mark can never come up pre-armed (the stale-confirm bug).
+        click(&mut app, x_center);
+        {
+            let ed = app.editor.as_ref().unwrap();
+            assert_eq!(
+                ed.grid.sheets.len(),
+                sheets_before,
+                "second close-mark click removes the sheet"
+            );
+            assert!(
+                ed.remove_sheet_confirm.is_none(),
+                "removal must clear the arm"
+            );
+        }
+
+        // Arming then navigating to another tab disarms.
+        let out5 = run(&mut app, vec![]);
+        let all5 = texts(&out5);
+        let (_, sel5) = all5
+            .iter()
+            .find(|(t, _)| *t == "Extra B")
+            .expect("Extra B selected after removal");
+        let x5 = egui::pos2(sel5.right() + 18.0, (sel5.top() + sel5.bottom()) * 0.5);
+        click(&mut app, x5);
+        assert!(
+            app.editor.as_ref().unwrap().remove_sheet_confirm.is_some(),
+            "arm Extra B's close mark"
+        );
+        let (_, other) = all5
+            .iter()
+            .find(|(t, _)| *t == "Extra A")
+            .expect("Extra A tab text");
+        let other_pos = egui::pos2(other.center().x, (other.top() + other.bottom()) * 0.5);
+        click(&mut app, other_pos);
+        assert!(
+            app.editor.as_ref().unwrap().remove_sheet_confirm.is_none(),
+            "switching tabs must disarm the pending removal"
+        );
+        let _ = std::fs::remove_dir_all(&data_dir);
     }
 }
