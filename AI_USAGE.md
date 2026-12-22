@@ -195,6 +195,12 @@ This file records substantial AI assistance on GridLoom for CS50x disclosure and
 - **AI-produced:** two layout defects behind the "cells invisible / elements exceed the screen" report are fixed at the root. First, the status bar rendered after a full-height grid scroll area, so egui pushed it below the window; the grid scroll now reserves 30px for it (`.max_height(available - 30)`, floored so the grid keeps at least 120px). Second, the copy-limitation paragraph sat permanently between the toolbar and the ribbon as a two-line wall; it is now a hover tooltip on the file name (which also carries the source path). A headless frame test at the smallest supported window (880x600) renders the real `draw_editor` and asserts text shapes paint in the grid band below y=380, so chrome can never squeeze the worksheet out of view again.
 - **Recorded verification:** `cargo fmt` clean, `cargo clippy` with no warnings, all workspace tests passing including the new minimum-window visibility test.
 
+### 2026-12-21: the real blank-grid root cause - horizontal scroll areas
+
+- **AI-produced:** the headless layout probe caught the true cause of the "cells are invisible" report: `egui::ScrollArea::horizontal().auto_shrink(false)` applies the flag to BOTH axes, so the ribbon strip and the sheet-tab strip each expanded vertically to swallow the panel's remaining height (~400px of dead space), pushing the worksheet's viewport past the bottom of the window - the paint output showed the grid's clip rect inverted (top 666, bottom 600) at every window size. Fix: horizontal strips use `.auto_shrink([false, true])` (fill width, hug content height), and the status bar moved into a real `TopBottomPanel::bottom` so the grid scroll can never take its space. A permanent guard test renders the real shell (titlebar + library + central margins + status panel) at 880x600, 1024x700, and 1366x740 and asserts: no inverted clip rects, no clip rects past the window, and the worksheet band starting in the upper 60% of the window. The probe remains as `--ignored` for manual measurement.
+- **Convention:** every horizontal `ScrollArea` must use `[false, true]`; a bare `false` on a horizontal strip is a layout bug that hides everything below it.
+- **Recorded verification:** `cargo fmt` clean, `cargo clippy` with no warnings, all workspace tests passing including the new three-size guard.
+
 ## What the student should be able to explain
 
 - Why workbook bytes are treated as untrusted and how the parser caps and isolation work.
