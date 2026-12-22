@@ -291,6 +291,8 @@ enum Glyph {
     Wrench,
     Undo,
     Redo,
+    Copy,
+    Cut,
 }
 
 const SECTIONS: [(Section, Glyph, &str); 2] = [
@@ -518,6 +520,28 @@ fn draw_icon(
             }
             let jaw = p(3.4, -2.8) + egui::vec2(2.7 * u * 0.87, -2.7 * u * 0.5);
             painter.line_segment([*pts.last().expect("arc end"), jaw], stroke(2.2 * u, color));
+        }
+        Glyph::Copy => {
+            // Two offset sheets: back sheet + front sheet.
+            painter.rect_stroke(
+                egui::Rect::from_min_size(p(-1.0, -5.0), egui::vec2(7.0, 9.0)),
+                1.5,
+                s,
+                egui::StrokeKind::Inside,
+            );
+            painter.rect_stroke(
+                egui::Rect::from_min_size(p(-5.0, -2.5), egui::vec2(7.0, 9.0)),
+                1.5,
+                s,
+                egui::StrokeKind::Inside,
+            );
+        }
+        Glyph::Cut => {
+            // Scissors as two blades crossing with handle rings.
+            painter.line_segment([p(-4.6, -4.8), p(3.4, 3.6)], s);
+            painter.line_segment([p(4.6, -4.8), p(-3.4, 3.6)], s);
+            painter.circle_stroke(p(-3.0, 4.6), 1.9, s);
+            painter.circle_stroke(p(3.0, 4.6), 1.9, s);
         }
         Glyph::Undo => {
             let pts = arc_points(c + egui::vec2(1.5 * u, 0.0), 4.6 * u, 180.0, 400.0);
@@ -2719,31 +2743,9 @@ impl GridLoomApp {
             response.is_pointer_button_down_on(),
             0.06,
         );
-        // Register the delete hit-area before borrowing the painter.
-        let mut delete_resp: Option<egui::Response> = None;
-        let mut delete_rect = egui::Rect::NOTHING;
-        let mut delete_hover = false;
-        let mut delete_focus = false;
-        let mut delete_clicked = false;
-        if is_open || response.hovered() {
-            let del_rect = egui::Rect::from_center_size(
-                egui::pos2(rect.right() - 17.0, rect.center().y),
-                egui::vec2(26.0, 26.0),
-            );
-            let dresp = ui.interact(
-                del_rect,
-                egui::Id::new(("project-del", project.id)),
-                egui::Sense::click(),
-            );
-            delete_rect = dresp.rect;
-            delete_hover = dresp.hovered() || dresp.has_focus();
-            delete_focus = dresp.has_focus();
-            delete_clicked = dresp.clicked();
-            delete_resp = Some(dresp);
-        }
-        // Row hover ignores pixels owned by the delete control: one pointer,
-        // one hover state, no stacked highlights.
-        let row_hover = response.hovered() && !delete_hover;
+        // Deletion lives in Settings for the open project, not on the rows:
+        // a hover-revealed control per row fought the row's own hover state.
+        let row_hover = response.hovered();
         let hover_t = ui
             .ctx()
             .animate_bool_with_time(response.id.with("hover"), row_hover, 0.12);
@@ -2794,8 +2796,7 @@ impl GridLoomApp {
         );
 
         let text_x = rect.left() + 26.0;
-        let del_w = 34.0;
-        let avail_text = (rect.right() - text_x - del_w).max(40.0);
+        let avail_text = (rect.right() - text_x - 8.0).max(40.0);
         let name_g = elided(
             painter,
             &project.name,
@@ -2828,34 +2829,6 @@ impl GridLoomApp {
         );
         painter.galley(egui::pos2(text_x, rect.top() + 40.0), meta_g, meta_color);
 
-        if let Some(dresp) = delete_resp {
-            if delete_hover {
-                painter.rect_filled(delete_rect, 7, DANGER_BG);
-            }
-            draw_icon(
-                painter,
-                delete_rect.shrink(5.0),
-                Glyph::Trash,
-                if delete_hover { DANGER_TEXT } else { TEXT_DIM },
-                RAIL,
-            );
-            if delete_focus {
-                painter.rect_stroke(
-                    delete_rect.expand(2.0),
-                    9,
-                    stroke(2.0, FOCUS),
-                    egui::StrokeKind::Outside,
-                );
-            }
-            dresp
-                .on_hover_text("Delete project")
-                .on_hover_cursor(egui::CursorIcon::PointingHand);
-        }
-        if delete_clicked {
-            self.delete_target = Some(project.clone());
-            self.delete_error = None;
-            return;
-        }
         let response = response.on_hover_text(format!("{}\n{}", project.name, project.root_path));
         if response.clicked() {
             let id = project.id;
@@ -2979,12 +2952,12 @@ fn parse_a1_range(text: &str) -> Option<(usize, usize, usize, usize)> {
 /// narrow windows. Returns the click response.
 fn ribbon_button(ui: &mut egui::Ui, label: &str, active: bool) -> egui::Response {
     let compact = ui.ctx().input(|i| i.content_rect().width()) < 760.0;
-    let h = if compact { 38.0 } else { 30.0 };
-    let font = egui::FontId::proportional(11.5);
+    let h = if compact { 32.0 } else { 26.0 };
+    let font = egui::FontId::proportional(11.0);
     let galley = ui
         .painter()
         .layout_no_wrap(label.to_owned(), font.clone(), TEXT);
-    let size = egui::vec2(galley.size().x + 20.0, h);
+    let size = egui::vec2(galley.size().x + 12.0, h);
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
     let hover_t = ui.ctx().animate_bool_with_time(
         response.id.with("rhover"),
@@ -3030,6 +3003,60 @@ fn ribbon_button(ui: &mut egui::Ui, label: &str, active: bool) -> egui::Response
             egui::StrokeKind::Middle,
         );
     }
+    if ui.is_enabled() {
+        response.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        response
+    }
+}
+
+/// One icon-only ribbon button: 26x26 square, glyph centered, tooltip
+/// carries the name. Icons keep the strip thin where a word would not.
+fn ribbon_icon_button(
+    ui: &mut egui::Ui,
+    glyph: Glyph,
+    active: bool,
+    tooltip: &str,
+) -> egui::Response {
+    let h = if ui.ctx().input(|i| i.content_rect().width()) < 760.0 {
+        32.0
+    } else {
+        26.0
+    };
+    let size = egui::vec2(h, h);
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    let painter = ui.painter();
+    let hover_t =
+        ui.ctx()
+            .animate_bool_with_time(response.id.with("rhover"), response.hovered(), 0.10);
+    let base = if active {
+        ACCENT_SOFT
+    } else {
+        egui::Color32::TRANSPARENT
+    };
+    let fill = mix(base, BG_RAISED, hover_t * 0.7);
+    if fill != egui::Color32::TRANSPARENT {
+        painter.rect_filled(rect, 6, fill);
+    }
+    if active {
+        painter.rect_stroke(
+            rect,
+            6,
+            stroke(1.0, ACCENT_BORDER),
+            egui::StrokeKind::Inside,
+        );
+    }
+    let ink = if active { ACCENT_INK } else { TEXT };
+    draw_icon(painter, rect.shrink(5.0), glyph, ink, BG);
+    if response.has_focus() {
+        painter.rect_stroke(
+            rect.expand(2.0),
+            8,
+            stroke(2.0, FOCUS),
+            egui::StrokeKind::Middle,
+        );
+    }
+    let response = response.on_hover_text(tooltip);
     if ui.is_enabled() {
         response.on_hover_cursor(egui::CursorIcon::PointingHand)
     } else {
@@ -3272,7 +3299,16 @@ impl GridLoomApp {
             .id_salt("editor-ribbon")
             .show(ui, |ui| {
                 ui.horizontal(|ui| match state.ribbon_tab {
-                    RibbonTab::Home => self.draw_ribbon_home(ui, &anchor_fmt, has_sel),
+                    RibbonTab::Home => {
+                        let anchor_merged = state
+                            .selected
+                            .and_then(|(r, c)| {
+                                state.grid.sheets[state.sheet.min(state.grid.sheets.len() - 1)]
+                                    .merge_at(r, c)
+                            })
+                            .is_some();
+                        self.draw_ribbon_home(ui, &anchor_fmt, has_sel, anchor_merged)
+                    }
                     RibbonTab::Insert => self.draw_ribbon_insert(ui, &state),
                     RibbonTab::Data => self.draw_ribbon_data(ui, &state),
                     RibbonTab::View => self.draw_ribbon_view(ui, &state),
@@ -3285,14 +3321,16 @@ impl GridLoomApp {
         ui: &mut egui::Ui,
         anchor_fmt: &gridloom_core::edit::CellFormat,
         has_sel: bool,
+        anchor_merged: bool,
     ) {
         use gridloom_core::edit::{CellFormat, ClearMode};
-        // Clipboard group.
+        // Clipboard group: icons, not words - the meanings are universal
+        // and the strip stays thin. Undo/Redo live in the toolbar only.
         ribbon_group(ui, "Clipboard", |ui| {
-            if ribbon_button(ui, "Cut", false).clicked() {
+            if ribbon_icon_button(ui, Glyph::Cut, false, "Cut").clicked() {
                 self.ribbon_copy(true);
             }
-            if ribbon_button(ui, "Copy", false).clicked() {
+            if ribbon_icon_button(ui, Glyph::Copy, false, "Copy").clicked() {
                 self.ribbon_copy(false);
             }
             ui.menu_button(egui::RichText::new("Paste").size(11.5), |ui| {
@@ -3314,16 +3352,6 @@ impl GridLoomApp {
                     self.ribbon_paste_mode(m);
                 }
             });
-            if ribbon_button(ui, "Undo", false).clicked()
-                && let Some(ed) = self.editor.as_mut()
-            {
-                ed.undo();
-            }
-            if ribbon_button(ui, "Redo", false).clicked()
-                && let Some(ed) = self.editor.as_mut()
-            {
-                ed.redo();
-            }
             ui.menu_button(egui::RichText::new("Clear").size(11.5), |ui| {
                 let mut mode: Option<ClearMode> = None;
                 if ui.button("Clear contents (Delete)").clicked() {
@@ -3341,12 +3369,12 @@ impl GridLoomApp {
                 }
             });
         });
-        // Font group.
+        // Font group: two equal-height pickers, then the toggle glyphs.
         ribbon_group(ui, "Font", |ui| {
             ui.add_enabled_ui(has_sel, |ui| {
                 egui::ComboBox::from_id_salt("ribbon-font-family")
                     .selected_text(anchor_fmt.font.clone())
-                    .width(118.0)
+                    .width(104.0)
                     .show_ui(ui, |ui| {
                         for name in RIBBON_FONTS {
                             if ui.selectable_label(anchor_fmt.font == name, name).clicked()
@@ -3362,7 +3390,7 @@ impl GridLoomApp {
                 let sizes = [8.0f32, 9.0, 10.0, 11.0, 12.0, 14.0, 16.0, 18.0, 20.0, 24.0];
                 egui::ComboBox::from_id_salt("ribbon-font-size")
                     .selected_text(format_number(anchor_fmt.size as f64))
-                    .width(52.0)
+                    .width(48.0)
                     .show_ui(ui, |ui| {
                         for s in sizes {
                             if ui
@@ -3473,30 +3501,48 @@ impl GridLoomApp {
         ribbon_group(ui, "Alignment", |ui| {
             ui.add_enabled_ui(has_sel, |ui| {
                 use gridloom_core::edit::AlignH;
-                for (label, align) in [
-                    ("Left", AlignH::Left),
-                    ("Center", AlignH::Center),
-                    ("Right", AlignH::Right),
-                ] {
-                    if ribbon_button(ui, label, anchor_fmt.align == align).clicked()
-                        && let Some(ed) = self.editor.as_mut()
-                    {
-                        ed.patch_selection_format(|f| CellFormat { align, ..f.clone() });
-                    }
-                }
-                if ribbon_button(ui, "Wrap text", anchor_fmt.wrap).clicked()
-                    && let Some(ed) = self.editor.as_mut()
-                {
-                    ed.patch_selection_format(|f| CellFormat {
-                        wrap: !f.wrap,
-                        ..f.clone()
+                // One picker that expands on demand, not a row of buttons.
+                let align_label = match anchor_fmt.align {
+                    AlignH::General => "General",
+                    AlignH::Left => "Left",
+                    AlignH::Center => "Center",
+                    AlignH::Right => "Right",
+                };
+                egui::ComboBox::from_id_salt("ribbon-align")
+                    .selected_text(align_label)
+                    .width(86.0)
+                    .show_ui(ui, |ui| {
+                        for (label, align) in [
+                            ("General", AlignH::General),
+                            ("Left", AlignH::Left),
+                            ("Center", AlignH::Center),
+                            ("Right", AlignH::Right),
+                        ] {
+                            if ui
+                                .selectable_label(anchor_fmt.align == align, label)
+                                .clicked()
+                                && let Some(ed) = self.editor.as_mut()
+                            {
+                                ed.patch_selection_format(|f| CellFormat { align, ..f.clone() });
+                            }
+                        }
+                        if ui.selectable_label(anchor_fmt.wrap, "Wrap text").clicked()
+                            && let Some(ed) = self.editor.as_mut()
+                        {
+                            ed.patch_selection_format(|f| CellFormat {
+                                wrap: !f.wrap,
+                                ..f.clone()
+                            });
+                        }
                     });
-                }
-                if ribbon_button(ui, "Merge", false).clicked() {
-                    self.ribbon_merge(false);
-                }
-                if ribbon_button(ui, "Unmerge", false).clicked() {
-                    self.ribbon_merge(true);
+                if ribbon_button(
+                    ui,
+                    if anchor_merged { "Unmerge" } else { "Merge" },
+                    anchor_merged,
+                )
+                .clicked()
+                {
+                    self.ribbon_merge(anchor_merged);
                 }
             });
         });
@@ -3552,9 +3598,9 @@ impl GridLoomApp {
                 }
             });
         });
-        // Editing group.
+        // Editing group: pickers expand, icons where one mark says it all.
         ribbon_group(ui, "Editing", |ui| {
-            if ribbon_button(ui, "AutoSum", false).clicked() {
+            if ribbon_button(ui, "\u{03a3} AutoSum", false).clicked() {
                 let mut msg = None;
                 if let Some(ed) = self.editor.as_mut()
                     && !ed.autosum()
@@ -3565,25 +3611,35 @@ impl GridLoomApp {
                     self.push_toast(m, Tone::Error);
                 }
             }
-            if ribbon_button(ui, "Fill Down", false).clicked() {
-                self.ribbon_fill(true);
-            }
-            if ribbon_button(ui, "Fill Right", false).clicked() {
-                self.ribbon_fill(false);
-            }
-            if ribbon_button(ui, "Sort A to Z", false).clicked() {
-                self.ribbon_sort(false);
-            }
-            if ribbon_button(ui, "Sort Z to A", false).clicked() {
-                self.ribbon_sort(true);
-            }
-            if ribbon_button(ui, "Find", false).clicked()
+            ui.menu_button(egui::RichText::new("Fill").size(11.0), |ui| {
+                if ui.button("Fill Down").clicked() {
+                    ui.close();
+                    self.ribbon_fill(true);
+                }
+                if ui.button("Fill Right").clicked() {
+                    ui.close();
+                    self.ribbon_fill(false);
+                }
+            });
+            ui.menu_button(egui::RichText::new("Sort").size(11.0), |ui| {
+                if ui.button("Sort A to Z").clicked() {
+                    ui.close();
+                    self.ribbon_sort(false);
+                }
+                if ui.button("Sort Z to A").clicked() {
+                    ui.close();
+                    self.ribbon_sort(true);
+                }
+            });
+            if ribbon_icon_button(ui, Glyph::Search, false, "Find").clicked()
                 && let Some(ed) = self.editor.as_mut()
             {
                 ed.find_open = !ed.find_open;
                 ed.find_focus_pending = ed.find_open;
                 if !ed.find_open {
                     ed.replace_open = false;
+                    ed.find_buffer.clear();
+                    ed.find_matches.clear();
                 }
             }
             if ribbon_button(ui, "Replace", false).clicked()
@@ -7840,6 +7896,42 @@ impl GridLoomApp {
                 .color(TEXT_DIM),
         );
         ui.add_space(16.0);
+
+        // Project removal lives here, away from the rows it used to haunt:
+        // one confirmed action for the open project, never a hover surprise.
+        if let Some(project) = self.selected.clone() {
+            card(ui, egui::Margin::same(16), |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(
+                    egui::RichText::new("Project")
+                        .strong()
+                        .size(12.0)
+                        .color(TEXT),
+                );
+                ui.add_space(6.0);
+                ui.label(egui::RichText::new(&project.name).size(11.5).color(TEXT));
+                ui.label(
+                    egui::RichText::new(&project.root_path)
+                        .font(egui::FontId::monospace(10.0))
+                        .color(TEXT_DIM),
+                );
+                ui.add_space(10.0);
+                ui.label(
+                    egui::RichText::new(
+                        "Removes the project from GridLoom. Files on disk are never touched.",
+                    )
+                    .size(10.5)
+                    .color(TEXT_DIM),
+                );
+                ui.add_space(10.0);
+                if button_icon(ui, "Remove this project", Btn::Danger, Glyph::Trash, 0.0).clicked()
+                {
+                    self.delete_target = Some(project.clone());
+                    self.delete_error = None;
+                }
+            });
+            ui.add_space(12.0);
+        }
 
         let info = self.state.app_info();
         card(ui, egui::Margin::same(16), |ui| {

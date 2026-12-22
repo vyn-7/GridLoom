@@ -201,6 +201,11 @@ This file records substantial AI assistance on GridLoom for CS50x disclosure and
 - **Convention:** every horizontal `ScrollArea` must use `[false, true]`; a bare `false` on a horizontal strip is a layout bug that hides everything below it.
 - **Recorded verification:** `cargo fmt` clean, `cargo clippy` with no warnings, all workspace tests passing including the new three-size guard.
 
+### 2026-12-21: project delete relocated, ribbon made compact and picky
+
+- **AI-produced:** the per-row delete control on project rows is gone (a hover-revealed control on every row fought the row's own hover state and produced stray highlights on unselected projects); removal now lives on the Settings screen for the open project, confirmed by the existing dialog, and the rows regained their full-width text. The ribbon dropped its duplicate Undo/Redo (the toolbar owns them), gained a hand-drawn icon set for Cut and Copy (26x26 square buttons with tooltips - geometric strokes, no emojis), collapsed Fill Down/Right and Sort A-Z/Z-A into expanding Fill and Sort menus, replaced the five alignment buttons with one alignment picker (General/Left/Center/Right/Wrap) plus a single Merge toggle that reflects the anchor cell's merge state, and set the font-family and font-size pickers to matching widths in one row. Ribbon buttons slimmed from +20px padding/30px height to +12px/26px so the strip stays thin and nothing below it is crowded out; the three-size layout guard still passes.
+- **Recorded verification:** `cargo fmt` clean, `cargo clippy` with no warnings, all workspace tests passing, and a live run showing the thin ribbon strip, the grid band, and the status bar all inside the window.
+
 ## What the student should be able to explain
 
 - Why workbook bytes are treated as untrusted and how the parser caps and isolation work.
