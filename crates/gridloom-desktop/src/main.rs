@@ -4722,12 +4722,13 @@ impl GridLoomApp {
         self.draw_ribbon(ui);
         ui.add_space(4.0);
 
-        // Sheet tabs plus the formulas/values view switch.
+        // Sheet tabs: the strip scrolls, the add button and the large-range
+        // notice stay outside it so neither can crowd the worksheet.
+        ui.horizontal(|ui| {
         egui::ScrollArea::horizontal()
             .auto_shrink([false, true])
             .id_salt("sheet-tabs")
             .show(ui, |ui| {
-        ui.horizontal(|ui| {
             for (index, sheet) in state.grid.sheets.iter().enumerate() {
                 let selected = state.sheet == index;
                 if state.renaming_sheet == Some(index) {
@@ -4914,18 +4915,39 @@ impl GridLoomApp {
                 editor.cell_edit = None;
                 editor.dirty = true;
             }
-            if state.grid.truncated {
-                ui.label(
-                    egui::RichText::new(
-                        "Large range: only the first rows and columns are in this grid, and copies keep only this range.",
-                    )
+        });
+        ui.add_space(10.0);
+        if button_icon(ui, "", Btn::Quiet, Glyph::Plus, 0.0)
+            .on_hover_text("Add sheet")
+            .clicked()
+            && let Some(editor) = self.editor.as_mut()
+        {
+            let mut n = editor.grid.sheets.len() + 1;
+            let mut name = format!("Sheet{n}");
+            let taken: Vec<String> =
+                editor.grid.sheets.iter().map(|s| s.name.clone()).collect();
+            while taken.contains(&name) {
+                n += 1;
+                name = format!("Sheet{n}");
+            }
+            editor.begin_mutation();
+            editor.grid.sheets.push(egui_grid_sheet(&name));
+            editor.sheet = editor.grid.sheets.len() - 1;
+            editor.selected = None;
+            editor.cell_edit = None;
+            editor.dirty = true;
+        }
+        if state.grid.truncated {
+            ui.label(
+                egui::RichText::new("Large range truncated")
                     .size(10.0)
                     .color(WARNING_TEXT),
-                );
-            }
+            )
+            .on_hover_text(
+                "Only the first rows and columns are in this grid, and copies keep only this range.",
+            );
+        }
         });
-        });
-        ui.add_space(6.0);
 
         // Formula bar: selected address + edit buffer.
         ui.horizontal(|ui| {
