@@ -23,7 +23,9 @@ use crate::text::sanitize_reason;
 use crate::traverse::{
     CandidateFile, Discovery, DiscoveryError, DiscoveryLimit, discover_with_cancel,
 };
-use crate::workbook::{ExtractionWarning, SheetVisibility, WorkbookError, inspect_workbook};
+use crate::workbook::{
+    ExtractionWarning, SheetVisibility, WorkbookError, WorkbookFeatures, inspect_workbook,
+};
 
 /// Fatal scan startup error. Per-file errors are represented in the report.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -333,6 +335,11 @@ fn base_coverage_notes() -> Vec<CoverageNote> {
         note(
             "LIMITATION_STRUCTURED_TABLES",
             "Worksheet table definitions are not validated. Structured references are mapped by table name and marked ambiguous.",
+            None,
+        ),
+        note(
+            "LIMITATION_FEATURE_INVENTORY",
+            "Static feature inventory counts conditional formatting rules, data validations, tables, pivot caches, merged cells, comments, charts, images, and drawings from package parts and worksheet XML. Their rules, contents, and effects were not evaluated.",
             None,
         ),
     ]
@@ -809,6 +816,8 @@ fn scan_candidate(
         findings_out.push(findings::vba_present(&relative, vba.module_count, related));
     }
 
+    process_feature_inventory(&inspection.features, &relative, findings_out, &mut coverage);
+
     let summary = WorkbookSummary {
         sheets: inspection
             .sheets
@@ -881,6 +890,7 @@ fn process_warnings(
     let mut sheet_formula_failures: Vec<String> = Vec::new();
     let mut vba_read_failed = false;
     let mut vba_project_too_large = None;
+    let mut feature_inventory_truncated = None;
     let mut archive_recovered: Option<(usize, usize)> = None;
 
     for warning in warnings {
@@ -905,6 +915,9 @@ fn process_warnings(
             }
             ExtractionWarning::ArchiveRecovered { entries, skipped } => {
                 archive_recovered = Some((*entries, *skipped))
+            }
+            ExtractionWarning::FeatureInventoryTruncated { limit_bytes } => {
+                feature_inventory_truncated = Some(*limit_bytes)
             }
         }
     }
@@ -1008,6 +1021,109 @@ fn process_warnings(
             findings_out,
             coverage,
         );
+    }
+    if let Some(limit_bytes) = feature_inventory_truncated {
+        let message = format!(
+            "The static feature inventory stopped at the {limit_bytes}-byte per-part scan cap; feature counts for this file may be lower bounds."
+        );
+        push_resource_limit(
+            relative,
+            "FEATURE_INVENTORY_TRUNCATED",
+            message,
+            findings_out,
+            coverage,
+        );
+    }
+}
+
+/// Surface the static feature inventory as per-file coverage notes and
+/// Info findings. Presence is confirmed only; no feature is evaluated,
+/// validated, or interpreted, and no finding claims a workbook is safe or
+/// unsafe because a feature is present or absent.
+fn process_feature_inventory(
+    features: &WorkbookFeatures,
+    relative: &str,
+    findings_out: &mut Vec<Finding>,
+    coverage: &mut Vec<CoverageNote>,
+) {
+    if features.conditional_formatting_rules > 0 {
+        let count = features.conditional_formatting_rules;
+        coverage.push(note(
+            "CONDITIONAL_FORMATTING_PRESENT",
+            format!(
+                "{count} conditional formatting rule(s) counted in worksheet XML; their rules were not evaluated."
+            ),
+            Some(count),
+        ));
+        findings_out.push(findings::feature_conditional_formatting(relative, count));
+    }
+    if features.data_validations > 0 {
+        let count = features.data_validations;
+        coverage.push(note(
+            "DATA_VALIDATIONS_PRESENT",
+            format!(
+                "{count} data validation(s) counted in worksheet XML; their conditions were not evaluated."
+            ),
+            Some(count),
+        ));
+        findings_out.push(findings::feature_data_validations(relative, count));
+    }
+    if features.tables > 0 {
+        let count = features.tables;
+        coverage.push(note(
+            "TABLES_PRESENT",
+            format!(
+                "{count} worksheet table part(s) present in the package; their definitions were not validated."
+            ),
+            Some(count),
+        ));
+        findings_out.push(findings::feature_tables(relative, count));
+    }
+    if features.pivot_cache_count > 0 {
+        let count = features.pivot_cache_count;
+        coverage.push(note(
+            "PIVOT_CACHES_PRESENT",
+            format!(
+                "{count} pivot cache definition(s) present in the package; cached pivot data was not inspected."
+            ),
+            Some(count),
+        ));
+        findings_out.push(findings::feature_pivot_caches(relative, count));
+    }
+    if features.merged_cell_count > 0 {
+        let count = features.merged_cell_count;
+        coverage.push(note(
+            "MERGED_CELLS_PRESENT",
+            format!(
+                "{count} merged cell range(s) counted in worksheet XML; the ranges were not interpreted."
+            ),
+            Some(count),
+        ));
+        findings_out.push(findings::feature_merged_cells(relative, count));
+    }
+    if features.comments_present {
+        coverage.push(note(
+            "COMMENTS_PRESENT",
+            "Comment parts are present in the package; comment content was not read.",
+            None,
+        ));
+        findings_out.push(findings::feature_comments(relative));
+    }
+    if features.charts_count > 0 || features.images_count > 0 || features.drawings_count > 0 {
+        coverage.push(note(
+            "DRAWING_PARTS_PRESENT",
+            format!(
+                "Chart parts: {}. Image parts: {}. Drawing parts: {}. Their contents were not inspected.",
+                features.charts_count, features.images_count, features.drawings_count
+            ),
+            None,
+        ));
+        findings_out.push(findings::feature_drawing_parts(
+            relative,
+            features.charts_count,
+            features.images_count,
+            features.drawings_count,
+        ));
     }
 }
 

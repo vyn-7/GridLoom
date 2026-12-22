@@ -10,10 +10,12 @@
 
 use std::fmt;
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use calamine::{Reader, SheetType, SheetVisible, Sheets, open_workbook_auto};
 use serde::Serialize;
+use zip::ZipArchive;
 
 use crate::archive::{ArchiveError, VbaPreflight, preflight_archive};
 use crate::limits::AnalysisLimits;
@@ -135,6 +137,43 @@ pub struct VbaProjectInfo {
     pub module_count: usize,
 }
 
+/// Static feature inventory counted from package parts and worksheet XML.
+///
+/// Every count is a bounded, best-effort static count: elements are counted
+/// by tag local name in worksheet parts, and package features are counted by
+/// part path. Nothing is evaluated, validated, or interpreted — a nonzero
+/// count only proves that matching parts or elements are present. When
+/// `inventory_truncated` is true the counts may be lower bounds.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct WorkbookFeatures {
+    /// `cfRule` elements counted across worksheet XML parts.
+    pub conditional_formatting_rules: usize,
+    /// `dataValidation` elements counted across worksheet XML parts. The
+    /// `dataValidations` wrapper element is not counted.
+    pub data_validations: usize,
+    /// ListObject parts (`xl/tables/*.xml`) present in the package.
+    pub tables: usize,
+    /// Pivot cache definition parts
+    /// (`xl/pivotCache/pivotCacheDefinition*.xml`) present in the package.
+    pub pivot_cache_count: usize,
+    /// `mergeCell` elements counted across worksheet XML parts. The
+    /// `mergeCells` wrapper element is not counted.
+    pub merged_cell_count: usize,
+    /// True when a comment part (`xl/comments*.xml`, `xl/comments/*.xml`,
+    /// or `xl/threadedComments/*.xml`) is present. Comment content is
+    /// never read.
+    pub comments_present: bool,
+    /// Chart parts (`xl/charts/*.xml`) present in the package.
+    pub charts_count: usize,
+    /// Media parts (`xl/media/*`) present in the package.
+    pub images_count: usize,
+    /// Drawing parts (`xl/drawings/*.xml` and `*.vml`) present.
+    pub drawings_count: usize,
+    /// True when the inventory scan stopped early (per-part or total byte
+    /// cap, entry cap, or an unreadable part), so counts may be incomplete.
+    pub inventory_truncated: bool,
+}
+
 /// Non-fatal coverage problems encountered while reading a workbook.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ExtractionWarning {
@@ -180,6 +219,11 @@ pub enum ExtractionWarning {
         entries: usize,
         skipped: usize,
     },
+    /// The static feature inventory scan stopped at a byte cap, so the
+    /// feature counts in the result may be lower bounds.
+    FeatureInventoryTruncated {
+        limit_bytes: usize,
+    },
 }
 
 /// Complete in-memory inspection result for one workbook.
@@ -191,6 +235,9 @@ pub struct WorkbookInspection {
     pub defined_names: Vec<DefinedName>,
     pub formulas: Vec<FormulaCell>,
     pub vba: Option<VbaProjectInfo>,
+    /// Static, bounded counts of workbook features. Presence only; the
+    /// features themselves are never evaluated or validated.
+    pub features: WorkbookFeatures,
     pub warnings: Vec<ExtractionWarning>,
 }
 
@@ -480,6 +527,17 @@ fn inspect_inner(
         },
     };
 
+    // Static feature inventory ---------------------------------------------
+    // Best-effort and bounded (see `inventory_features`); the file is only
+    // re-read, never modified, and worksheet XML is scanned for element
+    // names only — rule bodies, ranges, and contents are not retained.
+    let features = inventory_features(path, limits);
+    if features.inventory_truncated {
+        warnings.push(ExtractionWarning::FeatureInventoryTruncated {
+            limit_bytes: MAX_FEATURE_SCAN_PART_BYTES,
+        });
+    }
+
     Ok(WorkbookInspection {
         format,
         size_bytes: metadata.len(),
@@ -487,6 +545,7 @@ fn inspect_inner(
         defined_names,
         formulas,
         vba,
+        features,
         warnings,
     })
 }
@@ -538,5 +597,349 @@ fn map_visibility(visibility: SheetVisible) -> SheetVisibility {
         SheetVisible::Visible => SheetVisibility::Visible,
         SheetVisible::Hidden => SheetVisibility::Hidden,
         SheetVisible::VeryHidden => SheetVisibility::VeryHidden,
+    }
+}
+
+/// Per-part byte cap for the static feature inventory scan. Worksheet parts
+/// larger than this are counted from their first bytes only and the
+/// inventory is marked truncated. This mirrors the VBA preflight cap in
+/// `archive.rs`; it is a constant here rather than an `AnalysisLimits`
+/// field so existing limit handling is unchanged.
+const MAX_FEATURE_SCAN_PART_BYTES: usize = 16 * 1024 * 1024;
+
+/// Count static workbook features from package parts and worksheet XML.
+///
+/// Best-effort by design: any failure to open or read the container yields
+/// an empty inventory marked truncated instead of failing the inspection.
+/// The scan never extracts parts to disk and retains no part contents
+/// beyond the current worksheet part being counted. Entry iteration is
+/// bounded by `limits.max_archive_entries`, each part read by
+/// `MAX_FEATURE_SCAN_PART_BYTES`, and the total scanned bytes by
+/// `limits.max_archive_uncompressed_bytes`.
+fn inventory_features(path: &Path, limits: &AnalysisLimits) -> WorkbookFeatures {
+    inventory_features_with_cap(path, limits, MAX_FEATURE_SCAN_PART_BYTES)
+}
+
+fn inventory_features_with_cap(
+    path: &Path,
+    limits: &AnalysisLimits,
+    per_part_cap: usize,
+) -> WorkbookFeatures {
+    let mut features = WorkbookFeatures::default();
+    let file = match fs::File::open(path) {
+        Ok(file) => file,
+        Err(_) => {
+            features.inventory_truncated = true;
+            return features;
+        }
+    };
+    let mut archive = match ZipArchive::new(file) {
+        Ok(archive) => archive,
+        Err(_) => {
+            features.inventory_truncated = true;
+            return features;
+        }
+    };
+
+    let entry_total = archive.len();
+    if entry_total > limits.max_archive_entries {
+        features.inventory_truncated = true;
+    }
+    let entries_to_scan = entry_total.min(limits.max_archive_entries);
+    let mut total_scanned: u64 = 0;
+
+    for index in 0..entries_to_scan {
+        let raw_name = {
+            let entry = match archive.by_index_raw(index) {
+                Ok(entry) => entry,
+                Err(_) => {
+                    features.inventory_truncated = true;
+                    continue;
+                }
+            };
+            entry.name_raw().to_vec()
+        };
+        let name = String::from_utf8_lossy(&raw_name).replace('\\', "/");
+        let normalized = name.trim_start_matches('/').to_lowercase();
+        if normalized.is_empty() || normalized.ends_with('/') {
+            continue;
+        }
+
+        if is_table_part(&normalized) {
+            features.tables = features.tables.saturating_add(1);
+        }
+        if is_pivot_cache_definition_part(&normalized) {
+            features.pivot_cache_count = features.pivot_cache_count.saturating_add(1);
+        }
+        if is_chart_part(&normalized) {
+            features.charts_count = features.charts_count.saturating_add(1);
+        }
+        if is_drawing_part(&normalized) {
+            features.drawings_count = features.drawings_count.saturating_add(1);
+        }
+        if is_image_part(&normalized) {
+            features.images_count = features.images_count.saturating_add(1);
+        }
+        if is_comment_part(&normalized) {
+            features.comments_present = true;
+        }
+
+        if !is_worksheet_part(&normalized) {
+            continue;
+        }
+        if total_scanned >= limits.max_archive_uncompressed_bytes {
+            features.inventory_truncated = true;
+            continue;
+        }
+        let remaining = (limits.max_archive_uncompressed_bytes - total_scanned) as usize;
+        let cap = per_part_cap.min(remaining);
+        let mut data = Vec::new();
+        let read = {
+            match archive.by_index(index) {
+                Ok(mut entry) => entry
+                    .by_ref()
+                    .take((cap as u64).saturating_add(1))
+                    .read_to_end(&mut data),
+                Err(err) => Err(err.into()),
+            }
+        };
+        match read {
+            Ok(_) if data.len() <= cap => {
+                total_scanned = total_scanned.saturating_add(data.len() as u64);
+                count_worksheet_elements(&data, &mut features);
+            }
+            Ok(_) => {
+                // Count the capped prefix; the inventory is a lower bound.
+                features.inventory_truncated = true;
+                total_scanned = total_scanned.saturating_add(cap as u64);
+                count_worksheet_elements(&data[..cap.min(data.len())], &mut features);
+            }
+            Err(_) => {
+                features.inventory_truncated = true;
+            }
+        }
+    }
+
+    features
+}
+
+/// True when `name` (already lowercased, `/`-separated, no leading slash)
+/// is `<prefix><rest>` with a non-empty `rest` containing no further `/`.
+fn is_direct_child(name: &str, prefix: &str) -> bool {
+    match name.strip_prefix(prefix) {
+        Some(rest) => !rest.is_empty() && !rest.contains('/'),
+        None => false,
+    }
+}
+
+fn is_worksheet_part(name: &str) -> bool {
+    is_direct_child(name, "xl/worksheets/") && name.ends_with(".xml")
+}
+
+fn is_table_part(name: &str) -> bool {
+    is_direct_child(name, "xl/tables/") && name.ends_with(".xml")
+}
+
+fn is_pivot_cache_definition_part(name: &str) -> bool {
+    match name.strip_prefix("xl/pivotcache/") {
+        Some(rest) => {
+            !rest.is_empty()
+                && !rest.contains('/')
+                && rest.starts_with("pivotcachedefinition")
+                && rest.ends_with(".xml")
+        }
+        None => false,
+    }
+}
+
+fn is_chart_part(name: &str) -> bool {
+    is_direct_child(name, "xl/charts/") && name.ends_with(".xml")
+}
+
+fn is_drawing_part(name: &str) -> bool {
+    is_direct_child(name, "xl/drawings/") && (name.ends_with(".xml") || name.ends_with(".vml"))
+}
+
+fn is_image_part(name: &str) -> bool {
+    match name.strip_prefix("xl/media/") {
+        Some(rest) => !rest.is_empty(),
+        None => false,
+    }
+}
+
+fn is_comment_part(name: &str) -> bool {
+    // Legacy parts such as `xl/comments1.xml`, folder-style variants, and
+    // threaded-comment parts. Only the path is inspected; contents are
+    // never read.
+    (is_direct_child(name, "xl/")
+        && name
+            .strip_prefix("xl/")
+            .is_some_and(|rest| rest.starts_with("comments") && rest.ends_with(".xml")))
+        || (name.starts_with("xl/comments/") && name.ends_with(".xml"))
+        || (name.starts_with("xl/threadedcomments/") && name.ends_with(".xml"))
+}
+
+fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    if needle.is_empty() || haystack.len() < needle.len() {
+        return None;
+    }
+    haystack
+        .windows(needle.len())
+        .position(|window| window == needle)
+}
+
+/// Count `cfRule`, `dataValidation`, and `mergeCell` start tags in one
+/// worksheet XML part by local name. Wrapper elements (`conditionalFormatting`,
+/// `dataValidations`, `mergeCells`), closing tags, comments, CDATA, and
+/// processing instructions are not counted. Tag text and attribute values
+/// are skipped, never retained.
+fn count_worksheet_elements(xml: &[u8], features: &mut WorkbookFeatures) {
+    let mut i = 0usize;
+    while i < xml.len() {
+        let Some(rel) = xml[i..].iter().position(|&b| b == b'<') else {
+            break;
+        };
+        i += rel;
+        let rest = &xml[i..];
+
+        // Skip constructs whose `<` does not open a countable element.
+        let skip_to = if rest.starts_with(b"<!--") {
+            find_subslice(&xml[i + 4.min(rest.len())..], b"-->").map(|p| i + 4 + p + 3)
+        } else if rest.starts_with(b"<![CDATA[") {
+            find_subslice(&xml[i + 9.min(rest.len())..], b"]]>").map(|p| i + 9 + p + 3)
+        } else if rest.starts_with(b"<?") {
+            find_subslice(&xml[i + 2.min(rest.len())..], b"?>").map(|p| i + 2 + p + 2)
+        } else if rest.starts_with(b"<!") || rest.starts_with(b"</") {
+            xml[i..].iter().position(|&b| b == b'>').map(|p| i + p + 1)
+        } else {
+            None
+        };
+        if rest.starts_with(b"<!--")
+            || rest.starts_with(b"<![CDATA[")
+            || rest.starts_with(b"<?")
+            || rest.starts_with(b"<!")
+            || rest.starts_with(b"</")
+        {
+            match skip_to {
+                Some(next) => {
+                    i = next;
+                    continue;
+                }
+                None => break,
+            }
+        }
+
+        let name_start = i + 1;
+        let mut j = name_start;
+        while j < xml.len()
+            && (xml[j].is_ascii_alphanumeric() || matches!(xml[j], b'_' | b'-' | b'.' | b':'))
+        {
+            j += 1;
+        }
+        if j == name_start {
+            i += 1;
+            continue;
+        }
+        let full_name = &xml[name_start..j];
+        let local_name = match full_name.iter().rposition(|&b| b == b':') {
+            Some(colon) => &full_name[colon + 1..],
+            None => full_name,
+        };
+        if local_name.eq_ignore_ascii_case(b"cfRule") {
+            features.conditional_formatting_rules =
+                features.conditional_formatting_rules.saturating_add(1);
+        } else if local_name.eq_ignore_ascii_case(b"dataValidation") {
+            features.data_validations = features.data_validations.saturating_add(1);
+        } else if local_name.eq_ignore_ascii_case(b"mergeCell") {
+            features.merged_cell_count = features.merged_cell_count.saturating_add(1);
+        }
+
+        // Advance past this tag so `<` characters inside attribute values
+        // of the current tag are not mistaken for new tags.
+        match xml[j..].iter().position(|&b| b == b'>') {
+            Some(p) => i = j + p + 1,
+            None => break,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+    use zip::write::SimpleFileOptions;
+
+    #[test]
+    fn worksheet_element_counting_uses_exact_local_names() {
+        let xml = b"<worksheet><mergeCells count=\"2\"><mergeCell ref=\"A1:B1\"/><main:mergeCell ref=\"A2:B2\"/></mergeCells>\
+            <conditionalFormatting><cfRule priority=\"1\"/><x14:cfRule priority=\"2\"></x14:cfRule></conditionalFormatting>\
+            <dataValidations count=\"1\"><dataValidation sqref=\"A1\"/></dataValidations>\
+            <!-- <cfRule/> <mergeCell/> --><![CDATA[<dataValidation/>]]></worksheet>";
+        let mut features = WorkbookFeatures::default();
+        count_worksheet_elements(xml, &mut features);
+        assert_eq!(features.merged_cell_count, 2);
+        assert_eq!(features.conditional_formatting_rules, 2);
+        assert_eq!(features.data_validations, 1);
+    }
+
+    #[test]
+    fn worksheet_element_counting_ignores_attribute_text() {
+        let xml = b"<worksheet><c r=\"A1\" note=\"<cfRule/>\"><v>1</v></c></worksheet>";
+        let mut features = WorkbookFeatures::default();
+        count_worksheet_elements(xml, &mut features);
+        assert_eq!(features.conditional_formatting_rules, 0);
+    }
+
+    #[test]
+    fn part_classification_matches_package_layouts() {
+        assert!(is_table_part("xl/tables/table1.xml"));
+        assert!(!is_table_part("xl/tables/_rels/table1.xml.rels"));
+        assert!(is_pivot_cache_definition_part(
+            "xl/pivotcache/pivotcachedefinition1.xml"
+        ));
+        assert!(!is_pivot_cache_definition_part(
+            "xl/pivotcache/pivotcacherecords1.xml"
+        ));
+        assert!(is_chart_part("xl/charts/chart1.xml"));
+        assert!(!is_chart_part("xl/chartsheets/sheet1.xml"));
+        assert!(is_drawing_part("xl/drawings/drawing1.xml"));
+        assert!(is_drawing_part("xl/drawings/vmldrawing1.vml"));
+        assert!(is_image_part("xl/media/image1.png"));
+        assert!(is_comment_part("xl/comments1.xml"));
+        assert!(is_comment_part("xl/comments/comment1.xml"));
+        assert!(is_comment_part("xl/threadedcomments/threadedcomment1.xml"));
+        assert!(!is_comment_part("xl/workbook.xml"));
+        assert!(is_worksheet_part("xl/worksheets/sheet1.xml"));
+        assert!(!is_worksheet_part("xl/worksheets/_rels/sheet1.xml.rels"));
+    }
+
+    #[test]
+    fn inventory_marks_truncation_at_the_per_part_cap() {
+        let dir = std::env::temp_dir().join(format!(
+            "gridloom-features-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let path = dir.join("features.xlsx");
+        let file = std::fs::File::create(&path).expect("create zip");
+        let mut writer = zip::ZipWriter::new(file);
+        let options =
+            SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        writer
+            .start_file("xl/worksheets/sheet1.xml", options)
+            .expect("sheet");
+        writer
+            .write_all(b"<worksheet><mergeCell ref=\"A1:B1\"/><mergeCell ref=\"A2:B2\"/>")
+            .expect("sheet body");
+        writer.finish().expect("finish zip");
+
+        let limits = AnalysisLimits::default();
+        let features = inventory_features_with_cap(&path, &limits, 16);
+        assert!(features.inventory_truncated, "features: {features:?}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

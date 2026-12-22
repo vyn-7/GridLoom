@@ -6,7 +6,7 @@
 
 <p align="center">
   <img alt="platform" src="https://img.shields.io/badge/platform-Linux%20%7C%20Windows%20%7C%20macOS-informational">
-  <img alt="tests" src="https://img.shields.io/badge/tests-130%20passing-success">
+  <img alt="tests" src="https://img.shields.io/badge/tests-136%20passing-success">
   <img alt="rust" src="https://img.shields.io/badge/Rust-1.100-orange?logo=rust">
   <img alt="ui" src="https://img.shields.io/badge/UI-egui%200.33-blue">
   <img alt="license" src="https://img.shields.io/badge/license-proprietary-red">
@@ -23,7 +23,7 @@
 ## Download
 
 - **Desktop (Linux, Windows, macOS):** [Coming soon]
-- **Mobile (Android, iOS):** [Coming soon]
+- **Mobile (Android, iOS):** responsive touch layout ships in the shell (drawer library, 40px targets, stacked headers, compact tables and editor); signed native packages await the Android NDK / Xcode toolchains.
 
 ## What it does
 
@@ -77,8 +77,13 @@ interaction contract is in [DESIGN.md](DESIGN.md). The feature roadmap is in
   explicit `resolved` / `ambiguous` / `unresolved` classification.
 - **Evidence-backed findings** with plain-language explanations shown with the
   workbook they belong to, severity, and cell location.
-- **Live copy-only editor** with sheet tabs, a formula bar, and keyboard
-  grid navigation; saves new copies, never the source.
+- **Live copy-only editor** shaped like Excel's: ribbon (clipboard, font,
+  fills, alignment, number formats, AutoSum, fill, sort, find & replace,
+  rows/columns, sheets, functions, freeze panes, zoom), Name Box, full
+  keyboard model, undo/redo, and formatting that persists into saved
+  copies (fonts, fills, borders, number formats, widths, merges, freeze
+  panes). Formulas are never evaluated by GridLoom; your spreadsheet app
+  recalculates copies on open. Saves new copies, never the source.
 - **Repair by rebuild** for damaged packages into a validated working copy,
   one file or a whole folder at a time.
 - **CSV findings export** with an in-app preview, manifest, RFC 4180 quoting,
@@ -111,9 +116,15 @@ Requirements:
 - Rust 1.95 or newer with Cargo (verified on Linux with Rust 1.100.1).
 - Linux desktop builds need the GTK 3 development headers and a C compiler for
   the bundled SQLCipher/OpenSSL build.
-- Desktop runtime support is verified on Linux only. Windows, macOS, Android, and
-  iOS are not verified at runtime in this workspace; mobile shells are not
-  implemented.
+- Desktop runtime support is verified on Linux only. Windows and macOS use
+  the same shell but are not verified at runtime in this workspace. The
+  responsive compact shell (below 760px: drawer library, touch targets,
+  stacked headers, compact tables/editor) is implemented and exercised by
+  resizing the desktop window; native Android/iOS packages are not built
+  yet because this environment has no Android NDK or Xcode toolchain
+  (verified: `aarch64-linux-android-clang` and `xcrun` are absent, and
+  `rfd` file dialogs are cfg-gated out on those targets until the system
+  picker is wired during packaging).
 
 ```sh
 # Build the workspace (core, app layer, desktop shell, and CLI tools)
@@ -169,8 +180,10 @@ and saved root path; it never deletes or changes source workbooks.
 - The dependency graph is bounded by scan limits; truncation is surfaced in the
   UI totals, and the table view is the complete alternative within the stored
   row cap.
-- Mobile shells for Android and iOS are planned for later; only the
-  toolkit-independent core and application layers are candidates for reuse.
+- Mobile shells for Android and iOS: the responsive layout and touch model
+  are done in the shared egui shell; native packaging (library target,
+  activity/manifest, system file picker, on-device runs) is the remaining
+  step and needs the NDK/Xcode toolchains. See PROJECTPLAN.md.
 - egui animations do not currently gate on the OS reduced-motion preference in
   this build; animations are short and state-driven, and the indeterminate scan
   indicator only runs while a scan is active.

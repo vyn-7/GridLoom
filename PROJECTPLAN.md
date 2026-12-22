@@ -74,29 +74,73 @@ the editor edits copies; the source folder is never written.
       detail card's actions moved into its header so they are never below
       the fold.
 
+- [x] **Editor: Excel ribbon and formatting.** Home/Insert/Data/View
+      ribbon with working groups (clipboard incl. cut/copy/paste, font
+      family/size/bold/italic/underline/borders, fill and font color
+      palettes, alignment/wrap/merge, number formats, AutoSum, fill
+      down/right, sort, find & replace for text values, insert/delete
+      rows/columns, duplicate/move/hide sheets, function insertion,
+      freeze panes, zoom, gridlines toggle). Formatting persists: the
+      writer emits styles.xml (fonts/fills/borders/number formats) plus
+      widths, hidden rows/columns, merges, freeze panes, sheet state,
+      and tab colors, and the reader maps source styles back lossily
+      (theme colors dropped). Full Excel keyboard model (Ctrl+C/X/V/A,
+      Delete, F2, Tab, Shift/Ctrl/Home/End/Page navigation, Ctrl+B/I/U,
+      Alt+=, Ctrl+S/F/H) and an editable Name Box. Formulas are still
+      never evaluated; the user's spreadsheet app recalculates on open.
+- [x] **Responsive/mobile shell.** Below 760px the library becomes a
+      drawer (titlebar toggle), controls grow to 40px touch targets,
+      the workspace header stacks, the workbooks table drops to
+      Path/Status/Size, the editor grid uses taller rows, and ribbon +
+      sheet tabs scroll horizontally. Window minimum is now 360x560 so
+      compact layouts are reachable on desktop. Native Android/iOS
+      packaging (NDK/Xcode toolchains, system file picker) is not done;
+      this build environment has neither toolchain (verified:
+      `aarch64-linux-android-clang` and `xcrun` are absent).
+- [x] **Repair depth.** Entries-copy already carries styles.xml and
+      shared strings verbatim; the report now says so per copy
+      (`styles kept` in the toast) and validation re-opens the copy.
+- [x] **Repair confidence.** The finished copy is re-scanned alone and
+      the toast reports its findings count as a number.
+- [x] **Scan: folder-change notice.** Manual fingerprint check on
+      project open, Refresh, and scan finish (no background watcher):
+      a banner offers Scan again or Dismiss when the folder changed
+      since the baseline.
+- [x] **Exports UI.** Findings CSV from the workspace header: exact-byte
+      preview modal, native save dialog, overwrite confirmation.
+- [x] **Google Sheets path.** Save-a-copy already writes .xlsx to a
+      user-chosen folder for the user to upload themselves; the app
+      stays offline (a direct Sheets integration would be a network
+      boundary change per SECURITY.md section 8).
+- [x] **Performance pass (measured).** Workbooks table and editor rows
+      are virtualized (show_rows); editor columns are capped at 64.
+      Bench over fixtures: 13 files, median 4.6ms per full scan,
+      deterministic across 7 iterations (`gridloom-bench fixtures`).
+      A 100+ workbook folder check remains a manual QA item.
+- [x] **Grid visibility fix.** Files whose styles emit explicit black
+      font colors (FF000000 default fonts) or light fills painted
+      invisibly on the dark grid. Automatic text now treats explicit
+      black as automatic and flips to dark ink on light fills
+      (luminance-based), with headless egui frame tests proving cell
+      text paints. The editor also opens on the first visible sheet.
+- [x] **Paste Special + Text to Columns.** Paste menu (All / Values /
+      Formats / Transposed) and Data > Text to Columns by delimiter.
+
 ## Next steps (in order, one per PR-sized change)
 
-1. [ ] **Editor: sheet add/rename/remove in the copy.** Copy-only mutations
-       on the editor's grid: add a sheet, rename, delete (min one sheet).
-       Same save-copy path; source untouched.
-3. [ ] **Repair depth: keep more of the file.** Beyond entries-copy: carry
-       styles.xml and shared strings so the repaired copy keeps formatting;
-       validate by re-opening the copy with the read path. Disclose anything
-       dropped in the toast.
-5. [ ] **Repair confidence.** After repair, re-inspect the copy and report
-       findings count for it, so the user sees "usable again" as a number,
-       not a promise.
-6. [ ] **Scan: scheduling.** A "Rescan" button per project header already
-       exists; add auto-rescan on folder change detection (manual trigger
-       first, no background daemons).
-7. [ ] **Exports.** Findings list as CSV to a user-chosen destination
-       (same destination guard as copies).
-8. [ ] **Google Sheets path.** Only via the user's browser: export a copy as
-       .xlsx to a user-chosen folder; the user uploads it themselves. The app
-       stays offline; document why direct Sheets integration is a network
-       boundary change.
-9. [ ] **Performance pass.** Projects with 100+ workbooks: table virtuali-
-       zation check, report load time, editor open time on 500x64 grids.
+1. [ ] **Mobile packaging.** With an Android NDK and Xcode available:
+       library target + activity/manifest for eframe, system storage
+       access (SAF) / document picker behind the cfg-gated dialog
+       helpers, then on-device smoke runs. Blocked here only on the
+       toolchains, not on layout work.
+2. [ ] **Editor: row heights and text wrapping polish.** Row heights
+       are Excel-native data the writer does not model yet; wrapped
+       text currently clips at the fixed row height.
+3. [x] **Repair: per-part disclosure + package hygiene.** The repair
+       report now names capped, sanitized skipped part paths and rewrites
+       `[Content_Types].xml` overrides for worksheets, styles, and shared
+       strings so salvaged copies open in Excel, not just calamine; the
+       toast discloses both.
 
 ## Rules for this plan
 
