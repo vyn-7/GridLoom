@@ -56,6 +56,21 @@ pub const VBA_PRESENT: Rule = Rule {
     version: 1,
     category: FindingCategory::Vba,
 };
+pub const FORMULA_VOLATILE: Rule = Rule {
+    id: "FORMULA.VOLATILE",
+    version: 1,
+    category: FindingCategory::Formula,
+};
+pub const FORMULA_UNBOUNDED_RANGE: Rule = Rule {
+    id: "FORMULA.UNBOUNDED_RANGE",
+    version: 1,
+    category: FindingCategory::Formula,
+};
+pub const FORMULA_CIRCULAR: Rule = Rule {
+    id: "FORMULA.CIRCULAR",
+    version: 1,
+    category: FindingCategory::Formula,
+};
 pub const ANALYSIS_FEATURE_UNINSPECTED: Rule = Rule {
     id: "ANALYSIS.FEATURE_UNINSPECTED",
     version: 1,
@@ -72,8 +87,78 @@ pub const IMPLEMENTED_RULES: &[Rule] = &[
     LINK_EXTERNAL_REFERENCE,
     LINK_TARGET_MISSING,
     VBA_PRESENT,
+    FORMULA_VOLATILE,
+    FORMULA_UNBOUNDED_RANGE,
+    FORMULA_CIRCULAR,
     ANALYSIS_FEATURE_UNINSPECTED,
 ];
+
+/// Volatile formulas recompute on every edit; many of them on a large
+/// sheet slow the live preview down.
+pub fn formula_volatile(relative_path: &str, count: usize, functions: &[String]) -> Finding {
+    make(
+        FORMULA_VOLATILE,
+        Severity::Info,
+        Confidence::Confirmed,
+        Some(relative_path.to_string()),
+        None,
+        format!(
+            "{count} volatile formula(s) use {}.",
+            if functions.is_empty() {
+                "volatile functions".to_string()
+            } else {
+                functions.join(", ")
+            }
+        ),
+        "Volatile functions (NOW, TODAY, RAND, INDIRECT, OFFSET, ...) recalculate every time any cell changes.",
+        "The editor re-evaluates them live under per-edit work caps; long volatile chains make large sheets slower.",
+        vec!["Evaluation is bounded: the editor reports #WORK! instead of hanging.".to_string()],
+        "Expected for live dates; review INDIRECT/OFFSET chains on large sheets.",
+        vec![],
+    )
+}
+
+/// Whole-column or whole-row references force evaluation over the grid's
+/// full extent per use.
+pub fn formula_unbounded_range(relative_path: &str, count: usize) -> Finding {
+    make(
+        FORMULA_UNBOUNDED_RANGE,
+        Severity::Low,
+        Confidence::Confirmed,
+        Some(relative_path.to_string()),
+        None,
+        format!("{count} formula(s) reference whole columns or rows (for example A:A)."),
+        "Whole-column and whole-row references make every lookup walk the grid's full extent.",
+        "The editor evaluates them over its grid limit, so large sheets recalculate slower than needed.",
+        vec!["Bounded to the editor's grid limit; memory use stays flat.".to_string()],
+        "Constrain ranges to the used area for faster recalculation.",
+        vec![],
+    )
+}
+
+/// A formula whose own cell is inside its references never resolves.
+pub fn formula_circular(relative_path: &str, cells: &[String]) -> Finding {
+    make(
+        FORMULA_CIRCULAR,
+        Severity::Medium,
+        Confidence::Confirmed,
+        Some(relative_path.to_string()),
+        None,
+        format!(
+            "{} circular formula(s), e.g. {}.",
+            cells.len(),
+            cells.iter().take(5).cloned().collect::<Vec<_>>().join(", ")
+        ),
+        "A formula that references its own cell cannot resolve to a value.",
+        "The editor shows #CYCLE! for these cells instead of iterating toward a solution.",
+        vec![
+            "Iterative calculation (Excel's circular-reference option) is not supported yet."
+                .to_string(),
+        ],
+        "Break the cycle so the formula reads its inputs from other cells.",
+        vec![],
+    )
+}
 
 #[allow(clippy::too_many_arguments)]
 fn make(
@@ -611,7 +696,7 @@ mod tests {
             assert!(seen.insert(rule.id), "duplicate rule id {}", rule.id);
             assert!(rule.version >= 1);
         }
-        assert_eq!(seen.len(), 9);
+        assert_eq!(seen.len(), 12);
     }
 
     #[test]

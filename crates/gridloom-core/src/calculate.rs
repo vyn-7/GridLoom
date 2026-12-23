@@ -115,6 +115,62 @@ fn unquote_sheet(spec: &str) -> String {
     inner.replace("''", "'")
 }
 
+/// Excel-style criteria: a bare value means equality; a string may carry
+/// a comparison operator (">=5", "<>x", "=*ton") and wildcards.
+fn criteria_matches(value: &Val, criteria: &Val) -> bool {
+    let (op, operand) = match criteria {
+        Val::Text(t) => {
+            let t = t.trim();
+            let mut found = None;
+            for prefix in [">=", "<=", "<>", ">", "<", "="] {
+                if let Some(rest) = t.strip_prefix(prefix) {
+                    found = Some((prefix, rest));
+                    break;
+                }
+            }
+            match found {
+                Some((op, rest)) => {
+                    let operand = match rest.trim().parse::<f64>() {
+                        Ok(n) => Val::Num(n),
+                        Err(_) => Val::Text(rest.trim().to_string()),
+                    };
+                    (op, operand)
+                }
+                None => ("=", Val::Text(t.to_string())),
+            }
+        }
+        Val::Blank => {
+            return matches!(value, Val::Blank) || matches!(to_number(value), Ok(n) if n == 0.0);
+        }
+        other => ("=", other.clone()),
+    };
+    match op {
+        "=" | "<>" => {
+            let eq = match (value, &operand) {
+                (Val::Text(text), Val::Text(pattern))
+                    if pattern.contains('*') || pattern.contains('?') =>
+                {
+                    wildcard_match(pattern, text)
+                }
+                _ => compare_values(value, &operand) == Ordering::Equal,
+            };
+            if op == "<>" { !eq } else { eq }
+        }
+        _ => {
+            let ord = match (to_number(value), to_number(&operand)) {
+                (Ok(x), Ok(y)) => x.partial_cmp(&y).unwrap_or(Ordering::Equal),
+                _ => compare_values(value, &operand),
+            };
+            match op {
+                ">" => ord == Ordering::Greater,
+                "<" => ord == Ordering::Less,
+                ">=" => ord != Ordering::Less,
+                _ => ord != Ordering::Greater,
+            }
+        }
+    }
+}
+
 /// Excel-style wildcard match for text lookups: `*` any run, `?` one
 /// character, `~` escapes the next character. Case-insensitive.
 fn wildcard_match(pattern: &str, text: &str) -> bool {
@@ -461,7 +517,89 @@ impl Calculator<'_> {
             }
             "TODAY" if args.is_empty() => Ok(Val::Num(excel_serial(secs_now(), false))),
             "NOW" if args.is_empty() => Ok(Val::Num(excel_serial(secs_now(), true))),
+            "COUNTA" if !args.is_empty() => self.counta(args, sheet, depth),
+            "COUNTIF" if args.len() == 2 => self.conditional("COUNTIF", args, sheet, depth),
+            "SUMIF" if args.len() == 2 || args.len() == 3 => {
+                self.conditional("SUMIF", args, sheet, depth)
+            }
+            "AVERAGEIF" if args.len() == 2 || args.len() == 3 => {
+                self.conditional("AVERAGEIF", args, sheet, depth)
+            }
             _ => Err(Failure::Unsupported),
+        }
+    }
+
+    /// COUNTA: every non-blank cell counts, including formulas that
+    /// evaluate to empty text (Excel semantics).
+    fn counta(&mut self, args: &[ASTNode], sheet: usize, depth: usize) -> EvalResult {
+        let mut count = 0usize;
+        for arg in args {
+            if let ASTNodeType::Reference { reference, .. } = &arg.node_type {
+                let (target, r0, c0, r1, c1) = self.resolve_range_ref(reference, sheet)?;
+                for r in r0..=r1 {
+                    for c in c0..=c1 {
+                        self.spend(1, depth)?;
+                        if !matches!(self.grid.sheets[target].cell(r, c), GridValue::Empty) {
+                            count += 1;
+                        }
+                    }
+                }
+                continue;
+            }
+            if !matches!(self.eval(arg, sheet, depth + 1)?, Val::Blank) {
+                count += 1;
+            }
+        }
+        Ok(Val::Num(count as f64))
+    }
+
+    /// COUNTIF / SUMIF / AVERAGEIF: one shared criteria walk. The optional
+    /// third range is matched positionally, like Excel.
+    fn conditional(
+        &mut self,
+        name: &str,
+        args: &[ASTNode],
+        sheet: usize,
+        depth: usize,
+    ) -> EvalResult {
+        let (target, r0, c0, r1, c1) = self.range_arg(&args[0], sheet, depth + 1)?;
+        let criteria = self.eval(&args[1], sheet, depth + 1)?;
+        let (out_target, out_dr, out_dc) = if args.len() == 3 {
+            let (t, or0, oc0, _, _) = self.range_arg(&args[2], sheet, depth + 1)?;
+            (
+                t,
+                (or0.saturating_sub(r0)) as i64,
+                (oc0.saturating_sub(c0)) as i64,
+            )
+        } else {
+            (target, 0, 0)
+        };
+        let mut sum = 0.0_f64;
+        let mut count = 0usize;
+        for r in r0..=r1 {
+            for c in c0..=c1 {
+                self.spend(1, depth)?;
+                let value = self.cell(target, (r, c), depth + 1)?;
+                if !criteria_matches(&value, &criteria) {
+                    continue;
+                }
+                if name == "COUNTIF" {
+                    count += 1;
+                    continue;
+                }
+                let out_r = (r as i64 + out_dr).max(0) as usize;
+                let out_c = (c as i64 + out_dc).max(0) as usize;
+                if let Ok(Val::Num(n)) = self.cell(out_target, (out_r, out_c), depth + 1) {
+                    sum += n;
+                    count += 1;
+                }
+            }
+        }
+        match name {
+            "COUNTIF" => Ok(Val::Num(count as f64)),
+            "SUMIF" => finite(sum).map(Val::Num),
+            _ if count == 0 => Err(Failure::DivisionByZero),
+            _ => finite(sum / count as f64).map(Val::Num),
         }
     }
 
@@ -877,6 +1015,38 @@ mod tests {
                 .collect(),
             truncated: false,
         }
+    }
+
+    #[test]
+    fn evaluates_criteria_functions_like_excel() {
+        let gt75 = "=COUNTIF(A1:A3,\">75\")";
+        let awild = "=COUNTIF(B1:B3,\"a*\")";
+        let sumif = "=SUMIF(A1:A3,\">75\")";
+        let sumif3 = "=SUMIF(A1:A3,\">75\",C1:C3)";
+        let avgif = "=AVERAGEIF(A1:A3,\">75\")";
+        let grid = workbook(&[
+            &["80", "alice", "west", gt75, awild],
+            &["60", "bob", "east", sumif, sumif3],
+            &["90", "carol", "west", avgif, "=COUNTA(A1:C3)"],
+        ]);
+        let r = preview(&grid, 0);
+        assert_eq!(r[&(0, 3)], Number(2.0), "COUNTIF >75: 80 and 90");
+        assert_eq!(r[&(0, 4)], Number(1.0), "COUNTIF wildcard a*: alice only");
+        assert_eq!(r[&(1, 3)], Number(170.0), "SUMIF >75: 80+90");
+        assert_eq!(r[&(2, 4)], Number(9.0), "COUNTA over 3x3 filled range");
+        let avg = match &r[&(2, 3)] {
+            Number(n) => *n,
+            other => panic!("AVERAGEIF numeric, got {other:?}"),
+        };
+        assert_eq!(avg, 85.0);
+        // COUNTA with blanks: only filled cells count.
+        let sparse = workbook(&[&["1", "", "=A1+1", "=COUNTA(A1:C1)"]]);
+        let rs = preview(&sparse, 0);
+        assert_eq!(
+            rs[&(0, 3)],
+            Number(2.0),
+            "empty B1 not counted, formula C1 counted"
+        );
     }
 
     #[test]

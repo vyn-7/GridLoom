@@ -710,8 +710,51 @@ fn scan_candidate(
     let mut named_unresolved = 0usize;
     let mut missing_sheet_references = 0usize;
 
+    let mut volatile_count = 0usize;
+    let mut volatile_functions: std::collections::BTreeSet<String> = Default::default();
+    let mut unbounded_count = 0usize;
+    let mut circular_cells: Vec<String> = Vec::new();
+
     for cell in &inspection.formulas {
         let analysis = analyse_formula(&cell.formula, limits);
+        // Pre-open risk classes: the scanner warns so the editor's bounded
+        // preview never surprises the user.
+        let upper = cell.formula.to_uppercase();
+        for name in [
+            "NOW(",
+            "TODAY(",
+            "RAND(",
+            "RANDBETWEEN(",
+            "INDIRECT(",
+            "OFFSET(",
+        ] {
+            if upper.contains(name) {
+                volatile_count += 1;
+                volatile_functions.insert(name.trim_end_matches('(').to_string());
+            }
+        }
+        if upper
+            .split(|c: char| !c.is_ascii_alphanumeric() && c != ':')
+            .any(|token| {
+                let mut parts = token.split(':');
+                matches!(
+                    (parts.next(), parts.next(), parts.next()),
+                    (Some(a), Some(b), None)
+                        if !a.is_empty()
+                            && !b.is_empty()
+                            && ((a.chars().all(|c| c.is_ascii_alphabetic())
+                                && b.chars().all(|c| c.is_ascii_alphabetic()))
+                                || (a.chars().all(|c| c.is_ascii_digit())
+                                    && b.chars().all(|c| c.is_ascii_digit())))
+                )
+            })
+        {
+            unbounded_count += 1;
+        }
+        let label = cell.address.a1();
+        if contains_cell_ref(&upper, &label.replace('$', "").to_uppercase()) {
+            circular_cells.push(format!("{}!{}", cell.sheet, label));
+        }
         match analysis.status {
             FormulaStatus::Supported => formula_status.supported += 1,
             FormulaStatus::Partial => formula_status.partial += 1,
@@ -761,6 +804,23 @@ fn scan_candidate(
                 related,
             ));
         }
+    }
+
+    if volatile_count > 0 {
+        findings_out.push(findings::formula_volatile(
+            &relative,
+            volatile_count,
+            &volatile_functions.into_iter().collect::<Vec<_>>(),
+        ));
+    }
+    if unbounded_count > 0 {
+        findings_out.push(findings::formula_unbounded_range(
+            &relative,
+            unbounded_count,
+        ));
+    }
+    if !circular_cells.is_empty() {
+        findings_out.push(findings::formula_circular(&relative, &circular_cells));
     }
 
     if unresolved_count > 0 {
@@ -1235,6 +1295,26 @@ fn sort_findings(findings: &mut [Finding]) {
             })
             .then_with(|| a.evidence.cmp(&b.evidence))
     });
+}
+
+/// True when `label` (e.g. "A1") appears in `text` as a standalone cell
+/// reference — not swallowed by a longer token like "A10" or "SUMA1".
+fn contains_cell_ref(text: &str, label: &str) -> bool {
+    let bytes = text.as_bytes();
+    let mut from = 0usize;
+    while let Some(at) = text[from..].find(label) {
+        let start = from + at;
+        let end = start + label.len();
+        let before_ok =
+            start == 0 || !bytes[start - 1].is_ascii_alphanumeric() && bytes[start - 1] != b'$';
+        let after_ok =
+            end == bytes.len() || !(bytes[end].is_ascii_alphanumeric() || bytes[end] == b'(');
+        if before_ok && after_ok {
+            return true;
+        }
+        from = start + 1;
+    }
+    false
 }
 
 #[cfg(test)]

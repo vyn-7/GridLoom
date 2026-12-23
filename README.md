@@ -27,7 +27,8 @@ GridLoom is a native Rust desktop app for editing spreadsheets on your own
 machine. It opens `.xlsx` and `.xlsm` files read-only, edits happen in memory,
 and saving writes a new `.xlsx` copy you choose — source files are never
 modified. It never runs macros or scripts and makes no network requests.
-The editor previews bounded local arithmetic (see below) in memory only.
+Formulas are evaluated live by a sandboxed in-app evaluator (see below),
+never as code and never touching the filesystem or network.
 
 The editor currently covers **A1:BL500** on each sheet. A saved copy of a
 larger workbook can omit cells outside that range. Keep the original for
@@ -45,13 +46,14 @@ macros, drawings and other features that the copy writer does not preserve.
   comparisons, concatenation with `&`, SUM/AVERAGE/MIN/MAX/COUNT,
   IF/IFERROR/AND/OR/NOT, INDEX/MATCH/VLOOKUP over bounded ranges, text
   functions (LEN, LEFT, RIGHT, MID, CONCAT), math helpers (ROUND, ABS),
-  date serials (TODAY, NOW, UTC), and references to other sheets in the
-  same workbook. Cycles and errors show
-  as `#CYCLE!`, `#DIV/0!`, `#VALUE!`, or `#N/A!`. Anything outside the
-  subset (whole-column references, array formulas, external-workbook
-  links, TEXT number-format codes, SUMIF/COUNTA) keeps showing the file's cached
-  result. Saved copies keep formulas unchanged and carry a
-  recalculate-on-load flag.
+  date serials (TODAY, NOW, UTC), criteria functions (COUNTIF, SUMIF,
+  AVERAGEIF, COUNTA), and references to other sheets in the same
+  workbook. Cycles and errors show
+  as `#CYCLE!`, `#DIV/0!`, `#VALUE!`, or `#N/A!`. The function library
+  grows toward full Excel coverage function by function; anything not
+  yet implemented (array formulas, TEXT number-format codes) keeps
+  showing the file's cached result until its function lands. Saved copies
+  keep formulas unchanged and carry a recalculate-on-load flag.
 - Type to replace a selected cell or press F2 to edit its current value.
   Enter commits, Escape cancels, and undo/redo restores workbook snapshots.
 - Cut, copy, paste, and paste special: values only, formats only, or
@@ -96,10 +98,15 @@ macros, drawings and other features that the copy writer does not preserve.
 
 - **Local-first and offline.** No network access, no cloud, no telemetry, no
   update checks.
-- **Workbook content is never executed.** No macros, no scripts. Scanning
-  parses workbooks statically and never evaluates formulas; the editor's
-  bounded same-sheet arithmetic preview runs in memory only, follows no
-  external links, and is never written to a copy or the database.
+- **Workbook content is never executed as code.** No macros, no scripts:
+  VBA is flagged by the scanner and never runs. Formulas are data the
+  editor interprets with a sandboxed evaluator — work caps per edit,
+  no network, no filesystem, no external-link resolution; cycles report
+  `#CYCLE!` instead of hanging. Risky patterns (volatile chains,
+  whole-column references, circular references, external links, macros)
+  are reported by the **scanner before you open the file**, so nothing
+  surprises you mid-edit. Evaluation happens in memory only and is never
+  written to a copy or the database.
 - **Source files are never modified.** Workbooks open read-only; every save
   writes a new copy at a destination you choose.
 - The full contract — trust boundaries, parser caps, storage and export

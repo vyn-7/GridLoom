@@ -256,9 +256,9 @@ fn fixture_scan_reports_inventory_findings_and_coverage() {
     // Budget2024.xlsx, absent from the fixture folder.
     assert_eq!(report.totals.findings_by_severity.critical, 0);
     assert_eq!(report.totals.findings_by_severity.high, 2);
-    assert_eq!(report.totals.findings_by_severity.medium, 3);
-    assert_eq!(report.totals.findings_by_severity.low, 6);
-    assert_eq!(report.totals.findings_by_severity.info, 3);
+    assert_eq!(report.totals.findings_by_severity.medium, 5);
+    assert_eq!(report.totals.findings_by_severity.low, 7);
+    assert_eq!(report.totals.findings_by_severity.info, 4);
 
     assert_eq!(report.files.len(), 13);
     assert_eq!(
