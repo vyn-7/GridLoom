@@ -1,0 +1,37 @@
+name: macOS desktop
+
+on:
+  push:
+    branches: [master, main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    name: Test and package Apple silicon
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Test workspace
+        run: cargo test --workspace --locked
+      - name: Build desktop
+        run: cargo build --release --locked -p gridloom-desktop
+      - name: Package macOS desktop
+        run: bash tools/package-macos.sh
+      - name: Upload desktop installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: GridLoom-${{ runner.os }}-${{ runner.arch }}
+          path: target/dist/*
+          if-no-files-found: error
+          compression-level: 0

@@ -8,7 +8,8 @@
   <a href="LICENSE.md"><img alt="license" src="https://img.shields.io/badge/license-MIT-blue.svg"></a>
   <img alt="rust" src="https://img.shields.io/badge/Rust-1.95%2B-orange?logo=rust">
   <img alt="ui" src="https://img.shields.io/badge/UI-egui%200.33-blue">
-  <a href="https://github.com/vyn-7/GridLoom/actions/workflows/ci.yml"><img alt="Desktop CI" src="https://github.com/vyn-7/GridLoom/actions/workflows/ci.yml/badge.svg?branch=master"></a>
+  <a href="https://github.com/vyn-7/GridLoom/actions/workflows/ci.yml"><img alt="Windows and Linux CI" src="https://github.com/vyn-7/GridLoom/actions/workflows/ci.yml/badge.svg?branch=master"></a>
+  <a href="https://github.com/vyn-7/GridLoom/actions/workflows/macos.yml"><img alt="macOS CI" src="https://github.com/vyn-7/GridLoom/actions/workflows/macos.yml/badge.svg?branch=master"></a>
 </p>
 
 <p align="center">
@@ -30,21 +31,21 @@ macros, drawings and other features that the copy writer does not preserve.
 
 ## Install
 
-Choose your platform in [GitHub Releases](https://github.com/vyn-7/GridLoom/releases).
-If no release is available, sign in to GitHub, open a successful
-[CI run](https://github.com/vyn-7/GridLoom/actions/workflows/ci.yml) that
-includes installers, download your platform's artifact and unzip it.
-You can also [build from source](#build-and-run).
+### GridLoom 0.1.0 Preview 1
 
-| Desktop | Installer | Installation |
-| --- | --- | --- |
-| Windows x64 | `GridLoom-Windows-x64.exe` | Run setup, then open GridLoom from Start. |
-| macOS on Apple silicon | `GridLoom-macOS-arm64.dmg` | Open the disk image and drag GridLoom into Applications. |
-| Ubuntu 24.04 x86-64 and compatible Linux distributions | `GridLoom-Linux-amd64.deb` | Open with the system package installer or run `sudo apt install ./GridLoom-Linux-amd64.deb` in the download folder. |
+Download the installer directly. No GitHub account or Rust toolchain is required.
 
-Development builds are unsigned on Windows and ad hoc signed without
-notarization on macOS. Your OS may warn or block launch. If a package is
-blocked, use the source build or wait for a trusted release.
+| Download | Installation |
+| --- | --- |
+| [Windows x64 (.exe)](https://github.com/vyn-7/GridLoom/releases/download/v0.1.0-preview.1/GridLoom-Windows-x64.exe) | Run setup, then open GridLoom from Start. |
+| [macOS Apple silicon (.dmg)](https://github.com/vyn-7/GridLoom/releases/download/v0.1.0-preview.1/GridLoom-macOS-arm64.dmg) | Open the disk image and drag GridLoom into Applications. |
+| [Ubuntu 24.04 x64 and compatible Linux distributions (.deb)](https://github.com/vyn-7/GridLoom/releases/download/v0.1.0-preview.1/GridLoom-Linux-amd64.deb) | Open with the system package installer or run `sudo apt install ./GridLoom-Linux-amd64.deb` in the download folder. |
+
+**Preview signing** — Windows is unsigned. macOS uses ad hoc signing without
+notarization. Your OS may block launch. If blocked, [build from source](#build-and-run)
+or wait for a trusted release.
+
+[Release notes](https://github.com/vyn-7/GridLoom/releases/tag/v0.1.0-preview.1) · [SHA-256 checksums](https://github.com/vyn-7/GridLoom/releases/download/v0.1.0-preview.1/SHA256SUMS)
 
 ## Features
 

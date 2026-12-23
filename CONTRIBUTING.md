@@ -59,13 +59,23 @@ directory. Outputs go to `target/dist/`.
 | Windows x64 | PowerShell 7, ImageMagick 7, Inno Setup 6.3+ | `./tools/package-windows.ps1` |
 | macOS arm64 | jq, Apple command line tools | `bash tools/package-macos.sh` |
 
+## Recovering from a macOS runner shortage
+
+[macOS desktop](https://github.com/vyn-7/GridLoom/actions/workflows/macos.yml)
+runs independently of Windows and Linux. On pushes and manual runs, the
+retry workflow checks for a cancelled job with a GitHub runner allocation
+annotation and a current branch or tag. It allows up to two retries.
+Test failures and ordinary cancellations require investigation. For a pull
+request or an exhausted retry budget, open the affected macOS run and choose
+**Re-run all jobs** to retry only macOS.
+
 ## Maintainer release checklist
 
 1. Confirm the workspace version and lockfile match the intended release.
-   Run [CI](https://github.com/vyn-7/GridLoom/actions/workflows/ci.yml) for
+   Run [CI](https://github.com/vyn-7/GridLoom/actions/workflows/ci.yml) and [macOS desktop](https://github.com/vyn-7/GridLoom/actions/workflows/macos.yml) for
    the release commit. A push of a version tag such as `v0.1.0` also runs CI.
 2. Require lint and all three native jobs to pass on that commit. Download
-   the three artifacts from the same run and extract the installers.
+   all three artifacts from runs with the same commit SHA and extract the installers.
 3. Test each package on a clean desktop. Launch from the app menu, open
    `fixtures/simple.xlsx`, edit a cell, save a new copy, reopen it and check
    the original is unchanged. Restart, check stored projects, then uninstall.
@@ -74,6 +84,6 @@ directory. Outputs go to `target/dist/`.
    and notarization for public distribution and retest the final files.
 5. Attach the three final packages and their SHA-256 checksums to the matching
    GitHub release. Document platform requirements, known limitations and
-   workbook compatibility. Verify the downloads before announcing the release.
+   workbook compatibility. Update the README links and verify the downloads before announcing the release.
 
 CI creates build artifacts only. Publishing a release is a separate maintainer action.

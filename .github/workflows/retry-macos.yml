@@ -1,0 +1,40 @@
+name: Retry macOS runner allocation
+
+on:
+  workflow_run:
+    workflows: [macOS desktop]
+    types: [completed]
+
+permissions:
+  actions: write
+  checks: read
+  contents: read
+
+jobs:
+  retry:
+    # Never check out or execute code from the triggering run.
+    if: >-
+      contains(fromJSON('["failure","cancelled"]'), github.event.workflow_run.conclusion) &&
+      github.event.workflow_run.run_attempt < 3 &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.event != 'pull_request' &&
+      github.event.workflow_run.path == '.github/workflows/macos.yml'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Retry only an unassigned macOS runner on the current revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          REVISION: ${{ github.event.workflow_run.head_sha }}
+          REF_NAME: ${{ github.event.workflow_run.head_branch }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          repo="repos/$GITHUB_REPOSITORY"
+          run="$repo/actions/runs/$RUN_ID"
+          job=$(gh api "$run/attempts/$ATTEMPT/jobs" --jq '.jobs[] | select(.conclusion == "cancelled") | .id')
+          [[ "$job" =~ ^[0-9]+$ ]] || exit 0
+          messages=$(gh api "$repo/check-runs/$job/annotations" --jq '.[].message')
+          [[ "$messages" == *"not acquired by Runner"* || "$messages" == *"capacity constraints"* ]] || exit 0
+          current=$(gh api "$repo/commits/$REF_NAME" --jq .sha)
+          [[ "$current" == "$REVISION" ]] || exit 0
+          gh api --method POST "$run/rerun"
