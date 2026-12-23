@@ -907,6 +907,12 @@ fn apply_theme(ctx: &egui::Context) {
     style.spacing.scroll.bar_width = 8.0;
     let v = &mut style.visuals;
     *v = egui::Visuals::dark();
+    // Excel-flat: crisp rectangles — no rounded widgets, menus, or windows.
+    v.widgets.noninteractive.corner_radius = egui::CornerRadius::ZERO;
+    v.widgets.inactive.corner_radius = egui::CornerRadius::ZERO;
+    v.widgets.hovered.corner_radius = egui::CornerRadius::ZERO;
+    v.widgets.active.corner_radius = egui::CornerRadius::ZERO;
+    v.widgets.open.corner_radius = egui::CornerRadius::ZERO;
     v.override_text_color = Some(TEXT);
     v.panel_fill = BG;
     v.window_fill = BG_CARD;
@@ -3152,6 +3158,31 @@ fn color_popup(
             }
         }
     });
+    ui.separator();
+    // Custom color: egui's HSV picker (saturation-value square plus hue
+    // slider) for any color the palettes do not carry.
+    let picker_id = ui.id().with("custom-color");
+    let mut custom = ui.memory_mut(|m| {
+        m.data
+            .get_temp(picker_id)
+            .unwrap_or(egui::Color32::from_rgb(0x2E, 0x7D, 0x4F))
+    });
+    ui.horizontal(|ui| {
+        ui.label(egui::RichText::new("Custom").size(10.5).color(TEXT_DIM));
+        if egui::color_picker::color_edit_button_srgba(
+            ui,
+            &mut custom,
+            egui::color_picker::Alpha::Opaque,
+        )
+        .changed()
+        {
+            ui.memory_mut(|m| m.data.insert_temp(picker_id, custom));
+        }
+        if ui.button("Apply").clicked() {
+            picked = Some(Some((custom.r(), custom.g(), custom.b())));
+            ui.close();
+        }
+    });
     picked
 }
 
@@ -4334,6 +4365,17 @@ impl GridLoomApp {
         }
     }
 
+    /// Set the border style over the selection, keeping every other
+    /// format field (Excel's Borders menu behavior).
+    fn set_selection_border(&mut self, border: gridloom_core::edit::BorderStyle) {
+        if let Some(ed) = self.editor.as_mut() {
+            ed.patch_selection_format(|f| gridloom_core::edit::CellFormat {
+                border,
+                ..f.clone()
+            });
+        }
+    }
+
     fn ribbon_merge(&mut self, unmerge: bool) {
         let mut msg: Option<String> = None;
         if let Some(ed) = self.editor.as_mut() {
@@ -4412,7 +4454,8 @@ impl GridLoomApp {
         ui.horizontal(|ui| {
             let (head_rect, head_resp) = ui
                 .allocate_exact_size(egui::vec2(p.row_w, p.cell_h), egui::Sense::click_and_drag());
-            let row_active = selected.map(|(sr, _)| sr) == Some(r);
+            let row_active = selected.map(|(sr, _)| sr) == Some(r)
+                || range_rect(p.selected, p.range_end).is_some_and(|b| b.contains(&(r, 0)));
             ui.painter().rect_filled(head_rect, 0, BG_SUNK);
             if row_active {
                 ui.painter().rect_filled(head_rect, 0, ACCENT_SOFT);
@@ -4515,6 +4558,74 @@ impl GridLoomApp {
                         ui.close();
                         self.ribbon_merge(true);
                     }
+                    // Cell formatting lives here, at the cell, like Excel's
+                    // right-click Format Cells.
+                    ui.menu_button("Fill color", |ui| {
+                        let (none_selected, recents) = match self.editor.as_ref() {
+                            Some(ed) => (
+                                ed.active_sheet().format_at(r, c).fill.is_none(),
+                                EditorState::recent_on_sheet(
+                                    &ed.recent_fills,
+                                    ed.sheet.min(ed.grid.sheets.len().saturating_sub(1)),
+                                ),
+                            ),
+                            None => (true, Vec::new()),
+                        };
+                        let picked = color_popup(ui, ColorSlot::Fill, none_selected, recents);
+                        if let Some(p) = picked
+                            && let Some(ed) = self.editor.as_mut()
+                        {
+                            ed.patch_selection_format(|f| gridloom_core::edit::CellFormat {
+                                fill: p,
+                                ..f.clone()
+                            });
+                            if let Some(rgb) = p {
+                                EditorState::remember_recent(
+                                    &mut ed.recent_fills,
+                                    ed.sheet.min(ed.grid.sheets.len().saturating_sub(1)),
+                                    rgb,
+                                );
+                            }
+                        }
+                    });
+                    ui.menu_button("Text color", |ui| {
+                        let (none_selected, recents) = match self.editor.as_ref() {
+                            Some(ed) => (
+                                ed.active_sheet().format_at(r, c).color.is_none(),
+                                EditorState::recent_on_sheet(
+                                    &ed.recent_inks,
+                                    ed.sheet.min(ed.grid.sheets.len().saturating_sub(1)),
+                                ),
+                            ),
+                            None => (true, Vec::new()),
+                        };
+                        let picked = color_popup(ui, ColorSlot::Ink, none_selected, recents);
+                        if let Some(p) = picked
+                            && let Some(ed) = self.editor.as_mut()
+                        {
+                            ed.patch_selection_format(|f| gridloom_core::edit::CellFormat {
+                                color: p,
+                                ..f.clone()
+                            });
+                            if let Some(rgb) = p {
+                                EditorState::remember_recent(
+                                    &mut ed.recent_inks,
+                                    ed.sheet.min(ed.grid.sheets.len().saturating_sub(1)),
+                                    rgb,
+                                );
+                            }
+                        }
+                    });
+                    ui.menu_button("Borders", |ui| {
+                        if ui.button("All borders").clicked() {
+                            ui.close();
+                            self.set_selection_border(gridloom_core::edit::BorderStyle::ThinAll);
+                        }
+                        if ui.button("No borders").clicked() {
+                            ui.close();
+                            self.set_selection_border(gridloom_core::edit::BorderStyle::None);
+                        }
+                    });
                     ui.separator();
                     if ui.button("Paste values").clicked() {
                         ui.close();
@@ -4575,43 +4686,95 @@ impl GridLoomApp {
                 let painter = ui.painter();
                 let is_sel = selected == Some((eff_r, eff_c));
                 let base_fill = fmt.fill.map_or(BG_CARD, rgb_to_color);
-                painter.rect_filled(rect, 0, base_fill);
-                if p.show_gridlines {
-                    painter.rect_stroke(rect, 0, stroke(0.5, STROKE), egui::StrokeKind::Inside);
-                }
-                if fmt.border == gridloom_core::edit::BorderStyle::ThinAll {
-                    painter.rect_stroke(
-                        rect,
-                        0,
-                        stroke(1.0, STROKE_STRONG),
-                        egui::StrokeKind::Inside,
-                    );
-                }
-                // Data-validation marker: a small dot in the corner, the
-                // quiet "this cell expects input" cue.
-                if dv_here {
-                    painter.circle_filled(
-                        egui::pos2(rect.left() + 4.0, rect.top() + 4.0),
-                        2.0,
-                        ACCENT_INK,
-                    );
-                }
-                if in_range && !is_sel {
-                    painter.rect_filled(rect, 0, ACCENT_SOFT.gamma_multiply(0.5));
-                }
-                if is_match && !is_sel {
-                    painter.rect_filled(rect, 0, egui::Color32::from_rgb(0x3A, 0x33, 0x1B));
-                }
-                if is_sel {
-                    painter.rect_filled(rect, 3, ACCENT_SOFT);
-                    painter.rect_stroke(rect, 3, stroke(1.5, ACCENT_INK), egui::StrokeKind::Inside);
-                } else if response.hovered() {
-                    painter.rect_filled(rect, 0, BG_RAISED.gamma_multiply(0.6));
-                }
-                if response.dragged()
-                    && let Some(ed) = self.editor.as_mut()
-                {
-                    ed.range_end = Some((r, c));
+                // A merged region paints as one cell: the anchor covers the
+                // whole span and covered cells stay blank — no fill, no
+                // gridlines, no text — exactly like Excel's merged cell.
+                let paint_rect = merge.map_or(rect, |(m0, n0, m1, n1)| {
+                    let w: f32 = p.widths[n0..=n1.min(p.cols - 1)].iter().sum();
+                    let h = (m1 - m0 + 1) as f32 * p.cell_h;
+                    egui::Rect::from_min_size(rect.left_top(), egui::vec2(w, h))
+                });
+                if covered {
+                    // Range tint keeps covered cells inside a dragged box
+                    // visually connected to the anchor.
+                    if in_range {
+                        painter.rect_filled(rect, 0, ACCENT_SOFT.gamma_multiply(0.5));
+                    }
+                } else {
+                    painter.rect_filled(paint_rect, 0, base_fill);
+                    if p.show_gridlines && merge.is_none() {
+                        painter.rect_stroke(
+                            paint_rect,
+                            0,
+                            stroke(0.5, STROKE),
+                            egui::StrokeKind::Inside,
+                        );
+                    }
+                    if fmt.border == gridloom_core::edit::BorderStyle::ThinAll {
+                        painter.rect_stroke(
+                            paint_rect,
+                            0,
+                            stroke(1.0, STROKE_STRONG),
+                            egui::StrokeKind::Inside,
+                        );
+                    }
+                    // Data-validation marker: a small dot in the corner, the
+                    // quiet "this cell expects input" cue.
+                    if dv_here {
+                        painter.circle_filled(
+                            egui::pos2(paint_rect.left() + 4.0, paint_rect.top() + 4.0),
+                            2.0,
+                            ACCENT_INK,
+                        );
+                    }
+                    if in_range && !is_sel {
+                        painter.rect_filled(paint_rect, 0, ACCENT_SOFT.gamma_multiply(0.5));
+                    }
+                    if is_match && !is_sel {
+                        painter.rect_filled(
+                            paint_rect,
+                            0,
+                            egui::Color32::from_rgb(0x3A, 0x33, 0x1B),
+                        );
+                    }
+                    if is_sel {
+                        painter.rect_filled(paint_rect, 0, ACCENT_SOFT);
+                    } else if response.hovered() {
+                        painter.rect_filled(paint_rect, 0, BG_RAISED.gamma_multiply(0.6));
+                    }
+                    // Excel's range outline: crisp 2px edges on the sides
+                    // facing outside the selection box.
+                    if let Some(bounds) = range_rect(selected, p.range_end)
+                        && bounds.contains(&(r, c))
+                    {
+                        let (r0, c0) = *bounds.start();
+                        let (r1, c1) = *bounds.end();
+                        let edge = stroke(2.0, ACCENT_INK);
+                        if r == r0 {
+                            painter.line_segment(
+                                [paint_rect.left_top(), paint_rect.right_top()],
+                                edge,
+                            );
+                        }
+                        if r == r1 {
+                            painter.line_segment(
+                                [paint_rect.left_bottom(), paint_rect.right_bottom()],
+                                edge,
+                            );
+                        }
+                        if c == c0 {
+                            painter.line_segment(
+                                [paint_rect.left_top(), paint_rect.left_bottom()],
+                                edge,
+                            );
+                        }
+                        if c == c1 {
+                            painter.line_segment(
+                                [paint_rect.right_top(), paint_rect.right_bottom()],
+                                edge,
+                            );
+                        }
+                    }
                 }
                 // In-cell editing: only the top-left cell of a merge can
                 // hold the editor (covered cells select their anchor).
@@ -4696,7 +4859,7 @@ impl GridLoomApp {
                                 _ => 0,
                             },
                         };
-                        let clipped = painter.with_clip_rect(rect);
+                        let clipped = painter.with_clip_rect(paint_rect);
                         if fmt.wrap {
                             let galley = clipped.layout(
                                 text.clone(),
@@ -4706,23 +4869,28 @@ impl GridLoomApp {
                             );
                             let x = match align {
                                 1 => {
-                                    (rect.center().x - galley.size().x / 2.0).max(rect.left() + 4.0)
+                                    (paint_rect.center().x - galley.size().x / 2.0)
+                                        .max(paint_rect.left() + 4.0)
                                 }
-                                2 => (rect.left() + span_w - 6.0 - galley.size().x)
-                                    .max(rect.left() + 4.0),
-                                _ => rect.left() + 4.0,
+                                2 => (paint_rect.left() + span_w - 6.0 - galley.size().x)
+                                    .max(paint_rect.left() + 4.0),
+                                _ => paint_rect.left() + 4.0,
                             };
-                            clipped.galley(egui::pos2(x, rect.top() + 3.0), galley, text_color);
+                            clipped.galley(
+                                egui::pos2(x, paint_rect.top() + 3.0),
+                                galley,
+                                text_color,
+                            );
                         } else {
                             let galley =
                                 clipped.layout_no_wrap(text.clone(), font.clone(), text_color);
                             let w = galley.size().x.min(span_w - 8.0);
                             let x = match align {
-                                1 => rect.center().x + (span_w - width) / 2.0 - w / 2.0,
-                                2 => rect.left() + span_w - 6.0 - w,
-                                _ => rect.left() + 4.0,
+                                1 => paint_rect.center().x + (span_w - width) / 2.0 - w / 2.0,
+                                2 => paint_rect.left() + span_w - 6.0 - w,
+                                _ => paint_rect.left() + 4.0,
                             };
-                            let y = rect.center().y;
+                            let y = paint_rect.center().y;
                             clipped.galley(
                                 egui::pos2(x, y - galley.size().y / 2.0),
                                 galley,
@@ -4797,13 +4965,42 @@ impl GridLoomApp {
                     }
                 }
             }
-            ui.painter().line_segment(
-                [
-                    egui::pos2(head_rect.left(), head_rect.bottom()),
-                    egui::pos2(head_rect.right(), head_rect.bottom()),
-                ],
-                stroke(1.0, STROKE),
-            );
+            // Row gridline, broken around merges that span this boundary:
+            // inside a merged region there are no internal gridlines.
+            let mut crossings: Vec<(f32, f32)> = p
+                .sheet
+                .merges
+                .iter()
+                .filter(|&&(m0, c0, m1, _)| m0 <= r && r < m1 && c0 < p.cols)
+                .map(|&(_, c0, _, c1)| {
+                    let left: f32 = p.widths.iter().take(c0).sum();
+                    let right: f32 = p.widths.iter().take((c1 + 1).min(p.cols)).sum();
+                    (head_rect.left() + left, head_rect.left() + right)
+                })
+                .collect();
+            crossings.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let mut x = head_rect.left();
+            for (l, rt) in crossings {
+                if l > x {
+                    ui.painter().line_segment(
+                        [
+                            egui::pos2(x, head_rect.bottom()),
+                            egui::pos2(l.min(head_rect.right()), head_rect.bottom()),
+                        ],
+                        stroke(1.0, STROKE),
+                    );
+                }
+                x = x.max(rt.min(head_rect.right()));
+            }
+            if x < head_rect.right() {
+                ui.painter().line_segment(
+                    [
+                        egui::pos2(x, head_rect.bottom()),
+                        egui::pos2(head_rect.right(), head_rect.bottom()),
+                    ],
+                    stroke(1.0, STROKE),
+                );
+            }
         });
         scrolled
     }
@@ -5850,17 +6047,21 @@ impl GridLoomApp {
                 // header resizes it, double-click auto-fits it. The
                 // selected cell's column lights up.
                 let sel_col = selected.map(|(_, c)| c);
+                let range_cols = range_rect(state.selected, state.range_end).map(|b| {
+                    b.start().1..=b.end().1
+                });
                 ui.horizontal(|ui| {
                     ui.allocate_exact_size(egui::vec2(row_w, header_h), egui::Sense::hover());
                     for (c, width) in widths.iter().enumerate() {
                         let label = column_letter(c);
-                        let active = sel_col == Some(c);
+                        let active = sel_col == Some(c)
+                            || range_cols.as_ref().is_some_and(|r| r.contains(&c));
                         let (rect, resp) = ui.allocate_exact_size(
                             egui::vec2(*width, header_h),
                             egui::Sense::click_and_drag(),
                         );
                         if active {
-                            ui.painter().rect_filled(rect, 4, ACCENT_SOFT);
+                            ui.painter().rect_filled(rect, 0, ACCENT_SOFT);
                         }
                         if *width > 10.0 {
                             ui.painter().text(
@@ -10055,6 +10256,20 @@ mod editor_grid_render_tests {
                 &gridloom_core::edit::GridValue::Empty
             );
         }
+        // Visual merge: the selected anchor now paints one spanning region
+        // (wider than a single column), and covered cells paint no
+        // gridline boxes of their own.
+        let out = run(&mut app, vec![]);
+        let spanning = out.shapes.iter().any(|c| match &c.shape {
+            egui::Shape::Rect(r) => {
+                r.fill == ACCENT_SOFT && r.rect.width() > 90.0 && r.rect.height() > 30.0
+            }
+            _ => false,
+        });
+        assert!(
+            spanning,
+            "the merged anchor must paint one region wider and taller than a single cell"
+        );
         let _ = std::fs::remove_dir_all(&data_dir);
     }
 }
