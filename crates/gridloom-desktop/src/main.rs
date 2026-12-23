@@ -3571,10 +3571,14 @@ fn formula_insert_text(name: &str) -> String {
 /// The cells a fill drag would write, plus the step direction: the
 /// extension from the selection's edge toward `target`, or `None` when
 /// the pointer is still inside the source.
+/// What a fill drag would write: the extension cell block plus the axis
+/// step direction.
+pub type FillPlan = ((usize, usize, usize, usize), (i64, i64));
+
 fn fill_extension(
     src: ((usize, usize), (usize, usize)),
     target: (usize, usize),
-) -> Option<((usize, usize, usize, usize), (i64, i64))> {
+) -> Option<FillPlan> {
     let ((r0, c0), (r1, c1)) = src;
     let (tr, tc) = target;
     if tr > r1 {
@@ -3598,9 +3602,9 @@ fn fill_extension(
             (0, 1),
         ))
     } else if tr < r0 {
-        Some(((tr.max(0), r0.saturating_sub(1), c0, c1), (-1, 0)))
+        Some(((tr, r0.saturating_sub(1), c0, c1), (-1, 0)))
     } else if tc < c0 {
-        Some(((r0, r1, tc.max(0), c0.saturating_sub(1)), (0, -1)))
+        Some(((r0, r1, tc, c0.saturating_sub(1)), (0, -1)))
     } else {
         None
     }
@@ -4675,7 +4679,7 @@ impl GridLoomApp {
     /// linear series; everything else repeats cyclically, with formulas
     /// shifted by relative references. Formats ride along.
     fn apply_fill(&mut self, src: ((usize, usize), (usize, usize)), target: (usize, usize)) {
-        let Some(((er0, er1, ec0, ec1), (dr, dc))) = fill_extension(src, target) else {
+        let Some(((er0, er1, ec0, ec1), (dr, _dc))) = fill_extension(src, target) else {
             return;
         };
         let ((r0, c0), (r1, c1)) = src;
@@ -5572,7 +5576,6 @@ impl GridLoomApp {
                         && (r, c) == bounds.end()
                     {
                         let src_bounds = (bounds.start(), bounds.end());
-                        let (r1, c1) = bounds.end();
                         let corner = strip.right_bottom();
                         let handle = egui::Rect::from_min_size(
                             corner - egui::vec2(6.0, 6.0),
