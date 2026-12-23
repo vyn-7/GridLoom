@@ -8,7 +8,7 @@
   <a href="LICENSE.md"><img alt="license" src="https://img.shields.io/badge/license-MIT-blue.svg"></a>
   <img alt="rust" src="https://img.shields.io/badge/Rust-1.95%2B-orange?logo=rust">
   <img alt="ui" src="https://img.shields.io/badge/UI-egui%200.33-blue">
-  <a href="https://github.com/vyn-7/GridLoom/actions/workflows/ci.yml"><img alt="Windows and Linux CI" src="https://github.com/vyn-7/GridLoom/actions/workflows/ci.yml/badge.svg?branch=master"></a>
+  <a href="https://github.com/vyn-7/GridLoom/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/vyn-7/GridLoom/actions/workflows/ci.yml/badge.svg?branch=master"></a>
   <a href="https://github.com/vyn-7/GridLoom/actions/workflows/macos.yml"><img alt="macOS CI" src="https://github.com/vyn-7/GridLoom/actions/workflows/macos.yml/badge.svg?branch=master"></a>
 </p>
 
@@ -32,6 +32,8 @@ macros, drawings and other features that the copy writer does not preserve.
 ## Install
 
 ### GridLoom 0.1.0 Preview 1
+
+**Platform tests passed:** Windows x64, macOS Apple silicon, and Linux x64. [View the successful cross-platform CI run](https://github.com/vyn-7/GridLoom/actions/runs/51342971291). The macOS CI workflow also passed on the current default branch.
 
 Download the installer directly. No GitHub account or Rust toolchain is required.
 

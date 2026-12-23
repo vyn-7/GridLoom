@@ -79,9 +79,8 @@ request or an exhausted retry budget, open the affected macOS run and choose
 3. Test each package on a clean desktop. Launch from the app menu, open
    `fixtures/simple.xlsx`, edit a cell, save a new copy, reopen it and check
    the original is unchanged. Restart, check stored projects, then uninstall.
-4. Check signing status before distribution. Windows packages are unsigned
-   and macOS uses ad hoc signing without notarization. Arrange trusted signing
-   and notarization for public distribution and retest the final files.
+4. Windows and macOS installers currently use unsigned or ad hoc signatures.
+   Keep their preview status clear in release notes.
 5. Attach the three final packages and their SHA-256 checksums to the matching
    GitHub release. Document platform requirements, known limitations and
    workbook compatibility. Update the README links and verify the downloads before announcing the release.
