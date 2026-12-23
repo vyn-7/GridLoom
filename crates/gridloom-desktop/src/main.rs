@@ -3482,6 +3482,9 @@ fn ribbon_group(ui: &mut egui::Ui, caption: &str, contents: impl FnOnce(&mut egu
 /// rows and the scrolling body so both render identically).
 struct EditorRowPaint<'a> {
     sheet: &'a gridloom_core::edit::SheetGrid,
+    /// Frozen-row count: merges crossing the boundary center their text
+    /// inside the anchor's pane.
+    freeze_rows: usize,
     widths: &'a [f32],
     cols: usize,
     cell_h: f32,
@@ -3533,14 +3536,7 @@ impl GridLoomApp {
             .show(ui, |ui| {
                 ui.horizontal(|ui| match state.ribbon_tab {
                     RibbonTab::Home => {
-                        let anchor_merged = state
-                            .selected
-                            .and_then(|(r, c)| {
-                                state.grid.sheets[state.sheet.min(state.grid.sheets.len() - 1)]
-                                    .merge_at(r, c)
-                            })
-                            .is_some();
-                        self.draw_ribbon_home(ui, &anchor_fmt, has_sel, anchor_merged)
+                                        self.draw_ribbon_home(ui, &anchor_fmt, has_sel)
                     }
                     RibbonTab::Insert => self.draw_ribbon_insert(ui, &state),
                     RibbonTab::Data => self.draw_ribbon_data(ui, &state),
@@ -3554,7 +3550,6 @@ impl GridLoomApp {
         ui: &mut egui::Ui,
         anchor_fmt: &gridloom_core::edit::CellFormat,
         has_sel: bool,
-        anchor_merged: bool,
     ) {
         use gridloom_core::edit::CellFormat;
         // Clipboard group: icons, not words - the meanings are universal
@@ -3762,15 +3757,6 @@ impl GridLoomApp {
                             });
                         }
                     });
-                if ribbon_button(
-                    ui,
-                    if anchor_merged { "Unmerge" } else { "Merge" },
-                    anchor_merged,
-                )
-                .clicked()
-                {
-                    self.ribbon_merge(anchor_merged);
-                }
             });
         });
         // Number group.
@@ -4582,13 +4568,21 @@ impl GridLoomApp {
                         self.ribbon_insert(false, true);
                     }
                     ui.separator();
-                    if ui.button("Merge cells").clicked() {
+                    // One toggle: the selection's own state decides merge
+                    // vs unmerge — never two buttons for one fact.
+                    let sel_merged = self.editor.as_ref().is_some_and(|ed| {
+                        ed.selection_bounds().is_some_and(|(r0, c0, r1, c1)| {
+                            ed.active_sheet().merges.iter().any(|&(m0, n0, m1, n1)| {
+                                r0 <= m1 && r1 >= m0 && c0 <= n1 && c1 >= n0
+                            })
+                        })
+                    });
+                    if ui
+                        .button(if sel_merged { "Unmerge" } else { "Merge cells" })
+                        .clicked()
+                    {
                         ui.close();
-                        self.ribbon_merge(false);
-                    }
-                    if ui.button("Unmerge").clicked() {
-                        ui.close();
-                        self.ribbon_merge(true);
+                        self.ribbon_merge(sel_merged);
                     }
                     // Cell formatting lives here, at the cell, like Excel's
                     // right-click Format Cells.
@@ -4728,50 +4722,68 @@ impl GridLoomApp {
                     let h = (m1 - m0 + 1) as f32 * p.cell_h;
                     egui::Rect::from_min_size(rect.left_top(), egui::vec2(w, h))
                 });
-                if covered {
-                    // The anchor paints the whole region; covered cells stay
-                    // blank so the merge reads as one cell, like Excel.
+                // Each row paints its own slice of a merge (Excel's pane
+                // model): a merge crossing the frozen-row boundary must
+                // render in both panes, so no row may paint past its own.
+                // Only the merge's first column in each row paints the
+                // slice; later columns are inside it.
+                let first_in_row = !covered || merge.is_some_and(|(_, n0, _, _)| c == n0);
+                let strip = merge.map_or(rect, |(_, n0, _, n1)| {
+                    let w: f32 = p.widths[n0..=n1.min(p.cols - 1)].iter().sum();
+                    egui::Rect::from_min_size(rect.left_top(), egui::vec2(w, p.cell_h))
+                });
+                if !first_in_row {
+                    // Inside the slice painted by this row's first cell.
                 } else {
-                    painter.rect_filled(paint_rect, 0, base_fill);
+                    painter.rect_filled(strip, 0, base_fill);
                     if p.show_gridlines && merge.is_none() {
                         painter.rect_stroke(
-                            paint_rect,
+                            strip,
                             0,
                             stroke(0.5, STROKE),
                             egui::StrokeKind::Inside,
                         );
                     }
+                    // Merge borders cap at the merge's own edges; plain
+                    // cells border all four sides.
+                    let (cap_top, cap_bottom, cap_left, cap_right) = merge.map_or(
+                        (true, true, true, true),
+                        |(m0, n0, m1, n1)| (r == m0, r == m1, c == n0, c == n1),
+                    );
                     if fmt.border == gridloom_core::edit::BorderStyle::ThinAll {
-                        painter.rect_stroke(
-                            paint_rect,
-                            0,
-                            stroke(1.0, STROKE_STRONG),
-                            egui::StrokeKind::Inside,
-                        );
+                        let bs = stroke(1.0, STROKE_STRONG);
+                        if cap_top {
+                            painter.line_segment([strip.left_top(), strip.right_top()], bs);
+                        }
+                        if cap_bottom {
+                            painter.line_segment([strip.left_bottom(), strip.right_bottom()], bs);
+                        }
+                        if cap_left {
+                            painter.line_segment([strip.left_top(), strip.left_bottom()], bs);
+                        }
+                        if cap_right {
+                            painter.line_segment([strip.right_top(), strip.right_bottom()], bs);
+                        }
                     }
                     // Data-validation marker: a small dot in the corner, the
                     // quiet "this cell expects input" cue.
-                    if dv_here {
+                    if dv_here && !covered {
                         painter.circle_filled(
-                            egui::pos2(paint_rect.left() + 4.0, paint_rect.top() + 4.0),
+                            egui::pos2(strip.left() + 4.0, strip.top() + 4.0),
                             2.0,
                             ACCENT_INK,
                         );
                     }
                     if in_range && !is_sel {
-                        painter.rect_filled(paint_rect, 0, ACCENT_SOFT.gamma_multiply(0.5));
+                        painter.rect_filled(strip, 0, ACCENT_SOFT.gamma_multiply(0.5));
                     }
                     if is_match && !is_sel {
-                        painter.rect_filled(
-                            paint_rect,
-                            0,
-                            egui::Color32::from_rgb(0x3A, 0x33, 0x1B),
-                        );
+                        painter.rect_filled(strip, 0, egui::Color32::from_rgb(0x3A, 0x33, 0x1B));
                     }
                     if is_sel {
-                        painter.rect_filled(paint_rect, 0, ACCENT_SOFT);
+                        painter.rect_filled(strip, 0, ACCENT_SOFT);
                     } else if response.hovered() {
-                        painter.rect_filled(paint_rect, 0, BG_RAISED.gamma_multiply(0.6));
+                        painter.rect_filled(strip, 0, BG_RAISED.gamma_multiply(0.6));
                     }
                     // Excel's range outline: crisp 2px edges on the sides
                     // facing outside the selection box.
@@ -4782,28 +4794,16 @@ impl GridLoomApp {
                         let (r1, c1) = bounds.end();
                         let edge = stroke(2.0, ACCENT_INK);
                         if r == r0 {
-                            painter.line_segment(
-                                [paint_rect.left_top(), paint_rect.right_top()],
-                                edge,
-                            );
+                            painter.line_segment([strip.left_top(), strip.right_top()], edge);
                         }
                         if r == r1 {
-                            painter.line_segment(
-                                [paint_rect.left_bottom(), paint_rect.right_bottom()],
-                                edge,
-                            );
+                            painter.line_segment([strip.left_bottom(), strip.right_bottom()], edge);
                         }
                         if c == c0 {
-                            painter.line_segment(
-                                [paint_rect.left_top(), paint_rect.left_bottom()],
-                                edge,
-                            );
+                            painter.line_segment([strip.left_top(), strip.left_bottom()], edge);
                         }
                         if c == c1 {
-                            painter.line_segment(
-                                [paint_rect.right_top(), paint_rect.right_bottom()],
-                                edge,
-                            );
+                            painter.line_segment([strip.right_top(), strip.right_bottom()], edge);
                         }
                     }
                 }
@@ -4889,7 +4889,20 @@ impl GridLoomApp {
                                 _ => 0,
                             },
                         };
-                        let clipped = painter.with_clip_rect(paint_rect);
+                        // A merge crossing the frozen boundary centers its
+                        // text in the part inside the anchor's pane.
+                        let text_rect = merge.map_or(paint_rect, |(m0, _, m1, _)| {
+                            if m0 < p.freeze_rows && m1 >= p.freeze_rows {
+                                let h = (p.freeze_rows - m0) as f32 * p.cell_h;
+                                egui::Rect::from_min_size(
+                                    paint_rect.left_top(),
+                                    egui::vec2(paint_rect.width(), h),
+                                )
+                            } else {
+                                paint_rect
+                            }
+                        });
+                        let clipped = painter.with_clip_rect(text_rect);
                         if fmt.wrap {
                             let galley = clipped.layout(
                                 text.clone(),
@@ -4920,7 +4933,7 @@ impl GridLoomApp {
                                 2 => paint_rect.left() + span_w - 6.0 - w,
                                 _ => paint_rect.left() + 4.0,
                             };
-                            let y = paint_rect.center().y;
+                            let y = text_rect.center().y;
                             clipped.galley(
                                 egui::pos2(x, y - galley.size().y / 2.0),
                                 galley,
@@ -6059,6 +6072,7 @@ impl GridLoomApp {
             row_w: 40.0,
             selected: state.selected,
             range_end: state.range_end,
+            freeze_rows: sheet.freeze_rows.min(rows),
             show_formulas: editor_show_formulas,
             show_gridlines: state.show_gridlines,
             find_active,
@@ -6071,6 +6085,12 @@ impl GridLoomApp {
             .auto_shrink(false)
             .id_salt("editor-grid")
             .show(ui, |ui| {
+                // Flush grid: egui's default item spacing would offset rows
+                // (show_rows positions rows at cell_h + spacing.y) and
+                // columns (pitch = width + spacing.x) away from the painted
+                // cell rects, so merged regions sliced per row showed gaps
+                // and misaligned widths. A sheet is a flush lattice.
+                ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
                 let header_h = 20.0;
                 let row_w = 40.0;
                 // Column headers: click selects the column, drag on the
@@ -10286,19 +10306,34 @@ mod editor_grid_render_tests {
                 &gridloom_core::edit::GridValue::Empty
             );
         }
-        // Visual merge: the selected anchor now paints one spanning region
-        // (wider than a single column), and covered cells paint no
-        // gridline boxes of their own.
+        // Visual merge (Excel pane model): the anchor paints a strip as
+        // wide as the whole merge, and the covered row paints its own
+        // slice — the region reads as one cell without any spanning
+        // overpaint that the scroll area could cover.
         let out = run(&mut app, vec![]);
-        let spanning = out.shapes.iter().any(|c| match &c.shape {
+        let anchor_strip = out
+            .shapes
+            .iter()
+            .find_map(|c| match &c.shape {
+                egui::Shape::Rect(r)
+                    if r.fill == ACCENT_SOFT && r.rect.width() > 90.0 =>
+                {
+                    Some(r.rect)
+                }
+                _ => None,
+            })
+            .expect("the merged anchor must paint a merge-wide strip");
+        let covered_strip = out.shapes.iter().any(|c| match &c.shape {
             egui::Shape::Rect(r) => {
-                r.fill == ACCENT_SOFT && r.rect.width() > 90.0 && r.rect.height() > 30.0
+                (r.rect.left() - anchor_strip.left()).abs() < 2.0
+                    && (r.rect.top() - anchor_strip.bottom()).abs() < 2.0
+                    && r.rect.height() > 15.0
             }
             _ => false,
         });
         assert!(
-            spanning,
-            "the merged anchor must paint one region wider and taller than a single cell"
+            covered_strip,
+            "the covered row of a merge must paint its own slice directly below the anchor"
         );
         let _ = std::fs::remove_dir_all(&data_dir);
     }
@@ -10417,6 +10452,84 @@ mod editor_grid_render_tests {
         assert!(
             !editing || b1_painted,
             "editing a cell must not blank its horizontal neighbours"
+        );
+        // Freeze the header row like a real workbook, then re-render: a
+        // merge crossing the frozen boundary must paint a slice in EVERY
+        // pane row (the old spanning rect was overpainted by the scroll
+        // area and the merge visually fell apart below the header).
+        app.editor.as_mut().unwrap().active_sheet_mut().freeze_rows = 1;
+        let _ = run(&mut app, vec![]);
+        let out = run(&mut app, vec![]);
+        // Derive the anchor slice's geometry from the paint itself.
+        let anchor_strip = out
+            .shapes
+            .iter()
+            .find_map(|c| match &c.shape {
+                egui::Shape::Rect(rect)
+                    if rect.rect.contains(a1)
+                        && rect.rect.width() > 40.0
+                        && rect.rect.height() > 15.0
+                        && rect.rect.height() < 40.0 =>
+                {
+                    Some(rect.rect)
+                }
+                _ => None,
+            })
+            .expect("the merged anchor's row slice must paint");
+        let col_left = anchor_strip.left();
+        // Chain the merge's row slices downward: frozen pane and scroll
+        // pane are separate passes, so slice tops are not uniform — only
+        // their existence and order matter.
+        let mut tops: Vec<f32> = out
+            .shapes
+            .iter()
+            .filter_map(|c| match &c.shape {
+                egui::Shape::Rect(rect)
+                    if (rect.rect.left() - col_left).abs() < 2.0
+                        && rect.rect.width() > 40.0
+                        && rect.rect.height() > 15.0
+                        && rect.rect.height() < 40.0
+                        && (rect.fill == BG_CARD || rect.fill == ACCENT_SOFT) =>
+                {
+                    Some(rect.rect.top())
+                }
+                _ => None,
+            })
+            .collect();
+        tops.sort_by(|a, b| a.total_cmp(b));
+        tops.dedup_by(|a, b| (*a - *b).abs() < 2.0);
+        let mut chain = 1;
+        let mut cur = anchor_strip.top();
+        for &t in &tops {
+            if t > cur + 10.0 && t < cur + 140.0 {
+                chain += 1;
+                cur = t;
+            }
+        }
+        assert!(
+            chain >= 5,
+            "every row of the merged A1:A5 must paint its slice across the freeze boundary, chain={chain} tops={tops:?}"
+        );
+        // No horizontal gridline may cross the merge's interior.
+        let interior_top = anchor_strip.bottom() + 2.0;
+        let interior_bottom = cur - 2.0;
+        let crossing = out.shapes.iter().any(|c| match &c.shape {
+            egui::Shape::LineSegment { points: line, stroke } => {
+                let (a, b) = (line[0], line[1]);
+                let _ = stroke;
+                let horizontal = (a.y - b.y).abs() < 0.5;
+                let inside_x = a.x > col_left - 20.0 && a.x < col_left + 80.0;
+                horizontal
+                    && inside_x
+                    && a.y > interior_top
+                    && a.y < interior_bottom
+                    && stroke.width <= 1.5 && stroke.color == STROKE
+            }
+            _ => false,
+        });
+        assert!(
+            !crossing,
+            "a merged region must have no internal gridlines (strip model)"
         );
         let _ = std::fs::remove_dir_all(&data_dir);
     }
