@@ -1,0 +1,4 @@
+# Workbook fixtures are byte-for-byte test inputs, including text placeholders.
+fixtures/*.xls binary
+fixtures/*.xlsx binary
+fixtures/*.xlsm binary

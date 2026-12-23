@@ -909,6 +909,10 @@ fn invalid_roots_are_startup_errors_without_a_report() {
 #[test]
 fn weird_names_remain_plain_data_with_ascii_graph_ids() {
     let temp = TempDir::new("weird-names");
+    // Win32 reserves ASCII double quotes and angle brackets in file names.
+    #[cfg(windows)]
+    let name = "spaced “quoted” \u{202e}＜tag＞.xlsx";
+    #[cfg(not(windows))]
     let name = "spaced \"quoted\" \u{202e}<tag>.xlsx";
     let destination = temp.path().join(name);
     copy_fixture("evil_strings.xlsx", &destination);
