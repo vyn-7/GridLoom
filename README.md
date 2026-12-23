@@ -8,6 +8,9 @@
   <a href="LICENSE.md"><img alt="license" src="https://img.shields.io/badge/license-MIT-blue.svg"></a>
   <img alt="rust" src="https://img.shields.io/badge/Rust-1.95%2B-orange?logo=rust">
   <img alt="ui" src="https://img.shields.io/badge/UI-egui%200.33-blue">
+  <a href="https://github.com/vyn-7/GridLoom/actions/runs/51342971291"><img alt="Windows tests passed" src="https://img.shields.io/badge/Windows-passed-brightgreen"></a>
+  <a href="https://github.com/vyn-7/GridLoom/actions/runs/51342971291"><img alt="macOS tests passed" src="https://img.shields.io/badge/macOS-passed-brightgreen"></a>
+  <a href="https://github.com/vyn-7/GridLoom/actions/runs/51342971291"><img alt="Linux tests passed" src="https://img.shields.io/badge/Linux-passed-brightgreen"></a>
 </p>
 
 <p align="center">
