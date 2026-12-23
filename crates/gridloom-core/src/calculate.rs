@@ -823,6 +823,28 @@ fn lookup_matches(lookup: &Val, candidate: &Val) -> bool {
     }
 }
 
+/// Seconds since the Unix epoch, read from the system clock.
+fn secs_now() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs_f64())
+        .unwrap_or(0.0)
+}
+
+/// Excel serial number for a Unix timestamp: days since 1899-12-30
+/// (Excel's leap-year-bug baseline), with the day fraction included for
+/// NOW. Pure UTC — the preview documents this limit.
+fn excel_serial(unix_secs: f64, with_time: bool) -> f64 {
+    const UNIX_EPOCH_SERIAL: f64 = 25569.0; // 1970-01-01 in Excel serials
+    const SECS_PER_DAY: f64 = 86400.0;
+    let days = unix_secs / SECS_PER_DAY;
+    if with_time {
+        UNIX_EPOCH_SERIAL + days
+    } else {
+        (UNIX_EPOCH_SERIAL + days).floor()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1025,27 +1047,5 @@ mod tests {
         // Only the requested sheet's entries are returned.
         let other = preview(&grid, 1);
         assert!(other.is_empty(), "Second has no formulas: {other:?}");
-    }
-}
-
-/// Seconds since the Unix epoch, read from the system clock.
-fn secs_now() -> f64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs_f64())
-        .unwrap_or(0.0)
-}
-
-/// Excel serial number for a Unix timestamp: days since 1899-12-30
-/// (Excel's leap-year-bug baseline), with the day fraction included for
-/// NOW. Pure UTC — the preview documents this limit.
-fn excel_serial(unix_secs: f64, with_time: bool) -> f64 {
-    const UNIX_EPOCH_SERIAL: f64 = 25569.0; // 1970-01-01 in Excel serials
-    const SECS_PER_DAY: f64 = 86400.0;
-    let days = unix_secs / SECS_PER_DAY;
-    if with_time {
-        UNIX_EPOCH_SERIAL + days
-    } else {
-        (UNIX_EPOCH_SERIAL + days).floor()
     }
 }
