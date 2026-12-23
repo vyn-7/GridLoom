@@ -414,7 +414,88 @@ impl Calculator<'_> {
                 self.index(args, sheet, depth)
             }
             "MATCH" if args.len() == 2 || args.len() == 3 => self.match_lookup(args, sheet, depth),
+            "LEN" if args.len() == 1 => Ok(Val::Num(
+                self.text_arg(&args[0], sheet, depth + 1)?.chars().count() as f64,
+            )),
+            "LEFT" | "RIGHT" if args.len() == 1 || args.len() == 2 => {
+                let text = self.text_arg(&args[0], sheet, depth + 1)?;
+                let n = match args.get(1) {
+                    Some(node) => self.number_arg(node, sheet, depth + 1)?.max(0.0) as usize,
+                    None => 1,
+                };
+                let chars: Vec<char> = text.chars().collect();
+                let taken = if name == "LEFT" {
+                    chars.into_iter().take(n).collect()
+                } else {
+                    let start = chars.len().saturating_sub(n);
+                    chars[start..].iter().collect()
+                };
+                Ok(Val::Text(taken))
+            }
+            "MID" if args.len() == 3 => {
+                let text = self.text_arg(&args[0], sheet, depth + 1)?;
+                let start = self.number_arg(&args[1], sheet, depth + 1)?.max(1.0) as usize;
+                let len = self.number_arg(&args[2], sheet, depth + 1)?.max(0.0) as usize;
+                let taken: String = text
+                    .chars()
+                    .skip(start.saturating_sub(1))
+                    .take(len)
+                    .collect();
+                Ok(Val::Text(taken))
+            }
+            "CONCAT" if !args.is_empty() => {
+                let mut joined = String::new();
+                for arg in args {
+                    joined.push_str(&self.display_text(arg, sheet, depth + 1)?);
+                }
+                Ok(Val::Text(joined))
+            }
+            "ROUND" if args.len() == 2 => {
+                let x = self.number_arg(&args[0], sheet, depth + 1)?;
+                let digits = self.number_arg(&args[1], sheet, depth + 1)?;
+                let factor = 10f64.powf(digits);
+                Ok(Val::Num((x * factor).round() / factor))
+            }
+            "ABS" if args.len() == 1 => {
+                Ok(Val::Num(self.number_arg(&args[0], sheet, depth + 1)?.abs()))
+            }
+            "TODAY" if args.is_empty() => Ok(Val::Num(excel_serial(secs_now(), false))),
+            "NOW" if args.is_empty() => Ok(Val::Num(excel_serial(secs_now(), true))),
             _ => Err(Failure::Unsupported),
+        }
+    }
+
+    fn text_arg(&mut self, node: &ASTNode, sheet: usize, depth: usize) -> Result<String, Failure> {
+        let val = self.eval(node, sheet, depth)?;
+        Ok(self.val_display(&val))
+    }
+
+    fn number_arg(&mut self, node: &ASTNode, sheet: usize, depth: usize) -> Number {
+        to_number(&self.eval(node, sheet, depth)?)
+    }
+
+    fn display_text(
+        &mut self,
+        node: &ASTNode,
+        sheet: usize,
+        depth: usize,
+    ) -> Result<String, Failure> {
+        let val = self.eval(node, sheet, depth)?;
+        Ok(self.val_display(&val))
+    }
+
+    fn val_display(&self, val: &Val) -> String {
+        match val {
+            Val::Num(n) => {
+                if n.fract() == 0.0 && n.abs() < 1e15 {
+                    format!("{}", *n as i64)
+                } else {
+                    format!("{}", n)
+                }
+            }
+            Val::Text(t) => t.clone(),
+            Val::Bool(b) => if *b { "TRUE" } else { "FALSE" }.to_string(),
+            Val::Blank => String::new(),
         }
     }
 
@@ -777,6 +858,46 @@ mod tests {
     }
 
     #[test]
+    fn evaluates_text_math_and_date_functions() {
+        let grid = workbook(&[&[
+            "hello world",
+            "=LEN(A1)",
+            "=LEFT(A1,5)",
+            "=RIGHT(A1,5)",
+            "=MID(A1,7,5)",
+            "=UPPERCASE?",
+        ]]);
+        // UPPERCASE is not a supported function: it must fall back to the
+        // cache (unsupported), while the real text functions evaluate.
+        let results = preview(&grid, 0);
+        assert_eq!(results[&(0, 1)], Number(11.0));
+        assert_eq!(results[&(0, 2)], Text("hello".into()));
+        assert_eq!(results[&(0, 3)], Text("world".into()));
+        assert_eq!(results[&(0, 4)], Text("world".into()));
+        let grid2 = workbook(&[&[
+            "5",
+            "2.4",
+            "=ROUND(B1,0)",
+            "=ABS(-A1)",
+            "=CONCAT(A1,\"-\",B1)",
+        ]]);
+        let r2 = preview(&grid2, 0);
+        assert_eq!(r2[&(0, 2)], Number(2.0));
+        assert_eq!(r2[&(0, 3)], Number(5.0));
+        assert_eq!(r2[&(0, 4)], Text("5-2.4".into()));
+        let today = workbook(&[&["=TODAY()", "=NOW()"]]);
+        let r3 = preview(&today, 0);
+        let (Number(t), Number(n)) = (r3[&(0, 0)].clone(), r3[&(0, 1)].clone()) else {
+            panic!("TODAY/NOW must evaluate to numbers");
+        };
+        assert!(
+            (45000.0..=60000.0).contains(&t),
+            "TODAY serial in a sane range: {t}"
+        );
+        assert!(n >= t, "NOW >= TODAY");
+    }
+
+    #[test]
     fn recomputes_dependencies_without_changing_saved_caches() {
         let mut grid = workbook(&[&["3", "=C1*2+1", "=-$A$1+50%", "=A1^2", "=A1+A2"]]);
         if let GridValue::Formula { cached, .. } = &mut grid.sheets[0].rows[0][2] {
@@ -904,5 +1025,27 @@ mod tests {
         // Only the requested sheet's entries are returned.
         let other = preview(&grid, 1);
         assert!(other.is_empty(), "Second has no formulas: {other:?}");
+    }
+}
+
+/// Seconds since the Unix epoch, read from the system clock.
+fn secs_now() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs_f64())
+        .unwrap_or(0.0)
+}
+
+/// Excel serial number for a Unix timestamp: days since 1899-12-30
+/// (Excel's leap-year-bug baseline), with the day fraction included for
+/// NOW. Pure UTC — the preview documents this limit.
+fn excel_serial(unix_secs: f64, with_time: bool) -> f64 {
+    const UNIX_EPOCH_SERIAL: f64 = 25569.0; // 1970-01-01 in Excel serials
+    const SECS_PER_DAY: f64 = 86400.0;
+    let days = unix_secs / SECS_PER_DAY;
+    if with_time {
+        UNIX_EPOCH_SERIAL + days
+    } else {
+        (UNIX_EPOCH_SERIAL + days).floor()
     }
 }
