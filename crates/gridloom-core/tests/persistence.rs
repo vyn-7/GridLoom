@@ -868,6 +868,7 @@ fn legacy_plaintext_database_migrates_to_encrypted_in_place() {
     // A keyed open migrates it in place and keeps the data.
     let migrated =
         Database::open_with_key(&path, Some(key)).expect("keyed open migrates the legacy database");
+    assert!(!path.with_extension("sqlite3-migrating").exists());
     let project = migrated
         .list_projects(100)
         .expect("list projects")
@@ -882,6 +883,11 @@ fn legacy_plaintext_database_migrates_to_encrypted_in_place() {
         "migrated database must be encrypted"
     );
     let reopened = Database::open_with_key(&path, Some(key)).expect("reopen migrated database");
+    let runs = reopened
+        .list_scan_runs(project.id, 10)
+        .expect("scan history");
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].status, RunStatus::Completed);
     assert!(
         reopened
             .get_project(project.id)

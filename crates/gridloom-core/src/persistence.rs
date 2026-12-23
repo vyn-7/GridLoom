@@ -212,7 +212,7 @@ impl Database {
     /// A key must be provided again on every open; losing it makes the data
     /// unrecoverable by design. A legacy database that was created before
     /// encryption existed (readable without a key) is transparently migrated
-    /// with `PRAGMA rekey` on the first keyed open.
+    /// with `sqlcipher_export` on the first keyed open.
     pub fn open_with_key(path: &Path, key: Option<&str>) -> Result<Self, PersistenceError> {
         let Some(key) = key else {
             let conn = Connection::open(path)?;
@@ -246,8 +246,7 @@ impl Database {
                 if probe_schema(&plain).is_err() {
                     return Err(keyed_error);
                 }
-                migrate_plaintext_to_encrypted(&plain, path, key)?;
-                drop(plain);
+                migrate_plaintext_to_encrypted(plain, path, key)?;
                 let conn = Connection::open(path)?;
                 apply_key(&conn, key)?;
                 probe_schema(&conn)?;
@@ -1270,7 +1269,7 @@ const DOUBLE_QUOTE: &str = "''";
 /// database beside it, copy every object into it, then swap files. The
 /// swap is a same-directory rename, so it is atomic on one filesystem.
 fn migrate_plaintext_to_encrypted(
-    plain: &Connection,
+    plain: Connection,
     path: &Path,
     key: &str,
 ) -> Result<(), PersistenceError> {
@@ -1281,13 +1280,16 @@ fn migrate_plaintext_to_encrypted(
     // sqlcipher_export copies tables and data but not user_version, which the
     // migration runner relies on; carry it over explicitly.
     let user_version: i64 = plain.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-    plain
-        .execute_batch(&format!(
-            "ATTACH DATABASE '{temp_text}' AS migration KEY '{key_text}'; \
-             SELECT sqlcipher_export('migration'); \
-             PRAGMA migration.user_version = {user_version}; \
-             DETACH DATABASE migration;"
-        ))
+    let export = plain.execute_batch(&format!(
+        "ATTACH DATABASE '{temp_text}' AS migration KEY '{key_text}'; \
+         SELECT sqlcipher_export('migration'); \
+         PRAGMA migration.user_version = {user_version}; \
+         DETACH DATABASE migration;"
+    ));
+    // Windows requires SQLite's file handles to be closed before replacing
+    // the original or cleaning up a failed export that is still attached.
+    drop(plain);
+    export
         .map_err(|_| {
             PersistenceError::Configuration(
                 "could not encrypt the existing database during migration",

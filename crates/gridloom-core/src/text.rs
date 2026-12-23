@@ -66,6 +66,22 @@ mod tests {
         assert!(cleaned.chars().count() <= 301);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn invalid_bytes_and_literal_replacement_characters_have_distinct_loss_flags() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+
+        // Exercise invalid bytes even on filesystems that reject them at creation.
+        let invalid = Path::new(OsStr::from_bytes(b"bad-\xff-name.xlsx"));
+        let literal = "bad-\u{FFFD}-name.xlsx";
+        assert_eq!(relative_path_string(invalid), (literal.to_owned(), true));
+        assert_eq!(
+            relative_path_string(Path::new(literal)),
+            (literal.to_owned(), false)
+        );
+    }
+
     #[test]
     fn relative_paths_use_forward_slashes() {
         let (display, lossy) = relative_path_string(Path::new("folder/sub/file.xlsx"));

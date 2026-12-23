@@ -1,3 +1,5 @@
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 //! Native egui/eframe desktop shell for GridLoom.
 //!
 //! This executable owns the view model: every state transition is computed

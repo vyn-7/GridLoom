@@ -3,6 +3,7 @@ name: CI
 on:
   push:
     branches: [master, main]
+    tags: ["v*"]
   pull_request:
   workflow_dispatch:
 
@@ -26,9 +27,9 @@ jobs:
       - name: Install Linux desktop dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libgtk-3-dev libxcb1-dev libxkbcommon-dev libwayland-dev pkg-config
+          sudo apt-get install -y libgtk-3-dev libxcb1-dev libxkbcommon-dev libwayland-dev pkg-config desktop-file-utils dpkg-dev jq
       - name: Check formatting
-        run: cargo fmt --check
+        run: cargo fmt --all --check
       - name: Clippy (warnings denied)
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
@@ -37,7 +38,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-24.04, windows-2025, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -47,6 +48,33 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libgtk-3-dev libxcb1-dev libxkbcommon-dev libwayland-dev pkg-config
+          sudo apt-get install -y libgtk-3-dev libxcb1-dev libxkbcommon-dev libwayland-dev pkg-config desktop-file-utils dpkg-dev jq
       - name: Test workspace
         run: cargo test --workspace --locked
+      - name: Build desktop
+        run: cargo build --release --locked -p gridloom-desktop
+      - name: Package Linux desktop
+        if: runner.os == 'Linux'
+        run: |
+          bash tools/package-linux.sh
+          sudo apt-get install -y ./target/dist/GridLoom-Linux-amd64.deb
+          cmp target/release/gridloom-desktop /usr/bin/gridloom
+      - name: Package macOS desktop
+        if: runner.os == 'macOS'
+        run: bash tools/package-macos.sh
+      - name: Package Windows desktop
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          ./tools/package-windows.ps1
+          $setup = Start-Process ./target/dist/GridLoom-Windows-x64.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { throw "Installer exited with $($setup.ExitCode)" }
+          $installed = Get-FileHash "$env:LOCALAPPDATA\Programs\GridLoom\GridLoom.exe"
+          if ($installed.Hash -ne (Get-FileHash target/release/gridloom-desktop.exe).Hash) { throw 'Installed binary mismatch' }
+      - name: Upload desktop installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: GridLoom-${{ runner.os }}-${{ runner.arch }}
+          path: target/dist/*
+          if-no-files-found: error
+          compression-level: 0

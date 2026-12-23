@@ -1554,7 +1554,31 @@ fn non_utf8_paths_are_rendered_lossily_and_flagged() {
 
     let temp = TempDir::new("non-utf8");
     let name = OsString::from_vec(b"bad-\xff-name.xlsx".to_vec());
-    fs::copy(fixture("simple.xlsx"), temp.path().join(&name)).expect("copy to non-utf8 path");
+    match fs::copy(fixture("simple.xlsx"), temp.path().join(&name)) {
+        Ok(_) => {}
+        // macOS can reject invalid filename bytes with EILSEQ. A literal
+        // replacement character is valid Unicode and must not count as loss.
+        #[cfg(target_os = "macos")]
+        Err(error) if error.raw_os_error() == Some(92) => {
+            let literal = "bad-\u{FFFD}-name.xlsx";
+            copy_fixture("simple.xlsx", &temp.path().join(literal));
+            let report = scan_directory(temp.path(), &ScanLimits::default()).expect("Unicode scan");
+            assert_eq!(report.status, ScanStatus::Completed);
+            assert_eq!(report.totals.candidate_files, 1);
+            assert_eq!(report.discovery.stats.non_utf8_paths, 0);
+            assert_eq!(report.files[0].relative_path, literal);
+            assert_eq!(report.files[0].status, FileStatus::Parsed);
+            assert!(
+                !report
+                    .coverage
+                    .iter()
+                    .any(|note| note.code == "DISCOVERY_NON_UTF8_PATHS")
+            );
+            report.to_json_pretty().expect("serialize Unicode report");
+            return;
+        }
+        Err(error) => panic!("copy to non-utf8 path: {error}"),
+    }
 
     let report = scan_directory(temp.path(), &ScanLimits::default()).expect("non-utf8 scan");
     assert_eq!(report.status, ScanStatus::Partial);
