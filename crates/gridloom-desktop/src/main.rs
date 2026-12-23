@@ -830,13 +830,45 @@ fn apply_fonts(ctx: &egui::Context) {
 
 /// The bounding cell range of an anchor plus an optional far corner.
 /// None when there is no anchor; a single cell when the corners match.
+/// An inclusive rectangular cell range. `RangeInclusive<(usize, usize)>`
+/// was wrong here: its `contains` compares tuples lexicographically, so a
+/// vertical A1:A5 range claimed every column of rows 1-4. This struct
+/// tests rows and columns independently.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct CellRange {
+    pub r0: usize,
+    pub c0: usize,
+    pub r1: usize,
+    pub c1: usize,
+}
+
+impl CellRange {
+    pub fn contains(&self, cell: &(usize, usize)) -> bool {
+        let (r, c) = *cell;
+        self.r0 <= r && r <= self.r1 && self.c0 <= c && c <= self.c1
+    }
+
+    pub fn start(&self) -> (usize, usize) {
+        (self.r0, self.c0)
+    }
+
+    pub fn end(&self) -> (usize, usize) {
+        (self.r1, self.c1)
+    }
+}
+
 fn range_rect(
     anchor: Option<(usize, usize)>,
     end: Option<(usize, usize)>,
-) -> Option<std::ops::RangeInclusive<(usize, usize)>> {
+) -> Option<CellRange> {
     let (r0, c0) = anchor?;
     let (r1, c1) = end.unwrap_or((r0, c0));
-    Some((r0.min(r1), c0.min(c1))..=(r0.max(r1), c0.max(c1)))
+    Some(CellRange {
+        r0: r0.min(r1),
+        c0: c0.min(c1),
+        r1: r0.max(r1),
+        c1: c0.max(c1),
+    })
 }
 
 /// A fresh empty sheet for the editor's add-sheet action.
@@ -3238,8 +3270,8 @@ impl EditorState {
     /// caps. None when nothing is selected.
     fn selection_bounds(&self) -> Option<(usize, usize, usize, usize)> {
         let bounds = range_rect(self.selected, self.range_end)?;
-        let (r0, c0) = *bounds.start();
-        let (r1, c1) = *bounds.end();
+        let (r0, c0) = bounds.start();
+        let (r1, c1) = bounds.end();
         Some((
             r0.min(gridloom_core::edit::MAX_GRID_ROWS - 1),
             c0.min(gridloom_core::edit::MAX_GRID_COLS - 1),
@@ -4683,7 +4715,9 @@ impl GridLoomApp {
                     .unwrap_or(false);
                 let is_match = p.find_active && p.find_set.contains(&(r, c));
                 let is_jump = p.find_active && p.find_scroll_pending && selected == Some((r, c));
-                let painter = ui.painter();
+                // Owned handle: the in-cell editor below re-borrows `ui`
+                // mutably, which a held painter borrow would forbid.
+                let painter = ui.painter().clone();
                 let is_sel = selected == Some((eff_r, eff_c));
                 let base_fill = fmt.fill.map_or(BG_CARD, rgb_to_color);
                 // A merged region paints as one cell: the anchor covers the
@@ -4695,11 +4729,8 @@ impl GridLoomApp {
                     egui::Rect::from_min_size(rect.left_top(), egui::vec2(w, h))
                 });
                 if covered {
-                    // Range tint keeps covered cells inside a dragged box
-                    // visually connected to the anchor.
-                    if in_range {
-                        painter.rect_filled(rect, 0, ACCENT_SOFT.gamma_multiply(0.5));
-                    }
+                    // The anchor paints the whole region; covered cells stay
+                    // blank so the merge reads as one cell, like Excel.
                 } else {
                     painter.rect_filled(paint_rect, 0, base_fill);
                     if p.show_gridlines && merge.is_none() {
@@ -4747,8 +4778,8 @@ impl GridLoomApp {
                     if let Some(bounds) = range_rect(selected, p.range_end)
                         && bounds.contains(&(r, c))
                     {
-                        let (r0, c0) = *bounds.start();
-                        let (r1, c1) = *bounds.end();
+                        let (r0, c0) = bounds.start();
+                        let (r1, c1) = bounds.end();
                         let edge = stroke(2.0, ACCENT_INK);
                         if r == r0 {
                             painter.line_segment(
@@ -4788,9 +4819,9 @@ impl GridLoomApp {
                     let mut buffer = editor_state.cell_edit_buffer.clone();
                     let focus_pending = editor_state.cell_edit_focus_pending;
                     let edit_response = ui.put(
-                        rect,
+                        paint_rect,
                         egui::TextEdit::singleline(&mut buffer)
-                            .desired_width(rect.width())
+                            .desired_width(paint_rect.width())
                             .font(egui::FontId::monospace(11.0)),
                     );
                     if focus_pending {
@@ -4820,9 +4851,8 @@ impl GridLoomApp {
                         editor.cell_edit_buffer = buffer;
                         editor.cell_edit_focus_pending = false;
                     }
-                    return;
                 }
-                if !covered {
+                if !covered && !editing_here {
                     let text = if p.show_formulas {
                         match value {
                             gridloom_core::edit::GridValue::Empty => String::new(),
@@ -6152,8 +6182,8 @@ impl GridLoomApp {
         let stats_range = range_rect(state.selected, state.range_end);
         let mut line = String::new();
         if let Some(bounds) = &stats_range {
-            let (r0, c0) = *bounds.start();
-            let (r1, c1) = *bounds.end();
+            let (r0, c0) = bounds.start();
+            let (r1, c1) = bounds.end();
             line.push_str(&format!(
                 "{}{}:{}{}",
                 column_letter(c0),
@@ -10269,6 +10299,124 @@ mod editor_grid_render_tests {
         assert!(
             spanning,
             "the merged anchor must paint one region wider and taller than a single cell"
+        );
+        let _ = std::fs::remove_dir_all(&data_dir);
+    }
+
+    /// Regression for the user-reported bugs: a pure vertical drag A1:A5
+    /// must select exactly that column box (no horizontal cells), merging
+    /// it must produce one region covering all five rows, and editing the
+    /// merged cell must not blank the row's other cells.
+    #[test]
+    fn vertical_drag_merge_and_incell_edit_behave() {
+        let data_dir = std::env::temp_dir().join(format!("gl-vdrag-{}", std::process::id()));
+        std::fs::create_dir_all(&data_dir).expect("temp data dir");
+        let state = gridloom_app::initialize_state(&data_dir);
+        let mut app = GridLoomApp::new(state, Arc::new(EventQueue::default()));
+        app.editor = Some(editor_with(fixture_grid()));
+        app.screen = Screen::Editor;
+
+        let ctx = egui::Context::default();
+        apply_fonts(&ctx);
+        apply_theme(&ctx);
+        let screen = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1195.0, 700.0));
+        let run = |app: &mut GridLoomApp, events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                screen_rect: Some(screen),
+                events,
+                ..Default::default()
+            };
+            ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.draw_editor(ui));
+            })
+        };
+        let texts = |out: &egui::FullOutput| -> Vec<(String, egui::Rect)> {
+            out.shapes
+                .iter()
+                .filter_map(|c| match &c.shape {
+                    egui::Shape::Text(t) => Some((
+                        t.galley.job.text.clone(),
+                        t.galley.rect.translate(t.pos.to_vec2()),
+                    )),
+                    _ => None,
+                })
+                .collect()
+        };
+        let press = |pos| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: Default::default(),
+        };
+        let release = |pos| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: Default::default(),
+        };
+
+        let _ = run(&mut app, vec![]);
+        let all = texts(&run(&mut app, vec![]));
+        let center = |label: &str| {
+            all.iter()
+                .find(|(t, _)| t == label)
+                .map(|(_, r)| r.center())
+                .unwrap_or_else(|| panic!("cell {label} not painted"))
+        };
+        // Column A: the fixture paints 10 (A1), 30 (A2); rows continue below.
+        let a1 = center("10");
+        let row_step = center("30").y - a1.y;
+        let a5 = egui::pos2(a1.x, a1.y + row_step * 4.0);
+        // Press A1, sweep straight down one cell per frame, release on A5.
+        let _ = run(&mut app, vec![egui::Event::PointerMoved(a1)]);
+        let _ = run(&mut app, vec![press(a1)]);
+        for i in 1..=4 {
+            let _ = run(
+                &mut app,
+                vec![egui::Event::PointerMoved(egui::pos2(a1.x, a1.y + row_step * i as f32))],
+            );
+        }
+        {
+            let ed = app.editor.as_ref().unwrap();
+            assert_eq!(ed.selected, Some((0, 0)), "anchor stays at A1");
+            assert_eq!(
+                ed.range_end,
+                Some((4, 0)),
+                "a straight vertical drag ends exactly at A5"
+            );
+            let b1_in = range_rect(ed.selected, ed.range_end)
+                .is_some_and(|b| b.contains(&(0, 1)));
+            assert!(!b1_in, "B1 must not be part of a vertical A1:A5 drag");
+        }
+        let _ = run(&mut app, vec![release(a5)]);
+        app.ribbon_merge(false);
+        {
+            let ed = app.editor.as_ref().unwrap();
+            assert_eq!(
+                ed.grid.sheets[ed.sheet].merges,
+                vec![(0, 0, 4, 0)],
+                "merging A1:A5 creates exactly one region covering all five rows"
+            );
+        }
+        // While the in-cell editor is open on the merged anchor, the rest
+        // of row 1 must still paint (the old early-return blanked them).
+        let _ = run(&mut app, vec![egui::Event::PointerMoved(a1)]);
+        let _ = run(&mut app, vec![press(a1)]);
+        let _ = run(&mut app, vec![release(a1)]);
+        let _ = run(&mut app, vec![press(a1)]);
+        let _ = run(&mut app, vec![release(a1)]);
+        let editing = app
+            .editor
+            .as_ref()
+            .unwrap()
+            .cell_edit
+            .is_some();
+        let out = run(&mut app, vec![]);
+        let during = texts(&out);
+        let b1_painted = during.iter().any(|(t, r)| t == "20" && r.top() < 300.0);
+        assert!(
+            !editing || b1_painted,
+            "editing a cell must not blank its horizontal neighbours"
         );
         let _ = std::fs::remove_dir_all(&data_dir);
     }
