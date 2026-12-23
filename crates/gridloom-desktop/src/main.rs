@@ -1353,6 +1353,8 @@ type CalcPreviewCache = (
 );
 
 struct GridLoomApp {
+    /// Last header click for app-level double-click detection: (time, key).
+    last_header_click: Option<(f64, u64)>,
     state: Arc<AppState>,
     events: Arc<EventQueue>,
     screen: Screen,
@@ -1416,6 +1418,7 @@ impl GridLoomApp {
         Self {
             state: Arc::new(state),
             events,
+            last_header_click: None,
             screen: Screen::Workspace,
             section: Section::Overview,
             projects: Vec::new(),
@@ -4579,6 +4582,24 @@ impl GridLoomApp {
         });
     }
 
+    /// App-level double-click for headers: egui's own multi-click
+    /// classification is not dependable under synthetic clocks (and the
+    /// row headers live in a virtualized pass), so two clicks on the same
+    /// header within 350 ms count as a double-click.
+    fn header_double_clicked(&mut self, ui: &egui::Ui, key: u64, resp: &egui::Response) -> bool {
+        if !resp.clicked() {
+            // Only a click may update the tracker; sibling headers must
+            // not clobber the previous click's key.
+            return false;
+        }
+        let now = ui.input(|i| i.time);
+        let hit = self
+            .last_header_click
+            .is_some_and(|(t, k)| k == key && now - t <= 0.35);
+        self.last_header_click = Some((now, key));
+        hit
+    }
+
     /// Copy (or cut) the selection into the internal clipboard.
     fn ribbon_copy(&mut self, cut: bool) {
         let mut msg = None;
@@ -4971,7 +4992,20 @@ impl GridLoomApp {
                     );
                 }
             }
-            if head_resp.double_clicked() {
+            #[cfg(test)]
+            if head_resp.clicked() || head_resp.drag_started() {
+                eprintln!(
+                    "DBG row: clicked={} dbl={} global_dbl={} t={:?}",
+                    head_resp.clicked(),
+                    head_resp.double_clicked(),
+                    ui.input(|i| i
+                        .pointer
+                        .button_double_clicked(egui::PointerButton::Primary)),
+                    ui.input(|i| i.time)
+                );
+            }
+            let row_dbl = self.header_double_clicked(ui, 0x1000 + r as u64, &head_resp);
+            if row_dbl {
                 if on_resize_edge {
                     if let Some(ed) = self.editor.as_mut() {
                         ed.begin_mutation();
@@ -6552,7 +6586,7 @@ impl GridLoomApp {
                                     );
                                 }
                             }
-                        } else if resp.double_clicked() {
+                        } else if self.header_double_clicked(ui, 0x2000 + c as u64, &resp) {
                             if let Some(ed) = self.editor.as_mut() {
                                 ed.begin_mutation();
                                 let sh = ed.active_sheet_mut();
@@ -10305,6 +10339,130 @@ mod editor_grid_render_tests {
             undo_before + 1,
             "one drag is one undo step"
         );
+    }
+
+    /// Double-click is the Excel shortcut: on a column header's edge it
+    /// auto-fits the width from content; on a row header's body it
+    /// toggles the row's visibility.
+    #[test]
+    fn double_click_header_edge_autofits_and_row_toggles_hidden() {
+        let dir = std::env::temp_dir().join(format!("gl-autofit-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp data dir");
+        let mut app = GridLoomApp::new(
+            gridloom_app::initialize_state(&dir),
+            Arc::new(EventQueue::default()),
+        );
+        app.editor = Some(editor_with(fixture_grid()));
+        {
+            let sheet = app.editor.as_mut().unwrap().active_sheet_mut();
+            sheet.col_widths.insert(0, 60.0);
+        }
+        app.screen = Screen::Editor;
+        let ctx = egui::Context::default();
+        apply_fonts(&ctx);
+        apply_theme(&ctx);
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1195.0, 720.0));
+        let run = |app: &mut GridLoomApp, events: Vec<egui::Event>| {
+            ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| app.draw_editor(ui));
+                },
+            )
+        };
+        let press = |pos: egui::Pos2| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: Default::default(),
+        };
+        let release = |pos: egui::Pos2| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: Default::default(),
+        };
+        let _ = run(&mut app, vec![]);
+        let texts = |out: &egui::FullOutput| -> Vec<(String, egui::Rect)> {
+            out.shapes
+                .iter()
+                .filter_map(|c| match &c.shape {
+                    egui::Shape::Text(t) => Some((
+                        t.galley.job.text.clone(),
+                        t.galley.rect.translate(t.pos.to_vec2()),
+                    )),
+                    _ => None,
+                })
+                .collect()
+        };
+        let all = texts(&run(&mut app, vec![]));
+        let header_row: Vec<(String, egui::Rect)> = {
+            let mut groups: std::collections::HashMap<i64, Vec<(String, egui::Rect)>> =
+                Default::default();
+            for (t, r) in &all {
+                if t.len() == 1 && t.chars().next().is_some_and(|c| c.is_ascii_alphabetic()) {
+                    groups
+                        .entry((r.top() / 4.0).round() as i64)
+                        .or_default()
+                        .push((t.clone(), *r));
+                }
+            }
+            groups
+                .into_values()
+                .max_by_key(|g| g.len())
+                .expect("column header row")
+        };
+        let col_a = header_row
+            .iter()
+            .find(|(t, _)| t == "A")
+            .map(|(_, r)| r.center())
+            .expect("header A");
+        // 60 units paints 430 px wide; the header's right edge sits half
+        // that right of the letter's center.
+        let edge = col_a + egui::vec2(213.0, 0.0); // 2px inside the boundary
+        let _ = run(&mut app, vec![egui::Event::PointerMoved(edge)]);
+        let _ = run(&mut app, vec![press(edge)]);
+        let _ = run(&mut app, vec![release(edge)]);
+        let _ = run(&mut app, vec![press(edge)]);
+        let _ = run(&mut app, vec![release(edge)]);
+        let units = app
+            .editor
+            .as_ref()
+            .unwrap()
+            .active_sheet()
+            .col_widths
+            .get(&0)
+            .copied()
+            .expect("auto-fit stores an explicit width");
+        assert_eq!(
+            units, 9.0,
+            "double-click the edge: width auto-fits from content (clamped to the 9-unit minimum)"
+        );
+        // Row header double-click toggles visibility.
+        let row_one = all
+            .iter()
+            .find(|(t, r)| t == "1" && r.left() < 40.0)
+            .map(|(_, r)| r.center())
+            .expect("row number 1");
+        let _ = run(&mut app, vec![egui::Event::PointerMoved(row_one)]);
+        let _ = run(&mut app, vec![press(row_one)]);
+        let _ = run(&mut app, vec![release(row_one)]);
+        let _ = run(&mut app, vec![press(row_one)]);
+        let _ = run(&mut app, vec![release(row_one)]);
+        assert!(
+            app.editor
+                .as_ref()
+                .unwrap()
+                .active_sheet()
+                .hidden_rows
+                .contains(&0),
+            "double-click the row number hides the row"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -2,17 +2,26 @@
 
 ## Product goal
 
-GridLoom is an open-source, lightweight, safe desktop IDE for worksheets: a
-better alternative to Microsoft Excel and Google Sheets for everyday workbook
-work, with extra features on top. Everything runs locally and offline.
-Editing is the product's center: multi-sheet workbooks, formulas, formatting,
-and the spreadsheet workflow in one native window.
+GridLoom is an open-source, lightweight desktop IDE for worksheets that
+people can rely on for real work: the goal is full Microsoft Excel
+capability — every formula, every cell modification — with safety as the
+differentiator, not the compromise. Everything runs locally and offline.
+Editing is the product's center: multi-sheet workbooks, live formula
+evaluation in a sandboxed engine that grows toward the complete Excel
+function set, direct cell manipulation (drag-resize rows and columns,
+auto-fit, hide and show, insert and delete, merge), formatting, and the
+spreadsheet workflow in one native window.
+
+Safety here means users can trust the app with any file: workbook content is
+never executed as code, formulas run inside a bounded sandbox with no
+network or filesystem access, and the scanner flags risky patterns —
+volatile chains, whole-column references, circular references, external
+links, macros — before a file opens. The user decides with the warning in
+hand; the app never refuses to work.
 
 The folder pipeline — structural scanning, findings, formula dependency
-mapping, coverage notes, and repair of damaged workbooks into copies — is one
-capability of the product, not its purpose. It answers the question "what is
-in this folder of workbooks, and what can be rescued?" and stays as a tool
-inside the editor.
+mapping, coverage notes, and repair of damaged workbooks into copies — backs
+that trust up and stays as a tool inside the editor.
 
 ## Who it is for
 
