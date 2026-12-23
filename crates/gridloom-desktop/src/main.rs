@@ -4475,6 +4475,47 @@ impl GridLoomApp {
                 // Right-click: the paste-special and clear modes, where
                 // Excel keeps them - the Clipboard group stays three icons.
                 response.context_menu(|ui| {
+                    // Excel switches the selection to the cell under the
+                    // right click when it is outside the current selection,
+                    // so the menu's actions hit that cell.
+                    if ui.input(|i| i.pointer.secondary_pressed())
+                        && let Some(editor) = self.editor.as_mut()
+                    {
+                        let inside = range_rect(editor.selected, editor.range_end)
+                            .is_some_and(|b| b.contains(&(r, c)));
+                        if !inside {
+                            editor.selected = Some((r, c));
+                            editor.range_end = None;
+                            editor.cell_edit = None;
+                            editor.formula_buffer = sheet.cell(r, c).edit_text();
+                        }
+                    }
+                    if ui.button("Insert row above").clicked() {
+                        ui.close();
+                        self.ribbon_insert(true, false);
+                    }
+                    if ui.button("Insert column left").clicked() {
+                        ui.close();
+                        self.ribbon_insert(false, false);
+                    }
+                    if ui.button("Delete rows").clicked() {
+                        ui.close();
+                        self.ribbon_insert(true, true);
+                    }
+                    if ui.button("Delete columns").clicked() {
+                        ui.close();
+                        self.ribbon_insert(false, true);
+                    }
+                    ui.separator();
+                    if ui.button("Merge cells").clicked() {
+                        ui.close();
+                        self.ribbon_merge(false);
+                    }
+                    if ui.button("Unmerge").clicked() {
+                        ui.close();
+                        self.ribbon_merge(true);
+                    }
+                    ui.separator();
                     if ui.button("Paste values").clicked() {
                         ui.close();
                         self.ribbon_paste_mode(PasteSpecial::Values);
@@ -4729,6 +4770,31 @@ impl GridLoomApp {
                     editor.cell_edit = None;
                     editor.formula_buffer = sheet.cell(eff_r, eff_c).edit_text();
                     editor.formula_focus = false;
+                }
+                // Pressing sets the anchor (like Excel, on press not
+                // release) and holding left click while sweeping extends
+                // the range; a swept release is a drag, not a click, so
+                // the range survives.
+                if let Some(editor) = self.editor.as_mut() {
+                    if response.drag_started() && editor.cell_edit.is_none() {
+                        editor.selected = Some((eff_r, eff_c));
+                        editor.range_end = None;
+                        editor.cell_edit = None;
+                        editor.formula_buffer = sheet.cell(eff_r, eff_c).edit_text();
+                        editor.formula_focus = false;
+                    } else if editor.selected.is_some()
+                        && editor.cell_edit.is_none()
+                        && ui.input(|i| {
+                            i.pointer.primary_down() && i.pointer.is_decidedly_dragging()
+                        })
+                        && ui.input(|i| {
+                            i.pointer
+                                .interact_pos()
+                                .is_some_and(|pos| response.rect.contains(pos))
+                        })
+                    {
+                        editor.range_end = Some((r, c));
+                    }
                 }
             }
             ui.painter().line_segment(
@@ -9887,6 +9953,108 @@ mod editor_grid_render_tests {
             "=SUM(",
             "Tab must accept the top suggestion"
         );
+        let _ = std::fs::remove_dir_all(&data_dir);
+    }
+
+    /// Regression: pressing a cell sets the anchor on press and sweeping
+    /// with the button held extends the range; merging that range keeps
+    /// every value, concatenated row-major into the anchor cell.
+    #[test]
+    fn drag_selects_a_range_and_merge_keeps_every_value() {
+        let data_dir = std::env::temp_dir().join(format!("gl-drag-{}", std::process::id()));
+        std::fs::create_dir_all(&data_dir).expect("temp data dir");
+        let state = gridloom_app::initialize_state(&data_dir);
+        let mut app = GridLoomApp::new(state, Arc::new(EventQueue::default()));
+        app.editor = Some(editor_with(fixture_grid()));
+        app.screen = Screen::Editor;
+
+        let ctx = egui::Context::default();
+        apply_fonts(&ctx);
+        apply_theme(&ctx);
+        let screen = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1195.0, 700.0));
+        let run = |app: &mut GridLoomApp, events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                screen_rect: Some(screen),
+                events,
+                ..Default::default()
+            };
+            ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.draw_editor(ui));
+            })
+        };
+        let texts = |out: &egui::FullOutput| -> Vec<(String, egui::Rect)> {
+            out.shapes
+                .iter()
+                .filter_map(|c| match &c.shape {
+                    egui::Shape::Text(t) => Some((
+                        t.galley.job.text.clone(),
+                        t.galley.rect.translate(t.pos.to_vec2()),
+                    )),
+                    _ => None,
+                })
+                .collect()
+        };
+        let press = |pos| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: Default::default(),
+        };
+        let release = |pos| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: Default::default(),
+        };
+
+        let _ = run(&mut app, vec![]);
+        let all = texts(&run(&mut app, vec![]));
+        let center = |label: &str| {
+            all.iter()
+                .find(|(t, _)| t == label)
+                .map(|(_, r)| r.center())
+                .unwrap_or_else(|| panic!("cell {label} not painted"))
+        };
+        let a1 = center("10");
+        let b2 = center("40");
+        // Press A1, sweep to B2 across frames, release.
+        let _ = run(&mut app, vec![egui::Event::PointerMoved(a1)]);
+        let _ = run(&mut app, vec![press(a1)]);
+        let mid = egui::pos2((a1.x + b2.x) * 0.5, (a1.y + b2.y) * 0.5);
+        let _ = run(&mut app, vec![egui::Event::PointerMoved(mid)]);
+        let _ = run(&mut app, vec![egui::Event::PointerMoved(b2)]);
+        {
+            let ed = app.editor.as_ref().unwrap();
+            assert_eq!(ed.selected, Some((0, 0)), "press sets the anchor");
+            assert_eq!(
+                ed.range_end,
+                Some((1, 1)),
+                "sweeping with the button held extends the range"
+            );
+        }
+        let _ = run(&mut app, vec![release(b2)]);
+        {
+            let ed = app.editor.as_ref().unwrap();
+            assert_eq!(
+                ed.range_end,
+                Some((1, 1)),
+                "a swept release is a drag, not a click, so the range survives"
+            );
+        }
+        app.ribbon_merge(false);
+        {
+            let ed = app.editor.as_ref().unwrap();
+            assert_eq!(ed.grid.sheets[ed.sheet].merges, vec![(0, 0, 1, 1)]);
+            assert_eq!(
+                ed.grid.sheets[ed.sheet].cell(0, 0),
+                &gridloom_core::edit::GridValue::Text("10 20 30 40".to_string()),
+                "merge keeps every value, row-major, in the anchor"
+            );
+            assert_eq!(
+                ed.grid.sheets[ed.sheet].cell(1, 1),
+                &gridloom_core::edit::GridValue::Empty
+            );
+        }
         let _ = std::fs::remove_dir_all(&data_dir);
     }
 }

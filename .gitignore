@@ -13,3 +13,7 @@
 .DS_Store
 .idea/
 .vscode/
+
+# Local working notes, not part of the public repo
+AI_USAGE.md
+DESIGN.md

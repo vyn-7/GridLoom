@@ -1,6 +1,6 @@
 # GridLoom Security and Privacy Rules
 
-This file is the security contract for GridLoom. It replaces the earlier specification set and applies to every change to parsing, persistence, the desktop UI, exports, and dependencies.
+This file is the security contract for GridLoom, an open-source, local-first desktop workbook editor. It applies to every change to workbook parsing and editing, persistence, the desktop UI, exports, and dependencies.
 
 ## 1. Non-negotiable product invariants
 
