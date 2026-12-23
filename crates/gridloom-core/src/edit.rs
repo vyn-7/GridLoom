@@ -858,8 +858,11 @@ impl SheetGrid {
             .find(|&(r0, c0, r1, c1)| row >= r0 && row <= r1 && col >= c0 && col <= c1)
     }
 
-    /// Merge a range Excel-style: the top-left value survives, the rest
-    /// are cleared. Overlapping merges are rejected.
+    /// Merge a range literally: the merge region spans the selection and
+    /// every non-empty value survives, concatenated row-major into the
+    /// top-left cell (space-separated), so merging never destroys data.
+    /// A range whose other cells are empty leaves the anchor untouched,
+    /// keeping its formula. Overlapping merges are rejected.
     pub fn merge_range(
         &mut self,
         r0: usize,
@@ -879,13 +882,33 @@ impl SheetGrid {
         if overlaps {
             return Err("That range overlaps an existing merge.".to_string());
         }
+        let mut parts: Vec<String> = Vec::new();
         for r in r0..=r1 {
             for c in c0..=c1 {
-                if (r, c) != (r0, c0) {
-                    self.ensure(r, c);
-                    self.rows[r][c] = GridValue::Empty;
+                if (r, c) == (r0, c0) {
+                    continue;
                 }
+                let text = self.cell(r, c).value_text();
+                if !text.trim().is_empty() {
+                    parts.push(text);
+                }
+                self.ensure(r, c);
+                self.rows[r][c] = GridValue::Empty;
             }
+        }
+        if !parts.is_empty() {
+            let anchor = self.cell(r0, c0).value_text();
+            let anchor = if anchor.trim().is_empty() {
+                None
+            } else {
+                Some(anchor)
+            };
+            let joined = match anchor {
+                Some(a) => std::iter::once(a).chain(parts).collect::<Vec<_>>().join(" "),
+                None => parts.join(" "),
+            };
+            self.ensure(r0, c0);
+            self.rows[r0][c0] = GridValue::parse_edit_text(&joined);
         }
         self.merges.push((r0, c0, r1, c1));
         Ok(())
@@ -3924,6 +3947,28 @@ mod tests {
     }
 
     #[test]
+    fn merge_literal_keeps_every_value_and_unmerge_undoes_the_region() {
+        let mut sheet = sample_sheet();
+        sheet.merge_range(0, 0, 0, 0).unwrap_err(); // single cell rejected
+        sheet.merge_range(0, 0, 1, 0).expect("merge down");
+        assert_eq!(
+            sheet.cell(0, 0),
+            &GridValue::Text("b a".to_string()),
+            "anchor value first, then covered values row-major"
+        );
+        assert_eq!(sheet.cell(1, 0), &GridValue::Empty);
+        assert_eq!(sheet.merge_at(1, 0), Some((0, 0, 1, 0)));
+        // A range with no values anywhere leaves its (empty) anchor alone.
+        sheet.ensure(3, 3);
+        sheet.merge_range(3, 3, 3, 4).expect("merge empty pair");
+        assert_eq!(sheet.cell(3, 3), &GridValue::Empty);
+        // Unmerge clears the region; the merged text stays in the anchor.
+        assert!(sheet.unmerge_at(1, 0));
+        assert!(sheet.merge_at(1, 0).is_none());
+        assert_eq!(sheet.cell(0, 0), &GridValue::Text("b a".to_string()));
+    }
+
+    #[test]
     fn format_round_trips_through_writer_and_reader() {
         let limits = AnalysisLimits::default();
         let mut sheet = sample_sheet();
@@ -3952,7 +3997,12 @@ mod tests {
         assert_eq!(sheet.merges, vec![(1, 0, 1, 1)]);
         assert_eq!(sheet.freeze_rows, 1);
         assert!(sheet.hidden_rows.contains(&2));
-        assert_eq!(sheet.cell(1, 0), &GridValue::Text("a".to_string()));
+        // Literal merge: the anchor keeps its value and picks up the
+        // covered cell's, and the joined text survives the round trip.
+        assert_eq!(
+            sheet.cell(1, 0),
+            &GridValue::Text("a 1".to_string())
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

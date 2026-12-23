@@ -1074,9 +1074,41 @@ struct EditorState {
     /// Ctrl+S pressed outside the toolbar: consumed at the next toolbar
     /// pass so the save dialog opens through the one save path.
     pending_save: bool,
+    /// Color recency for the ribbon's Color selector popups, per worksheet:
+    /// (sheet index, color), newest first, deduped, capped. Fills and text
+    /// colors are tracked separately.
+    recent_fills: Vec<(usize, gridloom_core::edit::Rgb)>,
+    recent_inks: Vec<(usize, gridloom_core::edit::Rgb)>,
 }
 
+/// The Color selector popups offer this many worksheet-recent colors.
+const RECENT_COLORS_SHOWN: usize = 5;
+
 impl EditorState {
+    /// Record a color as just used on `sheet`, newest first and deduped.
+    fn remember_recent(
+        slots: &mut Vec<(usize, gridloom_core::edit::Rgb)>,
+        sheet: usize,
+        rgb: gridloom_core::edit::Rgb,
+    ) {
+        slots.retain(|(s, c)| !(*s == sheet && *c == rgb));
+        slots.insert(0, (sheet, rgb));
+        slots.truncate(RECENT_COLORS_SHOWN * 3);
+    }
+
+    /// The worksheet's most recently used colors for one selector popup.
+    fn recent_on_sheet(
+        slots: &[(usize, gridloom_core::edit::Rgb)],
+        sheet: usize,
+    ) -> Vec<gridloom_core::edit::Rgb> {
+        slots
+            .iter()
+            .filter(|(s, _)| *s == sheet)
+            .map(|(_, c)| *c)
+            .take(RECENT_COLORS_SHOWN)
+            .collect()
+    }
+
     /// Snapshot the grid before a mutation so Ctrl+Z can restore it.
     fn begin_mutation(&mut self) {
         self.undo_stack.push(self.grid.clone());
@@ -1786,7 +1818,6 @@ impl eframe::App for GridLoomApp {
 
         self.draw_create_modal(ctx);
         self.draw_delete_modal(ctx);
-        self.draw_remove_sheet_modal(ctx);
         self.draw_open_external_modal(ctx);
         self.draw_result_dialog(ctx);
         self.draw_about_modal(ctx);
@@ -3000,6 +3031,130 @@ fn ribbon_icon_button(
     }
 }
 
+/// Which color slot a ribbon selector edits: cell fill or text color.
+#[derive(Clone, Copy, PartialEq)]
+enum ColorSlot {
+    Fill,
+    Ink,
+}
+
+/// One compact color selector: a swatch face carrying the current color plus
+/// a dropdown chevron. The face replaces whole rows of palette buttons.
+fn color_selector(
+    ui: &mut egui::Ui,
+    slot: ColorSlot,
+    current: Option<egui::Color32>,
+    tooltip: &str,
+) -> egui::Response {
+    let enabled = ui.is_enabled();
+    let (rect, resp) = ui.allocate_exact_size(
+        egui::vec2(30.0, 26.0),
+        if enabled { egui::Sense::click() } else { egui::Sense::hover() },
+    );
+    let painter = ui.painter();
+    painter.rect_filled(rect, 5, if resp.hovered() { BG_RAISED } else { BG_CARD });
+    painter.rect_stroke(rect, 5, stroke(1.0, STROKE_STRONG), egui::StrokeKind::Inside);
+    let face = egui::Rect::from_min_size(
+        egui::pos2(rect.left() + 4.0, rect.center().y - 7.0),
+        egui::vec2(16.0, 14.0),
+    );
+    match (slot, current) {
+        (ColorSlot::Fill, Some(c)) => {
+            painter.rect_filled(face, 3, c);
+        }
+        (ColorSlot::Fill, None) => {
+            painter.rect_filled(face, 3, BG_SUNK);
+            painter.line_segment(
+                [
+                    face.left_top() + egui::vec2(2.0, 2.0),
+                    face.right_bottom() - egui::vec2(2.0, 2.0),
+                ],
+                stroke(1.2, DANGER_TEXT),
+            );
+        }
+
+        (ColorSlot::Ink, c) => {
+            // The letter stays in theme text (a literal cell color can be
+            // black on this dark face); the color itself shows in the bar.
+            painter.text(
+                face.center() - egui::vec2(0.0, 2.0),
+                egui::Align2::CENTER_CENTER,
+                "A",
+                egui::FontId::proportional(11.0),
+                if enabled { TEXT } else { TEXT_SOFT },
+            );
+            let bar = egui::Rect::from_min_max(
+                egui::pos2(face.left(), face.bottom() - 3.5),
+                egui::pos2(face.right(), face.bottom() - 0.5),
+            );
+            match c {
+                Some(col) => {
+                    painter.rect_filled(bar, 1, col);
+                }
+                None => {
+                    painter.rect_filled(bar, 1, BG_SUNK);
+                    painter.line_segment(
+                        [bar.left_top() + egui::vec2(1.0, 0.5), bar.right_bottom()],
+                        stroke(1.0, DANGER_TEXT),
+                    );
+                }
+            }
+        }
+    }
+    // Dropdown chevron in its own gutter, never over the face.
+    let cx = rect.right() - 5.5;
+    let cy = rect.center().y;
+    painter.line_segment(
+        [egui::pos2(cx - 2.5, cy - 2.0), egui::pos2(cx, cy + 1.5)],
+        stroke(1.2, TEXT_SOFT),
+    );
+    painter.line_segment(
+        [egui::pos2(cx, cy + 1.5), egui::pos2(cx + 2.5, cy - 2.0)],
+        stroke(1.2, TEXT_SOFT),
+    );
+    resp.on_hover_text(tooltip)
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// The contents of a Color selector popup: the absence option, then the
+/// worksheet's recent colors — falling back to the palette only until
+/// recents exist. Returns the pick (None = remove the color).
+fn color_popup(
+    ui: &mut egui::Ui,
+    slot: ColorSlot,
+    none_selected: bool,
+    recents: Vec<gridloom_core::edit::Rgb>,
+) -> Option<Option<gridloom_core::edit::Rgb>> {
+    let mut picked = None;
+    let (none_label, palette): (&str, &[gridloom_core::edit::Rgb]) = match slot {
+        ColorSlot::Fill => ("No fill", &FILL_PALETTE),
+        ColorSlot::Ink => ("Automatic (theme text)", &FONT_PALETTE),
+    };
+    ui.horizontal(|ui| {
+        if color_swatch(ui, None, none_selected, none_label) {
+            picked = Some(None);
+            ui.close();
+        }
+        ui.label(egui::RichText::new(none_label).size(10.5).color(TEXT_DIM));
+    });
+    ui.separator();
+    let (heading, source): (&str, Vec<gridloom_core::edit::Rgb>) = if recents.is_empty() {
+        ("Palette", palette.to_vec())
+    } else {
+        ("Recent on this worksheet", recents)
+    };
+    ui.label(egui::RichText::new(heading).size(9.0).color(TEXT_SOFT));
+    ui.horizontal(|ui| {
+        for rgb in source {
+            if color_swatch(ui, Some(rgb), false, "Color") {
+                picked = Some(Some(rgb));
+                ui.close();
+            }
+        }
+    });
+    picked
+}
+
 /// One palette swatch. None paints the "no color" diagonal marker.
 fn color_swatch(
     ui: &mut egui::Ui,
@@ -3140,45 +3295,124 @@ fn a1_of(row: usize, col: usize) -> String {
     format!("{}{}", column_letter(col), row + 1)
 }
 
-/// One ribbon group: controls on a row, caption beneath, separated from
-/// neighboring groups by the caller's spacing.
+/// Height of every ribbon group's control row: one shared value so groups
+/// of different widgets (icon buttons, combos, swatches) end at the same y
+/// and their captions line up across the strip.
+const RIBBON_ROW_H: f32 = 28.0;
+
+/// The formula catalog behind the fx menu and the formula-bar suggestions:
+/// (name, signature, one-line description). Advisory only — the editor
+/// stores formula text; these cover the functions cached workbooks carry
+/// most, plus the ones the scanner treats specially (INDEX, MATCH).
+const FORMULA_CATALOG: &[(&str, &str, &str)] = &[
+    ("SUM", "SUM(number, …)", "Adds its arguments"),
+    ("AVERAGE", "AVERAGE(number, …)", "Arithmetic mean of the arguments"),
+    ("COUNT", "COUNT(value, …)", "Counts numeric values"),
+    ("COUNTA", "COUNTA(value, …)", "Counts non-empty values"),
+    ("MIN", "MIN(number, …)", "Smallest value"),
+    ("MAX", "MAX(number, …)", "Largest value"),
+    ("ROUND", "ROUND(number, digits)", "Rounds to the given digits"),
+    ("ABS", "ABS(number)", "Absolute value"),
+    ("IF", "IF(test, then, else)", "Branches on a condition"),
+    ("IFERROR", "IFERROR(value, fallback)", "Replaces errors with a fallback"),
+    ("CONCAT", "CONCAT(text, …)", "Joins text values"),
+    ("LEFT", "LEFT(text, n)", "First n characters"),
+    ("RIGHT", "RIGHT(text, n)", "Last n characters"),
+    ("MID", "MID(text, start, n)", "Characters from the middle"),
+    ("LEN", "LEN(text)", "Length of the text"),
+    ("TEXT", "TEXT(value, format)", "Formats a value as text"),
+    ("TODAY", "TODAY()", "The current date"),
+    ("NOW", "NOW()", "The current date and time"),
+    ("SUMIF", "SUMIF(range, test, [sum_range])", "Conditional sum"),
+    ("VLOOKUP", "VLOOKUP(key, range, col, [exact])", "Looks up in a table"),
+    ("INDEX", "INDEX(range, row, [col])", "Value at a position"),
+    ("MATCH", "MATCH(key, range, [type])", "Position of a value"),
+];
+
+/// The text inserting a catalog function into the formula buffer.
+fn formula_insert_text(name: &str) -> String {
+    if matches!(name, "TODAY" | "NOW") {
+        format!("{name}()")
+    } else {
+        format!("{name}(")
+    }
+}
+
+/// The trailing partial function name in a formula buffer — "SU" for
+/// "=SU", "LE" for "=IF(A1,LE"; empty when not mid-formula or when the
+/// tail has been closed (")") or contains separators.
+fn trailing_partial_function(buffer: &str) -> String {
+    if !buffer.trim_start().starts_with('=') {
+        return String::new();
+    }
+    let start = buffer
+        .rfind(['(', ',', ';', '='])
+        .map_or(0, |i| i + 1);
+    let tail = &buffer[start..];
+    if tail.is_empty() || !tail.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        return String::new();
+    }
+    tail.to_string()
+}
+
+/// Catalog functions whose names start with the partial, best first.
+fn formula_suggestions(partial: &str, max: usize) -> Vec<&'static str> {
+    let p = partial.to_ascii_uppercase();
+    FORMULA_CATALOG
+        .iter()
+        .filter(|(name, _, _)| name.starts_with(&p))
+        .take(max)
+        .map(|(name, _, _)| *name)
+        .collect()
+}
+
+/// Accept a suggestion: replace the trailing partial with the full call.
+fn accept_formula_suggestion(buffer: &mut String, name: &str) {
+    let start = buffer.rfind(['(', ',', ';', '=']).map_or(0, |i| i + 1);
+    buffer.truncate(start);
+    buffer.push_str(&formula_insert_text(name));
+}
+
+/// One ribbon group: controls on a fixed-height row, caption beneath sized
+/// to the content, separated from neighbors by a hairline.
 fn ribbon_group(ui: &mut egui::Ui, caption: &str, contents: impl FnOnce(&mut egui::Ui)) {
     ui.vertical(|ui| {
-        ui.horizontal(|ui| {
+        // The caption takes the group's CONTENT width, never the remaining
+        // strip: sizing it to available_width used to stretch every group
+        // toward 300px and blank out the ribbon.
+        let group_top = ui.cursor().top();
+        let row = ui.horizontal(|ui| {
+            // Combo boxes size their closed face from interact_size; without
+            // this cap they run taller than the icon buttons and the group
+            // captions drift off the shared baseline.
+            ui.spacing_mut().interact_size.y = 24.0;
+            ui.set_min_height(RIBBON_ROW_H);
             contents(ui);
         });
-        ui.add_space(1.0);
-        let w = ui.available_width().min(300.0);
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(w, 12.0), egui::Sense::hover());
+        let w = (row.response.rect.width() as u16).max(1) as f32;
+        // The caption is painted at ONE fixed offset from the group top, so
+        // a taller widget (a combo box) can't push its caption off the
+        // baseline shared by every group on the strip.
+        let band_top = group_top + RIBBON_ROW_H + 1.0;
         ui.painter().text(
-            rect.center(),
+            egui::pos2(row.response.rect.center().x, band_top + 6.0),
             egui::Align2::CENTER_CENTER,
             caption,
             egui::FontId::proportional(8.5),
             TEXT_SOFT,
         );
+        // Reserve down to the uniform group height (row height + caption
+        // band) so the separators and following groups line up too.
+        let used = row.response.rect.bottom() - group_top;
+        ui.allocate_exact_size(
+            egui::vec2(w, (RIBBON_ROW_H + 13.0 - used).max(0.0)),
+            egui::Sense::hover(),
+        );
     });
-    ui.add_space(6.0);
+    ui.add_space(4.0);
     let (sep, _) = ui.allocate_exact_size(egui::vec2(1.0, 34.0), egui::Sense::hover());
     ui.painter().rect_filled(sep, 0, STROKE);
-    ui.add_space(6.0);
-}
-
-/// Append the next unique SheetN (shared by the tab strip and ribbon).
-fn add_editor_sheet(editor: &mut EditorState) {
-    let mut n = editor.grid.sheets.len() + 1;
-    let mut name = format!("Sheet{n}");
-    let taken: Vec<String> = editor.grid.sheets.iter().map(|s| s.name.clone()).collect();
-    while taken.contains(&name) {
-        n += 1;
-        name = format!("Sheet{n}");
-    }
-    editor.begin_mutation();
-    editor.grid.sheets.push(egui_grid_sheet(&name));
-    editor.sheet = editor.grid.sheets.len() - 1;
-    editor.selected = None;
-    editor.cell_edit = None;
-    editor.dirty = true;
+    ui.add_space(4.0);
 }
 
 /// Parameters for painting one editor grid row (shared by pinned freeze
@@ -3259,7 +3493,7 @@ impl GridLoomApp {
         has_sel: bool,
         anchor_merged: bool,
     ) {
-        use gridloom_core::edit::{CellFormat, ClearMode};
+        use gridloom_core::edit::CellFormat;
         // Clipboard group: icons, not words - the meanings are universal
         // and the strip stays thin. Undo/Redo live in the toolbar only.
         ribbon_group(ui, "Clipboard", |ui| {
@@ -3272,33 +3506,6 @@ impl GridLoomApp {
             if ribbon_icon_button(ui, Glyph::Paste, false, "Paste").clicked() {
                 self.ribbon_paste_mode(PasteSpecial::All);
             }
-            // The less-common paste/clear modes collapse into one picker.
-            ui.menu_button(egui::RichText::new("More").size(10.5), |ui| {
-                if ui.button("Paste values").clicked() {
-                    ui.close();
-                    self.ribbon_paste_mode(PasteSpecial::Values);
-                }
-                if ui.button("Paste formats").clicked() {
-                    ui.close();
-                    self.ribbon_paste_mode(PasteSpecial::Formats);
-                }
-                if ui.button("Paste transposed").clicked() {
-                    ui.close();
-                    self.ribbon_paste_mode(PasteSpecial::Transpose);
-                }
-                if ui.button("Clear contents (Delete)").clicked() {
-                    ui.close();
-                    self.ribbon_clear(ClearMode::Contents);
-                }
-                if ui.button("Clear formatting").clicked() {
-                    ui.close();
-                    self.ribbon_clear(ClearMode::Formats);
-                }
-                if ui.button("Clear all").clicked() {
-                    ui.close();
-                    self.ribbon_clear(ClearMode::All);
-                }
-            });
         });
         // Font group: two equal-height pickers, then the toggle glyphs.
         ribbon_group(ui, "Font", |ui| {
@@ -3379,51 +3586,77 @@ impl GridLoomApp {
                 }
             });
         });
-        // Fill and font color groups.
-        ribbon_group(ui, "Fill", |ui| {
+        // Color group: one selector each for fill and text; the popup lists
+        // the colors most recently used on this worksheet, falling back to
+        // the palette until recents exist. Two 30px selectors replace two
+        // rows of swatch buttons.
+        ribbon_group(ui, "Color", |ui| {
             ui.add_enabled_ui(has_sel, |ui| {
-                if color_swatch(ui, None, anchor_fmt.fill.is_none(), "No fill")
+                let sheet_index = self
+                    .editor
+                    .as_ref()
+                    .map(|ed| ed.sheet.min(ed.grid.sheets.len().saturating_sub(1)))
+                    .unwrap_or(0);
+                let recent_fills = self
+                    .editor
+                    .as_ref()
+                    .map(|ed| EditorState::recent_on_sheet(&ed.recent_fills, sheet_index))
+                    .unwrap_or_default();
+                let recent_inks = self
+                    .editor
+                    .as_ref()
+                    .map(|ed| EditorState::recent_on_sheet(&ed.recent_inks, sheet_index))
+                    .unwrap_or_default();
+                let fill_resp = color_selector(
+                    ui,
+                    ColorSlot::Fill,
+                    anchor_fmt.fill.map(rgb_to_color),
+                    "Fill color — recent colors on this worksheet",
+                );
+                let mut picked: Option<Option<gridloom_core::edit::Rgb>> = None;
+                egui::Popup::menu(&fill_resp).show(|ui| {
+                    picked = color_popup(
+                        ui,
+                        ColorSlot::Fill,
+                        anchor_fmt.fill.is_none(),
+                        recent_fills.clone(),
+                    );
+                });
+                if let Some(p) = picked
                     && let Some(ed) = self.editor.as_mut()
                 {
                     ed.patch_selection_format(|f| CellFormat {
-                        fill: None,
+                        fill: p,
                         ..f.clone()
                     });
-                }
-                for rgb in FILL_PALETTE {
-                    if color_swatch(ui, Some(rgb), anchor_fmt.fill == Some(rgb), "Fill color")
-                        && let Some(ed) = self.editor.as_mut()
-                    {
-                        ed.patch_selection_format(|f| CellFormat {
-                            fill: Some(rgb),
-                            ..f.clone()
-                        });
+                    if let Some(rgb) = p {
+                        EditorState::remember_recent(&mut ed.recent_fills, ed.sheet, rgb);
                     }
                 }
-            });
-        });
-        ribbon_group(ui, "Font color", |ui| {
-            ui.add_enabled_ui(has_sel, |ui| {
-                if color_swatch(
+                let ink_resp = color_selector(
                     ui,
-                    None,
-                    anchor_fmt.color.is_none(),
-                    "Automatic (theme text)",
-                ) && let Some(ed) = self.editor.as_mut()
+                    ColorSlot::Ink,
+                    anchor_fmt.color.map(rgb_to_color),
+                    "Font color — recent colors on this worksheet",
+                );
+                let mut picked: Option<Option<gridloom_core::edit::Rgb>> = None;
+                egui::Popup::menu(&ink_resp).show(|ui| {
+                    picked = color_popup(
+                        ui,
+                        ColorSlot::Ink,
+                        anchor_fmt.color.is_none(),
+                        recent_inks.clone(),
+                    );
+                });
+                if let Some(p) = picked
+                    && let Some(ed) = self.editor.as_mut()
                 {
                     ed.patch_selection_format(|f| CellFormat {
-                        color: None,
+                        color: p,
                         ..f.clone()
                     });
-                }
-                for rgb in FONT_PALETTE {
-                    if color_swatch(ui, Some(rgb), anchor_fmt.color == Some(rgb), "Font color")
-                        && let Some(ed) = self.editor.as_mut()
-                    {
-                        ed.patch_selection_format(|f| CellFormat {
-                            color: Some(rgb),
-                            ..f.clone()
-                        });
+                    if let Some(rgb) = p {
+                        EditorState::remember_recent(&mut ed.recent_inks, ed.sheet, rgb);
                     }
                 }
             });
@@ -3584,27 +3817,32 @@ impl GridLoomApp {
     }
 
     fn draw_ribbon_insert(&mut self, ui: &mut egui::Ui, state: &EditorState) {
-        ribbon_group(ui, "Rows and columns", |ui| {
-            if ribbon_button(ui, "Insert rows above", false).clicked() {
-                self.ribbon_insert(true, false);
-            }
-            if ribbon_button(ui, "Insert columns left", false).clicked() {
-                self.ribbon_insert(false, false);
-            }
-            if ribbon_button(ui, "Delete rows", false).clicked() {
-                self.ribbon_insert(true, true);
-            }
-            if ribbon_button(ui, "Delete columns", false).clicked() {
-                self.ribbon_insert(false, true);
-            }
+        // Cells: the four word buttons fold into two menus that open on the
+        // action word, the way Excel groups insert and delete.
+        ribbon_group(ui, "Cells", |ui| {
+            ui.menu_button(egui::RichText::new("Insert").size(11.0), |ui| {
+                if ui.button("Rows above").clicked() {
+                    ui.close();
+                    self.ribbon_insert(true, false);
+                }
+                if ui.button("Columns left").clicked() {
+                    ui.close();
+                    self.ribbon_insert(false, false);
+                }
+            });
+            ui.menu_button(egui::RichText::new("Delete").size(11.0), |ui| {
+                if ui.button("Rows").clicked() {
+                    ui.close();
+                    self.ribbon_insert(true, true);
+                }
+                if ui.button("Columns").clicked() {
+                    ui.close();
+                    self.ribbon_insert(false, true);
+                }
+            });
         });
         ribbon_group(ui, "Sheet", |ui| {
-            if ribbon_button(ui, "Add sheet", false).clicked()
-                && let Some(ed) = self.editor.as_mut()
-            {
-                add_editor_sheet(ed);
-            }
-            if ribbon_button(ui, "Duplicate sheet", false).clicked()
+            if ribbon_button(ui, "Duplicate", false).clicked()
                 && let Some(ed) = self.editor.as_mut()
             {
                 let clone = ed.active_sheet().clone();
@@ -3623,24 +3861,30 @@ impl GridLoomApp {
                 ed.sheet = at;
                 ed.dirty = true;
             }
-            if ribbon_button(ui, "Move sheet left", false).clicked()
-                && let Some(ed) = self.editor.as_mut()
-                && ed.sheet > 0
-            {
-                ed.begin_mutation();
-                ed.grid.sheets.swap(ed.sheet, ed.sheet - 1);
-                ed.sheet -= 1;
-                ed.dirty = true;
-            }
-            if ribbon_button(ui, "Move sheet right", false).clicked()
-                && let Some(ed) = self.editor.as_mut()
-                && ed.sheet + 1 < ed.grid.sheets.len()
-            {
-                ed.begin_mutation();
-                ed.grid.sheets.swap(ed.sheet, ed.sheet + 1);
-                ed.sheet += 1;
-                ed.dirty = true;
-            }
+            ui.menu_button(egui::RichText::new("Move").size(11.0), |ui| {
+                if ui.button("Left").clicked() {
+                    ui.close();
+                    if let Some(ed) = self.editor.as_mut()
+                        && ed.sheet > 0
+                    {
+                        ed.begin_mutation();
+                        ed.grid.sheets.swap(ed.sheet, ed.sheet - 1);
+                        ed.sheet -= 1;
+                        ed.dirty = true;
+                    }
+                }
+                if ui.button("Right").clicked() {
+                    ui.close();
+                    if let Some(ed) = self.editor.as_mut()
+                        && ed.sheet + 1 < ed.grid.sheets.len()
+                    {
+                        ed.begin_mutation();
+                        ed.grid.sheets.swap(ed.sheet, ed.sheet + 1);
+                        ed.sheet += 1;
+                        ed.dirty = true;
+                    }
+                }
+            });
             let visible_count = state.grid.sheets.iter().filter(|s| !s.hidden).count();
             let active_hidden =
                 state.grid.sheets[state.sheet.min(state.grid.sheets.len() - 1)].hidden;
@@ -3679,38 +3923,42 @@ impl GridLoomApp {
                     self.push_toast(m, Tone::Error);
                 }
             }
-            if ribbon_button(ui, "Tab color: green", false).clicked()
-                && let Some(ed) = self.editor.as_mut()
-            {
-                ed.begin_mutation();
-                ed.active_sheet_mut().tab_color = Some((0x2E, 0x7D, 0x4F));
-                ed.dirty = true;
-            }
-            if ribbon_button(ui, "Tab color: none", false).clicked()
-                && let Some(ed) = self.editor.as_mut()
-            {
-                ed.begin_mutation();
-                ed.active_sheet_mut().tab_color = None;
-                ed.dirty = true;
-            }
-        });
-        ribbon_group(ui, "Function", |ui| {
-            for name in [
-                "SUM", "AVERAGE", "COUNT", "MAX", "MIN", "IF", "TODAY", "NOW",
-            ] {
-                if ribbon_button(ui, name, false).clicked()
-                    && let Some(ed) = self.editor.as_mut()
-                {
-                    ed.formula_buffer = if name == "TODAY" || name == "NOW" {
-                        format!("={name}()")
-                    } else if name == "IF" {
-                        "=IF(".to_string()
-                    } else {
-                        format!("={name}(")
-                    };
-                    ed.formula_focus = true;
+            ui.menu_button(egui::RichText::new("Tab color").size(11.0), |ui| {
+                if ui.button("Workbook green").clicked() {
+                    ui.close();
+                    if let Some(ed) = self.editor.as_mut() {
+                        ed.begin_mutation();
+                        ed.active_sheet_mut().tab_color = Some((0x2E, 0x7D, 0x4F));
+                        ed.dirty = true;
+                    }
                 }
-            }
+                if ui.button("None").clicked() {
+                    ui.close();
+                    if let Some(ed) = self.editor.as_mut() {
+                        ed.begin_mutation();
+                        ed.active_sheet_mut().tab_color = None;
+                        ed.dirty = true;
+                    }
+                }
+            });
+        });
+        // Functions: one fx menu with the catalog and signature hints. The
+        // formula bar suggests the same catalog while typing.
+        ribbon_group(ui, "Function", |ui| {
+            ui.menu_button(egui::RichText::new("fx").size(12.0).strong(), |ui| {
+                for (name, sig, _) in FORMULA_CATALOG {
+                    ui.horizontal(|ui| {
+                        if ui.button(*name).clicked() {
+                            ui.close();
+                            if let Some(ed) = self.editor.as_mut() {
+                                ed.formula_buffer = formula_insert_text(name);
+                                ed.formula_focus = true;
+                            }
+                        }
+                        ui.label(egui::RichText::new(*sig).size(10.0).color(TEXT_DIM));
+                    });
+                }
+            });
         });
     }
 
@@ -4224,6 +4472,76 @@ impl GridLoomApp {
                 if width < 4.0 {
                     continue;
                 }
+                // Right-click: the paste-special and clear modes, where
+                // Excel keeps them - the Clipboard group stays three icons.
+                response.context_menu(|ui| {
+                    // Excel switches the selection to the cell under the
+                    // right click when it is outside the current selection,
+                    // so the menu's actions hit that cell.
+                    if ui.input(|i| i.pointer.secondary_pressed())
+                        && let Some(editor) = self.editor.as_mut()
+                    {
+                        let inside = range_rect(editor.selected, editor.range_end)
+                            .is_some_and(|b| b.contains(&(r, c)));
+                        if !inside {
+                            editor.selected = Some((r, c));
+                            editor.range_end = None;
+                            editor.cell_edit = None;
+                            editor.formula_buffer = sheet.cell(r, c).edit_text();
+                        }
+                    }
+                    if ui.button("Insert row above").clicked() {
+                        ui.close();
+                        self.ribbon_insert(true, false);
+                    }
+                    if ui.button("Insert column left").clicked() {
+                        ui.close();
+                        self.ribbon_insert(false, false);
+                    }
+                    if ui.button("Delete rows").clicked() {
+                        ui.close();
+                        self.ribbon_insert(true, true);
+                    }
+                    if ui.button("Delete columns").clicked() {
+                        ui.close();
+                        self.ribbon_insert(false, true);
+                    }
+                    ui.separator();
+                    if ui.button("Merge cells").clicked() {
+                        ui.close();
+                        self.ribbon_merge(false);
+                    }
+                    if ui.button("Unmerge").clicked() {
+                        ui.close();
+                        self.ribbon_merge(true);
+                    }
+                    ui.separator();
+                    if ui.button("Paste values").clicked() {
+                        ui.close();
+                        self.ribbon_paste_mode(PasteSpecial::Values);
+                    }
+                    if ui.button("Paste formats").clicked() {
+                        ui.close();
+                        self.ribbon_paste_mode(PasteSpecial::Formats);
+                    }
+                    if ui.button("Paste transposed").clicked() {
+                        ui.close();
+                        self.ribbon_paste_mode(PasteSpecial::Transpose);
+                    }
+                    ui.separator();
+                    if ui.button("Clear contents").clicked() {
+                        ui.close();
+                        self.ribbon_clear(gridloom_core::edit::ClearMode::Contents);
+                    }
+                    if ui.button("Clear formatting").clicked() {
+                        ui.close();
+                        self.ribbon_clear(gridloom_core::edit::ClearMode::Formats);
+                    }
+                    if ui.button("Clear all").clicked() {
+                        ui.close();
+                        self.ribbon_clear(gridloom_core::edit::ClearMode::All);
+                    }
+                });
                 let merge = sheet.merge_at(r, c);
                 let covered = merge.is_some_and(|(r0, c0, _, _)| (r0, c0) != (r, c));
                 let (eff_r, eff_c) = merge.map_or((r, c), |(r0, c0, _, _)| (r0, c0));
@@ -4452,6 +4770,31 @@ impl GridLoomApp {
                     editor.cell_edit = None;
                     editor.formula_buffer = sheet.cell(eff_r, eff_c).edit_text();
                     editor.formula_focus = false;
+                }
+                // Pressing sets the anchor (like Excel, on press not
+                // release) and holding left click while sweeping extends
+                // the range; a swept release is a drag, not a click, so
+                // the range survives.
+                if let Some(editor) = self.editor.as_mut() {
+                    if response.drag_started() && editor.cell_edit.is_none() {
+                        editor.selected = Some((eff_r, eff_c));
+                        editor.range_end = None;
+                        editor.cell_edit = None;
+                        editor.formula_buffer = sheet.cell(eff_r, eff_c).edit_text();
+                        editor.formula_focus = false;
+                    } else if editor.selected.is_some()
+                        && editor.cell_edit.is_none()
+                        && ui.input(|i| {
+                            i.pointer.primary_down() && i.pointer.is_decidedly_dragging()
+                        })
+                        && ui.input(|i| {
+                            i.pointer
+                                .interact_pos()
+                                .is_some_and(|pos| response.rect.contains(pos))
+                        })
+                    {
+                        editor.range_end = Some((r, c));
+                    }
                 }
             }
             ui.painter().line_segment(
@@ -4726,7 +5069,8 @@ impl GridLoomApp {
         // notice stay outside it so neither can crowd the worksheet.
         ui.horizontal(|ui| {
         egui::ScrollArea::horizontal()
-            .auto_shrink([false, true])
+            .auto_shrink([true, true])
+            .max_width(ui.available_width() - 40.0)
             .id_salt("sheet-tabs")
             .show(ui, |ui| {
             for (index, sheet) in state.grid.sheets.iter().enumerate() {
@@ -4841,6 +5185,8 @@ impl GridLoomApp {
                         editor.selected = None;
                         editor.formula_buffer.clear();
                         editor.cell_edit = None;
+                        // Navigating away disarms a pending removal.
+                        editor.remove_sheet_confirm = None;
                     }
                 // Close mark inside the tab's right edge: arming turns it
                 // red, a second click within it removes the sheet.
@@ -4883,40 +5229,19 @@ impl GridLoomApp {
                                 editor.selected = None;
                                 editor.cell_edit = None;
                                 editor.dirty = true;
+                                // A stale arm would pre-arm the next sheet's close mark.
+                                editor.remove_sheet_confirm = None;
                             } else {
                                 editor.remove_sheet_confirm = Some(index);
                             }
                         }
                         continue;
                     }
-                } else if let Some(editor) = self.editor.as_mut() {
-                    editor.remove_sheet_confirm = None;
                 }
             }
         });
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            // Add-sheet sits outside the scroll so it is reachable no matter
-            // how many tabs the strip holds.
-            if button_icon(ui, "Add sheet", Btn::Quiet, Glyph::Plus, 0.0).clicked()
-                && let Some(editor) = self.editor.as_mut()
-            {
-                let mut n = editor.grid.sheets.len() + 1;
-                let mut name = format!("Sheet{n}");
-                let taken: Vec<String> =
-                    editor.grid.sheets.iter().map(|s| s.name.clone()).collect();
-                while taken.contains(&name) {
-                    n += 1;
-                    name = format!("Sheet{n}");
-                }
-                editor.begin_mutation();
-                editor.grid.sheets.push(egui_grid_sheet(&name));
-                editor.sheet = editor.grid.sheets.len() - 1;
-                editor.selected = None;
-                editor.cell_edit = None;
-                editor.dirty = true;
-            }
-        });
-        ui.add_space(10.0);
+        // Add-sheet sits right after the tabs: the scroll hugs its content
+        // and is capped at the row width, so the + never leaves the tabs.
         if button_icon(ui, "", Btn::Quiet, Glyph::Plus, 0.0)
             .on_hover_text("Add sheet")
             .clicked()
@@ -4950,6 +5275,9 @@ impl GridLoomApp {
         });
 
         // Formula bar: selected address + edit buffer.
+        // Set when a Tab just completed a formula suggestion (read below —
+        // it must outlive this closure to suppress the grid navigation).
+        let mut tab_accepted = false;
         ui.horizontal(|ui| {
             let address = state
                 .selected
@@ -5008,7 +5336,33 @@ impl GridLoomApp {
                         .hint_text("Select a cell, edit here, press Enter to apply"),
                 )
             };
-            let committed = buffer_response.lost_focus()
+            // Tab is read before the TextEdit: egui consumes it for focus
+            // traversal when the buffer has focus.
+            let tab_pressed = ui.input(|i| i.key_pressed(egui::Key::Tab));
+            // Suggestion state is needed BEFORE the commit check: egui
+            // finishes Tab focus traversal before this frame runs, so a Tab
+            // arrives as lost_focus and must accept the suggestion instead
+            // of committing the partial formula into the cell.
+            let buffer_engaged = buffer_response.has_focus() || buffer_response.lost_focus();
+            let partial = if buffer_engaged {
+                trailing_partial_function(&state.formula_buffer)
+            } else {
+                String::new()
+            };
+            let matches = if partial.is_empty() {
+                Vec::new()
+            } else {
+                formula_suggestions(&partial, 6)
+            };
+            let tab_accept = tab_pressed && buffer_engaged && !matches.is_empty();
+            if tab_accept
+                && let Some(editor) = self.editor.as_mut()
+            {
+                accept_formula_suggestion(&mut editor.formula_buffer, matches[0]);
+                editor.formula_focus = true;
+                tab_accepted = true;
+            }
+            let committed = (buffer_response.lost_focus() && !state.formula_focus && !tab_accept)
                 || (buffer_response.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)));
             if committed
                 && let (Some((r, c)), Some(editor)) = (state.selected, self.editor.as_mut())
@@ -5035,6 +5389,65 @@ impl GridLoomApp {
                     editor.formula_focus = false;
                 }
             }
+            // Formula suggestions: while the buffer is focused and holds a
+            // trailing partial function name, list the catalog matches;
+            // Tab accepts (handled above), a click accepts here.
+            if buffer_response.has_focus() && !matches.is_empty() {
+                let top = matches[0];
+                        let top_about = FORMULA_CATALOG
+                            .iter()
+                            .find(|(n, _, _)| *n == top)
+                            .map(|(_, _, a)| *a)
+                            .unwrap_or("");
+                        let mut accepted: Option<&'static str> = None;
+                        egui::Area::new(egui::Id::new("formula-suggestions"))
+                            .order(egui::Order::Foreground)
+                            .fixed_pos(egui::pos2(
+                                buffer_response.rect.left(),
+                                buffer_response.rect.bottom() + 4.0,
+                            ))
+                            .show(ui.ctx(), |ui| {
+                                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                                    ui.set_min_width(260.0);
+                                    for name in &matches {
+                                        let sig = FORMULA_CATALOG
+                                            .iter()
+                                            .find(|(n, _, _)| n == name)
+                                            .map(|(_, s, _)| *s)
+                                            .unwrap_or("");
+                                        ui.horizontal(|ui| {
+                                            if ui
+                                                .button(
+                                                    egui::RichText::new(*name)
+                                                        .size(11.0)
+                                                        .strong(),
+                                                )
+                                                .clicked()
+                                            {
+                                                accepted = Some(name);
+                                            }
+                                            ui.label(
+                                                egui::RichText::new(sig)
+                                                    .size(10.0)
+                                                    .color(TEXT_DIM),
+                                            );
+                                        });
+                                    }
+                                    ui.separator();
+                                    ui.label(
+                                        egui::RichText::new(top_about)
+                                            .size(10.0)
+                                            .color(TEXT_SOFT),
+                                    );
+                                });
+                            });
+                        if let Some(name) = accepted
+                            && let Some(editor) = self.editor.as_mut()
+                        {
+                            accept_formula_suggestion(&mut editor.formula_buffer, name);
+                            editor.formula_focus = true;
+                        }
+            }
         });
         ui.add_space(8.0);
 
@@ -5053,8 +5466,12 @@ impl GridLoomApp {
             editor.cell_edit_focus_pending = false;
         }
 
-        // Undo/redo while no text field holds focus.
-        let text_focus = ui.memory(|m| m.focused().is_some());
+        // Undo/redo while no text field holds focus. tab_accepted keeps the
+        // grid navigation out of the frame where a Tab just completed a
+        // formula suggestion — egui already moved focus by the time this
+        // runs, so the memory check alone would still see "no text field".
+        let text_focus =
+            ui.memory(|m| m.focused().is_some()) || std::mem::take(&mut tab_accepted);
         if !text_focus {
             let z_action = ui.input(|i| {
                 if i.modifiers.ctrl && i.key_pressed(egui::Key::Z) {
@@ -7216,6 +7633,8 @@ impl GridLoomApp {
                     replace_open: false,
                     replace_buffer: String::new(),
                     pending_save: false,
+                    recent_fills: Vec::new(),
+                    recent_inks: Vec::new(),
                 });
                 self.screen = Screen::Editor;
             }
@@ -7245,77 +7664,6 @@ impl GridLoomApp {
                 "Could not open {} with the default app: {}",
                 relative_path, message
             )),
-        }
-    }
-
-    fn draw_remove_sheet_modal(&mut self, ctx: &egui::Context) {
-        let Some(index) = self.editor.as_ref().and_then(|e| e.remove_sheet_confirm) else {
-            return;
-        };
-        let rows = self
-            .editor
-            .as_ref()
-            .and_then(|e| e.grid.sheets.get(index))
-            .map(|s| s.rows.len())
-            .unwrap_or(0);
-        let name = self
-            .editor
-            .as_ref()
-            .and_then(|e| e.grid.sheets.get(index))
-            .map(|s| s.name.clone())
-            .unwrap_or_default();
-        #[derive(PartialEq)]
-        enum Action {
-            None,
-            Cancel,
-            Remove,
-        }
-        let mut action = Action::None;
-        let response = egui::Modal::new(egui::Id::new("remove-sheet-modal"))
-            .backdrop_color(modal_scrim())
-            .show(ctx, |ui| {
-                ui.set_width(380.0);
-                ui.label(
-                    egui::RichText::new(format!("Remove sheet {}?", name))
-                        .strong()
-                        .size(13.0)
-                        .color(TEXT),
-                );
-                ui.add_space(4.0);
-                ui.label(
-                    egui::RichText::new(format!(
-                        "{} of data on this sheet are removed from the working copy. The source file is never touched, and nothing is final until you save a copy.",
-                        format_count_usize(rows)
-                    ))
-                    .size(11.0)
-                    .color(TEXT_DIM),
-                );
-                ui.add_space(10.0);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if button(ui, "Remove sheet", Btn::Primary).clicked() {
-                        action = Action::Remove;
-                    }
-                    ui.add_space(8.0);
-                    if button(ui, "Cancel", Btn::Secondary).clicked() {
-                        action = Action::Cancel;
-                    }
-                });
-            });
-        if action == Action::Remove
-            && let Some(editor) = self.editor.as_mut()
-        {
-            editor.remove_sheet_confirm = None;
-            editor.begin_mutation();
-            editor.grid.sheets.remove(index);
-            editor.sheet = index.saturating_sub(1);
-            editor.selected = None;
-            editor.cell_edit = None;
-            editor.dirty = true;
-        }
-        if (action != Action::None || response.should_close())
-            && let Some(editor) = self.editor.as_mut()
-        {
-            editor.remove_sheet_confirm = None;
         }
     }
 
@@ -8673,6 +9021,8 @@ mod editor_undo_tests {
             replace_open: false,
             replace_buffer: String::new(),
             pending_save: false,
+            recent_fills: Vec::new(),
+            recent_inks: Vec::new(),
         };
         state.begin_mutation();
         state.grid.sheets[0].ensure(0, 0);
@@ -8731,6 +9081,8 @@ mod editor_undo_tests {
             replace_open: false,
             replace_buffer: String::new(),
             pending_save: false,
+            recent_fills: Vec::new(),
+            recent_inks: Vec::new(),
         };
         state.undo();
         state.redo();
@@ -8789,6 +9141,8 @@ mod editor_grid_render_tests {
             replace_open: false,
             replace_buffer: String::new(),
             pending_save: false,
+            recent_fills: Vec::new(),
+            recent_inks: Vec::new(),
         }
     }
 
@@ -9107,5 +9461,600 @@ mod editor_grid_render_tests {
             !saw_black_on_dark,
             "a text section painted pure black (invisible on the dark grid)"
         );
+    }
+
+    /// Regression for the sheet tab strip: the add control is the "+" icon
+    /// hugging the tabs (no "Add sheet" words anywhere), the close mark arms
+    /// on the first click, removes on the second, and the arm never leaks
+    /// onto another sheet (stale confirm) — it clears on removal and when
+    /// navigating away.
+    #[test]
+    fn sheet_tab_strip_add_and_close_arm_behavior() {
+        let data_dir = std::env::temp_dir().join(format!("gl-tab-strip-{}", std::process::id()));
+        std::fs::create_dir_all(&data_dir).expect("temp data dir");
+        let state = gridloom_app::initialize_state(&data_dir);
+        let mut app = GridLoomApp::new(state, Arc::new(EventQueue::default()));
+        let mut grid = fixture_grid();
+        grid.sheets.push(egui_grid_sheet("Extra A"));
+        grid.sheets.push(egui_grid_sheet("Extra B"));
+        app.editor = Some(editor_with(grid));
+        app.screen = Screen::Editor;
+
+        let ctx = egui::Context::default();
+        apply_fonts(&ctx);
+        apply_theme(&ctx);
+        let screen = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1195.0, 700.0));
+        let draw = |app: &mut GridLoomApp, ctx: &egui::Context| {
+            egui::TopBottomPanel::top("titlebar")
+                .exact_height(38.0)
+                .frame(egui::Frame::new().fill(TITLEBAR))
+                .show(ctx, |ui| app.draw_titlebar(ui));
+            egui::SidePanel::left("library")
+                .default_width(192.0)
+                .width_range(168.0..=280.0)
+                .frame(
+                    egui::Frame::new()
+                        .fill(RAIL)
+                        .stroke(stroke(1.0, STROKE))
+                        .inner_margin(egui::Margin::same(12)),
+                )
+                .show(ctx, |ui| app.draw_library(ui));
+            egui::CentralPanel::default()
+                .frame(
+                    egui::Frame::new()
+                        .fill(BG)
+                        .inner_margin(egui::Margin::symmetric(24, 20)),
+                )
+                .show(ctx, |ui| app.draw_editor(ui));
+        };
+        let press = |pos| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: Default::default(),
+        };
+        let release = |pos| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: Default::default(),
+        };
+        let run = |app: &mut GridLoomApp, events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                screen_rect: Some(screen),
+                events,
+                ..Default::default()
+            };
+            ctx.run(input, |ctx| draw(app, ctx))
+        };
+        // A click the way egui registers one: hover, press, release.
+        let click = |app: &mut GridLoomApp, pos: egui::Pos2| {
+            let _ = run(app, vec![egui::Event::PointerMoved(pos)]);
+            let _ = run(app, vec![press(pos)]);
+            run(app, vec![release(pos)]);
+        };
+        let texts = |out: &egui::FullOutput| -> Vec<(String, egui::Rect)> {
+            out.shapes
+                .iter()
+                .filter_map(|c| match &c.shape {
+                    // galley.rect is galley-local; the shape's pos anchors it
+                    // on screen.
+                    egui::Shape::Text(t) => Some((
+                        t.galley.job.text.clone(),
+                        t.galley.rect.translate(t.pos.to_vec2()),
+                    )),
+                    _ => None,
+                })
+                .collect()
+        };
+
+        let _ = run(&mut app, vec![]);
+        let out = run(&mut app, vec![]);
+        let all = texts(&out);
+        assert!(
+            !all.iter().any(|(t, _)| t.contains("Add sheet")),
+            "the words 'Add sheet' are painted somewhere: the icon-only add control regressed"
+        );
+
+        // The + button hugs the tabs: a click just right of the last tab's
+        // text adds a sheet. If the button drifted away, this misses.
+        let (_, extra_b) = all
+            .iter()
+            .find(|(t, _)| t == "Extra B")
+            .expect("tab text 'Extra B' painted");
+        let strip_cy = (extra_b.top() + extra_b.bottom()) * 0.5;
+        let sheets_before = app.editor.as_ref().unwrap().grid.sheets.len();
+        let plus = egui::pos2(extra_b.right() + 30.0, strip_cy);
+        click(&mut app, plus);
+        let new_name = {
+            let ed = app.editor.as_ref().unwrap();
+            assert_eq!(
+                ed.grid.sheets.len(),
+                sheets_before + 1,
+                "clicking right of the last tab must add a sheet"
+            );
+            assert_eq!(ed.sheet, sheets_before, "the new sheet becomes active");
+            ed.grid.sheets.last().unwrap().name.clone()
+        };
+
+        // First close-mark click arms; nothing is removed yet, and the mark
+        // paints the danger fill.
+        let out3 = run(&mut app, vec![]);
+        let all3 = texts(&out3);
+        let (_, sel_tab) = all3
+            .iter()
+            .find(|(t, _)| *t == new_name)
+            .expect("selected tab text painted");
+        let x_center = egui::pos2(sel_tab.right() + 18.0, (sel_tab.top() + sel_tab.bottom()) * 0.5);
+        click(&mut app, x_center);
+        {
+            let ed = app.editor.as_ref().unwrap();
+            assert_eq!(
+                ed.remove_sheet_confirm,
+                Some(ed.sheet),
+                "first close-mark click must arm the removal"
+            );
+            assert_eq!(
+                ed.grid.sheets.len(),
+                sheets_before + 1,
+                "an armed close mark must not remove yet"
+            );
+        }
+        let out4 = run(&mut app, vec![]);
+        assert!(
+            out4.shapes.iter().any(|c| matches!(&c.shape,
+                egui::Shape::Rect(r) if r.fill == DANGER_BG && r.rect.contains(x_center))),
+            "the armed close mark must paint the danger fill"
+        );
+
+        // Second click removes; the arm is cleared so the next sheet's close
+        // mark can never come up pre-armed (the stale-confirm bug).
+        click(&mut app, x_center);
+        {
+            let ed = app.editor.as_ref().unwrap();
+            assert_eq!(
+                ed.grid.sheets.len(),
+                sheets_before,
+                "second close-mark click removes the sheet"
+            );
+            assert!(
+                ed.remove_sheet_confirm.is_none(),
+                "removal must clear the arm"
+            );
+        }
+
+        // Arming then navigating to another tab disarms.
+        let out5 = run(&mut app, vec![]);
+        let all5 = texts(&out5);
+        let (_, sel5) = all5
+            .iter()
+            .find(|(t, _)| *t == "Extra B")
+            .expect("Extra B selected after removal");
+        let x5 = egui::pos2(sel5.right() + 18.0, (sel5.top() + sel5.bottom()) * 0.5);
+        click(&mut app, x5);
+        assert!(
+            app.editor.as_ref().unwrap().remove_sheet_confirm.is_some(),
+            "arm Extra B's close mark"
+        );
+        let (_, other) = all5
+            .iter()
+            .find(|(t, _)| *t == "Extra A")
+            .expect("Extra A tab text");
+        let other_pos = egui::pos2(other.center().x, (other.top() + other.bottom()) * 0.5);
+        click(&mut app, other_pos);
+        assert!(
+            app.editor.as_ref().unwrap().remove_sheet_confirm.is_none(),
+            "switching tabs must disarm the pending removal"
+        );
+        let _ = std::fs::remove_dir_all(&data_dir);
+    }
+
+    /// Regression: the compact ribbon. Group captions must share one
+    /// baseline (fixed row height), adjacent groups must sit next to each
+    /// other (the caption used to take `available_width` and blank out the
+    /// strip), and the Color selector's popup falls back to the palette and
+    /// then lists the worksheet's recent colors.
+    #[test]
+    fn ribbon_is_compact_and_color_popup_tracks_worksheet_recents() {
+        let data_dir = std::env::temp_dir().join(format!("gl-ribbon-{}", std::process::id()));
+        std::fs::create_dir_all(&data_dir).expect("temp data dir");
+        let state = gridloom_app::initialize_state(&data_dir);
+        let mut app = GridLoomApp::new(state, Arc::new(EventQueue::default()));
+        app.editor = Some(editor_with(fixture_grid()));
+        app.screen = Screen::Editor;
+
+        let ctx = egui::Context::default();
+        apply_fonts(&ctx);
+        apply_theme(&ctx);
+        let screen = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1195.0, 700.0));
+        let draw = |app: &mut GridLoomApp, ctx: &egui::Context| {
+            egui::TopBottomPanel::top("titlebar")
+                .exact_height(38.0)
+                .frame(egui::Frame::new().fill(TITLEBAR))
+                .show(ctx, |ui| app.draw_titlebar(ui));
+            egui::SidePanel::left("library")
+                .default_width(192.0)
+                .width_range(168.0..=280.0)
+                .frame(
+                    egui::Frame::new()
+                        .fill(RAIL)
+                        .stroke(stroke(1.0, STROKE))
+                        .inner_margin(egui::Margin::same(12)),
+                )
+                .show(ctx, |ui| app.draw_library(ui));
+            egui::CentralPanel::default()
+                .frame(
+                    egui::Frame::new()
+                        .fill(BG)
+                        .inner_margin(egui::Margin::symmetric(24, 20)),
+                )
+                .show(ctx, |ui| app.draw_editor(ui));
+        };
+        let press = |pos| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: Default::default(),
+        };
+        let release = |pos| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: Default::default(),
+        };
+        // Advance the clock slightly per frame: popups fade in over
+        // style.animation_time measured against input time, which stays at
+        // zero in a fixed harness — every popup would render at opacity 0.
+        // The step stays under egui's max_click_duration so synthetic
+        // press+release pairs still count as clicks.
+        let frame_time = std::cell::Cell::new(0.0f64);
+        let run = |app: &mut GridLoomApp, events: Vec<egui::Event>| {
+            let t = frame_time.get() + 0.02;
+            frame_time.set(t);
+            let input = egui::RawInput {
+                screen_rect: Some(screen),
+                time: Some(t),
+                events,
+                ..Default::default()
+            };
+            ctx.run(input, |ctx| draw(app, ctx))
+        };
+        // Settle a just-opened popup: past the sizing pass and far enough
+        // through the fade-in that its shapes paint at full opacity.
+        let settle = |app: &mut GridLoomApp| {
+            let mut out = None;
+            for _ in 0..10 {
+                out = Some(run(app, vec![]));
+            }
+            out.expect("settle frames")
+        };
+        let texts = |out: &egui::FullOutput| -> Vec<(String, egui::Rect)> {
+            out.shapes
+                .iter()
+                .filter_map(|c| match &c.shape {
+                    egui::Shape::Text(t) => Some((
+                        t.galley.job.text.clone(),
+                        t.galley.rect.translate(t.pos.to_vec2()),
+                    )),
+                    _ => None,
+                })
+                .collect()
+        };
+        let click = |app: &mut GridLoomApp, pos: egui::Pos2| {
+            let _ = run(app, vec![egui::Event::PointerMoved(pos)]);
+            let _ = run(app, vec![press(pos)]);
+            run(app, vec![release(pos)])
+        };
+
+        let _ = run(&mut app, vec![]);
+        let out = run(&mut app, vec![]);
+        let all = texts(&out);
+
+        // 1. Home-tab group captions exist and sit on ONE baseline.
+        let captions = ["Clipboard", "Font", "Color", "Alignment", "Number", "Editing"];
+        let baseline: Vec<f32> = captions
+            .iter()
+            .filter_map(|c| {
+                all.iter()
+                    .find(|(t, _)| t == c)
+                    .map(|(_, r)| (r.top() + r.bottom()) * 0.5)
+            })
+            .collect();
+        assert_eq!(
+            baseline.len(),
+            captions.len(),
+            "every Home caption must be painted, found {baseline:?} for {captions:?}"
+        );
+        for y in &baseline[1..] {
+            assert!(
+                (y - baseline[0]).abs() < 0.5,
+                "group captions must share one baseline, got {baseline:?}"
+            );
+        }
+
+        // 2. The strip stays compact: with the library rail the six Home
+        // groups span ~1250px (they scroll at narrow widths, as Excel's
+        // do). The old layout stretched every caption to available_width
+        // (~300px of blank per group), nearly doubling that span.
+        let first = all
+            .iter()
+            .find(|(t, _)| t == captions[0])
+            .map(|(_, r)| *r)
+            .unwrap();
+        let last = all
+            .iter()
+            .find(|(t, _)| t == captions[captions.len() - 1])
+            .map(|(_, r)| *r)
+            .unwrap();
+        let span = last.right() - first.left();
+        assert!(
+            span < 1400.0,
+            "Home groups span {span:.0}px — a caption took available_width again"
+        );
+
+        // 3. The fill selector popup opens on the palette (no recents yet).
+        let (_, color_caption) = all
+            .iter()
+            .find(|(t, _)| *t == "Color")
+            .expect("Color group caption painted");
+        // The two selectors sit inside the Color group under the caption.
+        let sel_y = color_caption.top() - 20.0;
+        let fill_sel = egui::pos2(color_caption.left() - 22.0, sel_y);
+        let _ = click(&mut app, fill_sel);
+        let out_open = settle(&mut app);
+        let open_texts = texts(&out_open);
+        assert!(
+            open_texts.iter().any(|(t, _)| t == "Palette"),
+            "the fill selector popup must open showing the palette fallback"
+        );
+        // The first palette swatch: find the popup's swatch rect by its fill.
+        let first = FILL_PALETTE[0];
+        let first_color = rgb_to_color(first);
+        let swatch = out_open.shapes.iter().find_map(|c| match &c.shape {
+            egui::Shape::Rect(r) if r.fill == first_color && r.rect.width() < 24.0 => Some(r.rect),
+            _ => None,
+        });
+        let Some(swatch) = swatch else {
+            panic!("the popup's first palette swatch must be painted");
+        };
+        click(&mut app, swatch.center());
+        {
+            let ed = app.editor.as_ref().unwrap();
+            assert_eq!(
+                ed.recent_fills,
+                vec![(ed.sheet, first)],
+                "applying a color must record it as recent on this worksheet"
+            );
+            let (r, c) = ed.selected.expect("selection present");
+            assert_eq!(
+                ed.grid.sheets[ed.sheet].format_at(r, c).fill,
+                Some(first),
+                "the pick must apply to the selection"
+            );
+        }
+        // Reopen: the popup now lists worksheet recents instead of the palette.
+        let again_texts = {
+            let _ = run(&mut app, vec![]);
+            let all2 = texts(&run(&mut app, vec![]));
+            let (_, cap) = all2
+                .iter()
+                .find(|(t, _)| *t == "Color")
+                .expect("Color caption");
+            let _ = click(&mut app, egui::pos2(cap.left() - 22.0, cap.top() - 20.0));
+            texts(&settle(&mut app))
+        };
+        assert!(
+            again_texts
+                .iter()
+                .any(|(t, _)| t == "Recent on this worksheet"),
+            "the popup must list the worksheet's recent colors once they exist"
+        );
+
+        // 4. Recency is per worksheet: colors from another sheet don't show.
+        let other = (app.editor.as_ref().unwrap().sheet + 1) as usize;
+        let other_rgb = FILL_PALETTE[1];
+        EditorState::remember_recent(
+            &mut app.editor.as_mut().unwrap().recent_fills,
+            other,
+            other_rgb,
+        );
+        assert!(
+            !EditorState::recent_on_sheet(
+                &app.editor.as_ref().unwrap().recent_fills,
+                app.editor.as_ref().unwrap().sheet
+            )
+            .contains(&other_rgb),
+            "another worksheet's colors must not appear in this sheet's popup"
+        );
+        let _ = std::fs::remove_dir_all(&data_dir);
+    }
+
+    /// Regression: formula suggestions — "=SU" lists the catalog matches
+    /// under the bar, Tab accepts the top one, and the trailing-partial
+    /// helper only fires mid-formula.
+    #[test]
+    fn formula_bar_suggests_functions() {
+        assert_eq!(trailing_partial_function("=SU"), "SU");
+        assert_eq!(trailing_partial_function("=IF(A1,LE"), "LE");
+        assert_eq!(trailing_partial_function("=SUM(A1)"), "");
+        assert_eq!(trailing_partial_function("SUM(A1)"), "");
+        assert_eq!(trailing_partial_function(""), "");
+        assert_eq!(
+            formula_suggestions("SU", 6),
+            vec!["SUM", "SUMIF"],
+            "prefix matches, catalog order"
+        );
+        assert!(formula_suggestions("ZZZ", 6).is_empty());
+        let mut buffer = "=SU".to_string();
+        accept_formula_suggestion(&mut buffer, "SUM");
+        assert_eq!(buffer, "=SUM(");
+
+        let data_dir = std::env::temp_dir().join(format!("gl-fxsug-{}", std::process::id()));
+        std::fs::create_dir_all(&data_dir).expect("temp data dir");
+        let state = gridloom_app::initialize_state(&data_dir);
+        let mut app = GridLoomApp::new(state, Arc::new(EventQueue::default()));
+        let mut editor = editor_with(fixture_grid());
+        editor.formula_buffer = "=SU".to_string();
+        editor.formula_focus = true;
+        app.editor = Some(editor);
+        app.screen = Screen::Editor;
+
+        let ctx = egui::Context::default();
+        apply_fonts(&ctx);
+        apply_theme(&ctx);
+        let screen = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1195.0, 700.0));
+        let run = |app: &mut GridLoomApp, events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                screen_rect: Some(screen),
+                events,
+                ..Default::default()
+            };
+            ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.draw_editor(ui));
+            })
+        };
+        let texts = |out: &egui::FullOutput| -> Vec<(String, egui::Rect)> {
+            out.shapes
+                .iter()
+                .filter_map(|c| match &c.shape {
+                    egui::Shape::Text(t) => Some((
+                        t.galley.job.text.clone(),
+                        t.galley.rect.translate(t.pos.to_vec2()),
+                    )),
+                    _ => None,
+                })
+                .collect()
+        };
+
+        let _ = run(&mut app, vec![]);
+        let _ = run(&mut app, vec![]); // the Area's first frame is egui's invisible sizing pass
+        let out = run(&mut app, vec![]);
+        let all = texts(&out);
+        assert!(
+            all.iter().any(|(t, _)| t == "SUM"),
+            "typing =SU must list SUM in the suggestion popup"
+        );
+        assert!(
+            !all.iter().any(|(t, _)| t == "AVERAGE"),
+            "non-matching functions must not appear"
+        );
+        // Tab accepts the top match into the buffer.
+        let tab = egui::Event::Key {
+            key: egui::Key::Tab,
+            pressed: true,
+            repeat: false,
+            modifiers: Default::default(),
+            physical_key: None,
+        };
+        let _ = run(&mut app, vec![tab]);
+        let _ = run(&mut app, vec![]);
+        assert_eq!(
+            app.editor.as_ref().unwrap().formula_buffer,
+            "=SUM(",
+            "Tab must accept the top suggestion"
+        );
+        let _ = std::fs::remove_dir_all(&data_dir);
+    }
+
+    /// Regression: pressing a cell sets the anchor on press and sweeping
+    /// with the button held extends the range; merging that range keeps
+    /// every value, concatenated row-major into the anchor cell.
+    #[test]
+    fn drag_selects_a_range_and_merge_keeps_every_value() {
+        let data_dir = std::env::temp_dir().join(format!("gl-drag-{}", std::process::id()));
+        std::fs::create_dir_all(&data_dir).expect("temp data dir");
+        let state = gridloom_app::initialize_state(&data_dir);
+        let mut app = GridLoomApp::new(state, Arc::new(EventQueue::default()));
+        app.editor = Some(editor_with(fixture_grid()));
+        app.screen = Screen::Editor;
+
+        let ctx = egui::Context::default();
+        apply_fonts(&ctx);
+        apply_theme(&ctx);
+        let screen = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1195.0, 700.0));
+        let run = |app: &mut GridLoomApp, events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                screen_rect: Some(screen),
+                events,
+                ..Default::default()
+            };
+            ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.draw_editor(ui));
+            })
+        };
+        let texts = |out: &egui::FullOutput| -> Vec<(String, egui::Rect)> {
+            out.shapes
+                .iter()
+                .filter_map(|c| match &c.shape {
+                    egui::Shape::Text(t) => Some((
+                        t.galley.job.text.clone(),
+                        t.galley.rect.translate(t.pos.to_vec2()),
+                    )),
+                    _ => None,
+                })
+                .collect()
+        };
+        let press = |pos| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: Default::default(),
+        };
+        let release = |pos| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: Default::default(),
+        };
+
+        let _ = run(&mut app, vec![]);
+        let all = texts(&run(&mut app, vec![]));
+        let center = |label: &str| {
+            all.iter()
+                .find(|(t, _)| t == label)
+                .map(|(_, r)| r.center())
+                .unwrap_or_else(|| panic!("cell {label} not painted"))
+        };
+        let a1 = center("10");
+        let b2 = center("40");
+        // Press A1, sweep to B2 across frames, release.
+        let _ = run(&mut app, vec![egui::Event::PointerMoved(a1)]);
+        let _ = run(&mut app, vec![press(a1)]);
+        let mid = egui::pos2((a1.x + b2.x) * 0.5, (a1.y + b2.y) * 0.5);
+        let _ = run(&mut app, vec![egui::Event::PointerMoved(mid)]);
+        let _ = run(&mut app, vec![egui::Event::PointerMoved(b2)]);
+        {
+            let ed = app.editor.as_ref().unwrap();
+            assert_eq!(ed.selected, Some((0, 0)), "press sets the anchor");
+            assert_eq!(
+                ed.range_end,
+                Some((1, 1)),
+                "sweeping with the button held extends the range"
+            );
+        }
+        let _ = run(&mut app, vec![release(b2)]);
+        {
+            let ed = app.editor.as_ref().unwrap();
+            assert_eq!(
+                ed.range_end,
+                Some((1, 1)),
+                "a swept release is a drag, not a click, so the range survives"
+            );
+        }
+        app.ribbon_merge(false);
+        {
+            let ed = app.editor.as_ref().unwrap();
+            assert_eq!(ed.grid.sheets[ed.sheet].merges, vec![(0, 0, 1, 1)]);
+            assert_eq!(
+                ed.grid.sheets[ed.sheet].cell(0, 0),
+                &gridloom_core::edit::GridValue::Text("10 20 30 40".to_string()),
+                "merge keeps every value, row-major, in the anchor"
+            );
+            assert_eq!(
+                ed.grid.sheets[ed.sheet].cell(1, 1),
+                &gridloom_core::edit::GridValue::Empty
+            );
+        }
+        let _ = std::fs::remove_dir_all(&data_dir);
     }
 }

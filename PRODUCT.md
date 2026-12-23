@@ -1,27 +1,39 @@
 # GridLoom product context
 
-Written from the repository brief for the impeccable redesign pass. Facts below
-come from `README.md`, `SECURITY.md`, and the shipping code. Assumptions are
-marked and should be corrected by the owner.
+## Product goal
+
+GridLoom is an open-source, lightweight, safe desktop IDE for worksheets: a
+better alternative to Microsoft Excel and Google Sheets for everyday workbook
+work, with extra features on top. Everything runs locally and offline.
+Editing is the product's center: multi-sheet workbooks, formulas, formatting,
+and the spreadsheet workflow in one native window.
+
+The folder pipeline — structural scanning, findings, formula dependency
+mapping, coverage notes, and repair of damaged workbooks into copies — is one
+capability of the product, not its purpose. It answers the question "what is
+in this folder of workbooks, and what can be rescued?" and stays as a tool
+inside the editor.
 
 ## Who it is for
 
-One person who inherits a folder of business-critical Excel workbooks
-(`.xlsx` / `.xlsm`) and needs to know what is inside before repairing,
-migrating, or trusting them. Desktop app, used in focused sessions, often
-with several project folders kept side by side.
+Anyone who works with `.xlsx` / `.xlsm` files and wants a fast, safe editor
+that never phones home and never touches their source files. Includes people
+who inherit folders of business-critical workbooks and need to know what is
+inside before repairing, migrating, or trusting them.
 
 ## Job the interface must do
 
-1. Let the user keep and re-find multiple project folders quickly.
-2. Make the next action obvious from context (empty states teach, no tour).
-3. Run a read-only structural scan and show progress honestly.
-4. Present findings, workbook inventory, and formula dependencies as
-   inspectable evidence, with real counts only.
+1. Make editing fast: open a workbook, edit cells, formulas, and formatting,
+   and save copies without friction.
+2. Let the user keep and re-find multiple project folders quickly.
+3. Make the next action obvious from context (empty states teach, no tour).
+4. Run a read-only structural scan and present findings, workbook inventory,
+   and formula dependencies as inspectable evidence, with real counts only.
 
 ## Hard constraints
 
-- Read-only, local-only, no network, no execution of workbook content.
+- Local-only, no network, no execution of workbook content, no modification
+  of source files; edits save to copies.
 - No fake progress, invented counts, or safety verdicts. A missing finding
   is not proof of safety.
 - Every visible control works. No dead tabs, placeholders, or disabled
