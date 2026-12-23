@@ -1355,6 +1355,11 @@ type CalcPreviewCache = (
 struct GridLoomApp {
     /// Last header click for app-level double-click detection: (time, key).
     last_header_click: Option<(f64, u64)>,
+    /// Active fill-handle drag: the source selection bounds while the
+    /// handle is held.
+    fill_drag: Option<((usize, usize), (usize, usize))>,
+    /// The cell under the pointer during a fill drag.
+    fill_target: Option<(usize, usize)>,
     state: Arc<AppState>,
     events: Arc<EventQueue>,
     screen: Screen,
@@ -1419,6 +1424,8 @@ impl GridLoomApp {
             state: Arc::new(state),
             events,
             last_header_click: None,
+            fill_drag: None,
+            fill_target: None,
             screen: Screen::Workspace,
             section: Section::Overview,
             projects: Vec::new(),
@@ -3561,6 +3568,44 @@ fn formula_insert_text(name: &str) -> String {
 /// The trailing partial function name in a formula buffer — "SU" for
 /// "=SU", "LE" for "=IF(A1,LE"; empty when not mid-formula or when the
 /// tail has been closed (")") or contains separators.
+/// The cells a fill drag would write, plus the step direction: the
+/// extension from the selection's edge toward `target`, or `None` when
+/// the pointer is still inside the source.
+fn fill_extension(
+    src: ((usize, usize), (usize, usize)),
+    target: (usize, usize),
+) -> Option<((usize, usize, usize, usize), (i64, i64))> {
+    let ((r0, c0), (r1, c1)) = src;
+    let (tr, tc) = target;
+    if tr > r1 {
+        Some((
+            (
+                r1 + 1,
+                tr.min(gridloom_core::edit::MAX_GRID_ROWS - 1),
+                c0,
+                c1,
+            ),
+            (1, 0),
+        ))
+    } else if tc > c1 {
+        Some((
+            (
+                r0,
+                r1,
+                c1 + 1,
+                tc.min(gridloom_core::edit::MAX_GRID_COLS - 1),
+            ),
+            (0, 1),
+        ))
+    } else if tr < r0 {
+        Some(((tr.max(0), r0.saturating_sub(1), c0, c1), (-1, 0)))
+    } else if tc < c0 {
+        Some(((r0, r1, tc.max(0), c0.saturating_sub(1)), (0, -1)))
+    } else {
+        None
+    }
+}
+
 fn trailing_partial_function(buffer: &str) -> String {
     if !buffer.trim_start().starts_with('=') {
         return String::new();
@@ -4625,6 +4670,121 @@ impl GridLoomApp {
         });
     }
 
+    /// Excel's fill: write the source block's continuation into the
+    /// extension range. All-numeric sources (two or more) continue as a
+    /// linear series; everything else repeats cyclically, with formulas
+    /// shifted by relative references. Formats ride along.
+    fn apply_fill(&mut self, src: ((usize, usize), (usize, usize)), target: (usize, usize)) {
+        let Some(((er0, er1, ec0, ec1), (dr, dc))) = fill_extension(src, target) else {
+            return;
+        };
+        let ((r0, c0), (r1, c1)) = src;
+        let vertical = dr != 0;
+        let Some(ed) = self.editor.as_mut() else {
+            return;
+        };
+        ed.begin_mutation();
+        let sheet = ed.active_sheet_mut();
+        let stripe_len = if vertical { r1 - r0 + 1 } else { c1 - c0 + 1 } as i64;
+        for stripe in if vertical { ec0..=ec1 } else { er0..=er1 } {
+            let sources: Vec<gridloom_core::edit::GridValue> = if vertical {
+                (r0..=r1).map(|r| sheet.cell(r, stripe).clone()).collect()
+            } else {
+                (c0..=c1).map(|c| sheet.cell(stripe, c).clone()).collect()
+            };
+            let numeric_series = stripe_len >= 2
+                && sources.iter().all(|v| {
+                    matches!(
+                        v,
+                        gridloom_core::edit::GridValue::Number(_)
+                            | gridloom_core::edit::GridValue::Empty
+                    )
+                });
+            let step = if numeric_series {
+                let nums: Vec<f64> = sources
+                    .iter()
+                    .map(|v| match v {
+                        gridloom_core::edit::GridValue::Number(n) => *n,
+                        _ => 0.0,
+                    })
+                    .collect();
+                (nums[stripe_len as usize - 1] - nums[0]) / (stripe_len - 1) as f64
+            } else {
+                0.0
+            };
+            for cell in if vertical { er0..=er1 } else { ec0..=ec1 } {
+                let p = if vertical {
+                    cell as i64 - r0 as i64
+                } else {
+                    cell as i64 - c0 as i64
+                };
+                let (src_cell, value) = if numeric_series {
+                    let pos = p.rem_euclid(stripe_len) as usize;
+                    let n = match &sources[pos] {
+                        gridloom_core::edit::GridValue::Number(n) => *n,
+                        _ => 0.0,
+                    };
+                    let shifted = n + step * (p - pos as i64) as f64;
+                    let s_pos = if p >= 0 {
+                        (r0 as i64 + pos as i64) as usize
+                    } else {
+                        r1.saturating_sub(((-p - 1) as usize) % (stripe_len as usize))
+                    };
+                    let (sr, sc) = if vertical {
+                        (s_pos, stripe)
+                    } else {
+                        (stripe, s_pos)
+                    };
+                    (
+                        Some((sr, sc)),
+                        gridloom_core::edit::GridValue::Number(shifted),
+                    )
+                } else {
+                    let i = p.rem_euclid(stripe_len) as usize;
+                    let shift = p - i as i64;
+                    let s_pos = if vertical {
+                        ((r0 as i64 + i as i64) as usize, stripe)
+                    } else {
+                        (stripe, (c0 as i64 + i as i64) as usize)
+                    };
+                    let value = match &sources[i] {
+                        gridloom_core::edit::GridValue::Formula { src, .. } => {
+                            gridloom_core::edit::GridValue::Formula {
+                                src: gridloom_core::edit::adjust_formula_refs(
+                                    src,
+                                    if vertical { shift } else { 0 },
+                                    if vertical { 0 } else { shift },
+                                ),
+                                cached: None,
+                            }
+                        }
+                        other => other.clone(),
+                    };
+                    (Some(s_pos), value)
+                };
+                // In vertical fills `cell` walks rows and `stripe` is the
+                // column; horizontal fills swap the axes.
+                let (rr, cc) = if vertical {
+                    (cell, stripe)
+                } else {
+                    (stripe, cell)
+                };
+                sheet.ensure(rr, cc);
+                sheet.rows[rr][cc] = value;
+                let (sr, sc) = src_cell.unwrap_or((rr, cc));
+                match sheet.formats.get(&(sr, sc)) {
+                    Some(f) => {
+                        sheet.formats.insert((rr, cc), f.clone());
+                    }
+                    None => {
+                        sheet.formats.remove(&(rr, cc));
+                    }
+                }
+            }
+        }
+        ed.dirty = true;
+    }
+
     /// App-level double-click for headers: egui's own multi-click
     /// classification is not dependable under synthetic clocks (and the
     /// row headers live in a virtualized pass), so two clicks on the same
@@ -5324,6 +5484,15 @@ impl GridLoomApp {
                 let cap_top = p.offsets[r] == p.offsets[eff_r];
                 let cap_bottom = p.offsets[r + 1] == p.offsets[last_r + 1];
                 {
+                    // Fill preview: extension cells tint while dragging.
+                    if let Some(src) = self.fill_drag
+                        && let Some(((er0, er1, ec0, ec1), _)) =
+                            fill_extension(src, self.fill_target.unwrap_or(src.1))
+                        && (er0..=er1).contains(&r)
+                        && (ec0..=ec1).contains(&c)
+                    {
+                        painter.rect_filled(strip, 0, ACCENT_SOFT.gamma_multiply(0.35));
+                    }
                     painter.rect_filled(strip, 0, base_fill);
                     if p.show_gridlines && merge.is_none() {
                         painter.rect_stroke(
@@ -5394,6 +5563,47 @@ impl GridLoomApp {
                         }
                         if last_c >= c1 {
                             painter.line_segment([strip.right_top(), strip.right_bottom()], edge);
+                        }
+                    }
+                    // Excel's fill handle: a small square on the
+                    // selection's bottom-right corner. Press and drag to
+                    // copy or extend a series; the crosshair says so.
+                    if let Some(bounds) = range_rect(selected, p.range_end)
+                        && (r, c) == bounds.end()
+                    {
+                        let src_bounds = (bounds.start(), bounds.end());
+                        let (r1, c1) = bounds.end();
+                        let corner = strip.right_bottom();
+                        let handle = egui::Rect::from_min_size(
+                            corner - egui::vec2(6.0, 6.0),
+                            egui::vec2(6.0, 6.0),
+                        );
+                        let on_handle = ui
+                            .input(|i| i.pointer.interact_pos())
+                            .is_some_and(|pos| handle.expand(3.0).contains(pos));
+                        if on_handle {
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+                        }
+                        painter.rect_filled(
+                            handle,
+                            1,
+                            if on_handle || self.fill_drag.is_some() {
+                                ACCENT_INK
+                            } else {
+                                ACCENT_BORDER
+                            },
+                        );
+                        painter.rect_stroke(handle, 1, stroke(1.0, BG), egui::StrokeKind::Inside);
+                        // Arm on the press event itself: egui classifies
+                        // drag_started only after movement, by which time
+                        // the pointer has left the handle.
+                        if ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Primary))
+                            && on_handle
+                            && let Some(ed) = self.editor.as_mut()
+                        {
+                            ed.cell_edit = None;
+                            self.fill_drag = Some(src_bounds);
+                            self.fill_target = None;
                         }
                     }
                 }
@@ -5559,7 +5769,19 @@ impl GridLoomApp {
                 // the range; a swept release is a drag, not a click, so
                 // the range survives.
                 if let Some(editor) = self.editor.as_mut() {
-                    if response.drag_started_by(egui::PointerButton::Primary)
+                    if self.fill_drag.is_some() {
+                        // A fill drag is live: the pointer only moves the
+                        // fill target; the selection stays frozen.
+                        if ui.input(|i| i.pointer.primary_down())
+                            && ui.input(|i| {
+                                i.pointer
+                                    .interact_pos()
+                                    .is_some_and(|pos| response.rect.contains(pos))
+                            })
+                        {
+                            self.fill_target = Some((r, c));
+                        }
+                    } else if response.drag_started_by(egui::PointerButton::Primary)
                         && editor.cell_edit.is_none()
                     {
                         editor.select_cell(eff_r, eff_c);
@@ -6505,6 +6727,14 @@ impl GridLoomApp {
                 } else {
                     (height * zoom * scale).round().max(1.0) / scale
                 };
+        }
+        // Fill handle release: apply what the drag outlined.
+        if self.fill_drag.is_some() && ui.input(|i| i.pointer.any_released()) {
+            let drag = self.fill_drag.take();
+            let target = self.fill_target.take();
+            if let (Some(drag), Some(target)) = (drag, target) {
+                self.apply_fill(drag, target);
+            }
         }
         let calc = self.calc_preview(&state.grid, state.sheet);
         let row_params = EditorRowPaint {
@@ -10402,6 +10632,193 @@ mod editor_grid_render_tests {
             undo_before + 1,
             "one drag is one undo step"
         );
+    }
+
+    /// The fill handle: press the selection's bottom-right square, drag
+    /// past the edge, release — Excel's autofill. Numbers continue as a
+    /// linear series, a lone value copies, formulas shift references.
+    #[test]
+    fn fill_handle_extends_series_copies_and_shifts_formulas() {
+        let dir = std::env::temp_dir().join(format!("gl-fill-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp data dir");
+        let mut app = GridLoomApp::new(
+            gridloom_app::initialize_state(&dir),
+            Arc::new(EventQueue::default()),
+        );
+        app.editor = Some(editor_with(fixture_grid()));
+        {
+            let ed = app.editor.as_mut().unwrap();
+            let sheet = ed.active_sheet_mut();
+            sheet.rows[0][0] = gridloom_core::edit::GridValue::Number(1.0);
+            sheet.rows[1][0] = gridloom_core::edit::GridValue::Number(2.0);
+            sheet.rows[2][0] = gridloom_core::edit::GridValue::Formula {
+                src: "=\"x\"".into(),
+                cached: None,
+            };
+            ed.selected = Some((0, 0));
+            ed.range_end = Some((1, 0));
+        }
+        app.screen = Screen::Editor;
+        let ctx = egui::Context::default();
+        apply_fonts(&ctx);
+        apply_theme(&ctx);
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1195.0, 720.0));
+        let run = |app: &mut GridLoomApp, events: Vec<egui::Event>| {
+            ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| app.draw_editor(ui));
+                },
+            )
+        };
+        let press = |pos: egui::Pos2| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: Default::default(),
+        };
+        let release = |pos: egui::Pos2| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: Default::default(),
+        };
+        let _ = run(&mut app, vec![]);
+        let edges = |out: &egui::FullOutput| -> Vec<(f32, f32, f32)> {
+            out.shapes
+                .iter()
+                .filter_map(|c| match &c.shape {
+                    egui::Shape::LineSegment { points, stroke }
+                        if stroke.width >= 2.0
+                            && stroke.color == ACCENT_INK
+                            && (points[0].y - points[1].y).abs() < 0.5 =>
+                    {
+                        Some((
+                            points[0].y,
+                            points[0].x.min(points[1].x),
+                            points[0].x.max(points[1].x),
+                        ))
+                    }
+                    _ => None,
+                })
+                .collect()
+        };
+        let out = run(&mut app, vec![]);
+        // The selection box's bottom edge is its lowest horizontal stroke.
+        let (bottom_y, _left_x, right_x) = edges(&out)
+            .into_iter()
+            .max_by(|a, b| a.0.total_cmp(&b.0))
+            .expect("selection box bottom edge");
+        let handle = egui::pos2(right_x, bottom_y);
+        // Press the handle, sweep two rows down, release.
+        let _ = run(&mut app, vec![egui::Event::PointerMoved(handle)]);
+        let _ = run(&mut app, vec![press(handle)]);
+        let _ = run(
+            &mut app,
+            vec![egui::Event::PointerMoved(handle + egui::vec2(0.0, 30.0))],
+        );
+        let _ = run(
+            &mut app,
+            vec![egui::Event::PointerMoved(handle + egui::vec2(0.0, 60.0))],
+        );
+        let _ = run(&mut app, vec![release(handle + egui::vec2(0.0, 60.0))]);
+        let _ = run(&mut app, vec![]);
+        {
+            let ed = app.editor.as_ref().unwrap();
+            let sheet = ed.active_sheet();
+            assert_eq!(
+                sheet.cell(2, 0),
+                &gridloom_core::edit::GridValue::Number(3.0),
+                "1,2 filled down continues 3"
+            );
+            assert_eq!(
+                sheet.cell(3, 0),
+                &gridloom_core::edit::GridValue::Number(4.0)
+            );
+            assert_eq!(
+                ed.selected,
+                Some((0, 0)),
+                "a fill drag must not move the selection"
+            );
+        }
+        // Single-value copy across columns: select A1, drag the handle
+        // right through B and C.
+        app.editor.as_mut().unwrap().selected = Some((0, 0));
+        app.editor.as_mut().unwrap().range_end = Some((0, 0));
+        let out = run(&mut app, vec![]);
+        let (bottom_y, _l, right_x) = edges(&out)
+            .into_iter()
+            .max_by(|a, b| a.0.total_cmp(&b.0))
+            .expect("single-cell box bottom edge");
+        let handle = egui::pos2(right_x, bottom_y);
+        // Ride mid-cell, not on a row boundary: egui hit-tests boundary
+        // positions to the later widget.
+        let sweep_y = -10.0;
+        let _ = run(&mut app, vec![egui::Event::PointerMoved(handle)]);
+        let _ = run(&mut app, vec![press(handle)]);
+        let _ = run(
+            &mut app,
+            vec![egui::Event::PointerMoved(
+                handle + egui::vec2(38.0, sweep_y),
+            )],
+        );
+        let _ = run(
+            &mut app,
+            vec![egui::Event::PointerMoved(
+                handle + egui::vec2(115.0, sweep_y),
+            )],
+        );
+        let _ = run(&mut app, vec![release(handle + egui::vec2(115.0, sweep_y))]);
+        let _ = run(&mut app, vec![]);
+        {
+            let ed = app.editor.as_ref().unwrap();
+            let sheet = ed.active_sheet();
+            assert_eq!(
+                sheet.cell(0, 1),
+                &gridloom_core::edit::GridValue::Number(1.0),
+                "a lone value copies right"
+            );
+            assert_eq!(
+                sheet.cell(0, 2),
+                &gridloom_core::edit::GridValue::Number(1.0)
+            );
+        }
+        // Formula fill: A2 = "=A1+1" filled down one row becomes "=A2+1".
+        {
+            let ed = app.editor.as_mut().unwrap();
+            let sheet = ed.active_sheet_mut();
+            sheet.rows[1][0] = gridloom_core::edit::GridValue::Formula {
+                src: "=A1+1".into(),
+                cached: None,
+            };
+            ed.selected = Some((1, 0));
+            ed.range_end = Some((1, 0));
+        }
+        let out = run(&mut app, vec![]);
+        let (bottom_y, _l, right_x) = edges(&out)
+            .into_iter()
+            .max_by(|a, b| a.0.total_cmp(&b.0))
+            .expect("formula box bottom edge");
+        let handle = egui::pos2(right_x, bottom_y);
+        let _ = run(&mut app, vec![egui::Event::PointerMoved(handle)]);
+        let _ = run(&mut app, vec![press(handle)]);
+        let _ = run(
+            &mut app,
+            vec![egui::Event::PointerMoved(handle + egui::vec2(0.0, 30.0))],
+        );
+        let _ = run(&mut app, vec![release(handle + egui::vec2(0.0, 30.0))]);
+        let _ = run(&mut app, vec![]);
+        match app.editor.as_ref().unwrap().active_sheet().cell(2, 0) {
+            gridloom_core::edit::GridValue::Formula { src, .. } => {
+                assert_eq!(src, "=A2+1", "filled formulas shift relative refs");
+            }
+            other => panic!("expected a filled formula, got {other:?}"),
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Double-click is the Excel shortcut: on a column header's edge it

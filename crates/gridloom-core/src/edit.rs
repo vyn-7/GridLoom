@@ -827,6 +827,109 @@ pub fn render_num_code(code: &str, n: f64) -> Option<String> {
     Some(out)
 }
 
+/// Shift a formula's relative cell references by `(dr, dc)` rows and
+/// columns — what Excel does when a formula is filled into another cell.
+/// `$`-anchored parts stay fixed, quoted text is untouched, and tokens
+/// that merely look like references (function names such as `LOG10`)
+/// are left alone.
+pub fn adjust_formula_refs(src: &str, dr: i64, dc: i64) -> String {
+    if dr == 0 && dc == 0 {
+        return src.to_string();
+    }
+    let bytes = src.as_bytes();
+    let mut out = String::with_capacity(src.len());
+    let mut i = 0usize;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'"' => {
+                // Quoted literal: copy through the closing quote.
+                let end = src[i + 1..]
+                    .find('"')
+                    .map_or(bytes.len(), |e| i + 1 + e + 1);
+                out.push_str(&src[i..end]);
+                i = end;
+            }
+            b'$' | b'A'..=b'Z' | b'a'..=b'z' => {
+                // A reference? `$`? letters(1..=3) `$`? digits(1+), not a
+                // function call (no `(` right after the digits).
+                let start = i;
+                let mut j = i;
+                let col_dollar = bytes[j] == b'$';
+                if col_dollar {
+                    j += 1;
+                }
+                let letters_start = j;
+                while j < bytes.len() && bytes[j].is_ascii_alphabetic() && j - letters_start < 3 {
+                    j += 1;
+                }
+                let letters = &src[letters_start..j];
+                let row_dollar = bytes.get(j) == Some(&b'$');
+                if row_dollar {
+                    j += 1;
+                }
+                let digits_start = j;
+                while j < bytes.len() && bytes[j].is_ascii_digit() {
+                    j += 1;
+                }
+                let digits = &src[digits_start..j];
+                let looks_like_ref = !letters.is_empty()
+                    && !digits.is_empty()
+                    && letters.len() <= 3
+                    && bytes.get(j) != Some(&b'(')
+                    && (start == 0
+                        || !(bytes[start - 1].is_ascii_alphanumeric()
+                            || bytes[start - 1] == b'$'
+                            || bytes[start - 1] == b'_'));
+                if looks_like_ref {
+                    let mut col = column_index(letters);
+                    let mut row: i64 = digits.parse().unwrap_or(1);
+                    if !col_dollar {
+                        col = ((col as i64 - 1 + dc).max(0)) as usize + 1;
+                    }
+                    if !row_dollar {
+                        row = (row + dr).max(1);
+                    }
+                    out.push_str(&format!(
+                        "{}{}{}{}",
+                        if col_dollar { "$" } else { "" },
+                        column_letter_ref(col),
+                        if row_dollar { "$" } else { "" },
+                        row
+                    ));
+                    i = j;
+                } else {
+                    out.push_str(&src[start..start + 1]);
+                    i += 1;
+                }
+            }
+            _ => {
+                out.push(bytes[i] as char);
+                i += 1;
+            }
+        }
+    }
+    out
+}
+
+/// 1-based column index to letters (1 -> A, 27 -> AA).
+fn column_letter_ref(mut col: usize) -> String {
+    let mut out = Vec::new();
+    while col > 0 {
+        col -= 1;
+        out.push((b'A' + (col % 26) as u8) as char);
+        col /= 26;
+    }
+    out.into_iter().rev().collect()
+}
+
+/// Letters to 1-based column index (A -> 1, AA -> 27).
+fn column_index(letters: &str) -> usize {
+    letters
+        .to_ascii_uppercase()
+        .chars()
+        .fold(0usize, |acc, c| acc * 26 + (c as usize - 'A' as usize + 1))
+}
+
 /// Indian numbering: last three digits, then groups of two (1,23,45,678).
 fn indian_group(digits: &str) -> String {
     let (int, frac) = match digits.split_once('.') {
@@ -4022,6 +4125,34 @@ fn xml_escape(text: &str) -> String {
 #[cfg(test)]
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn adjusts_relative_references_on_fill() {
+        assert_eq!(adjust_formula_refs("=A1+1", 1, 0), "=A2+1");
+        assert_eq!(adjust_formula_refs("=A1+1", 3, 0), "=A4+1");
+        assert_eq!(adjust_formula_refs("=B2*C2", 0, 2), "=D2*E2");
+        assert_eq!(
+            adjust_formula_refs("=$A$1+B2", 1, 1),
+            "=$A$1+C3",
+            "anchors stay"
+        );
+        assert_eq!(
+            adjust_formula_refs("=\"A1\"&A1", 1, 0),
+            "=\"A1\"&A2",
+            "quoted text is not rewritten"
+        );
+        assert_eq!(
+            adjust_formula_refs("=LOG10(A1)", 1, 0),
+            "=LOG10(A2)",
+            "function names with digits stay, args shift"
+        );
+        assert_eq!(
+            adjust_formula_refs("=Z99", 0, 5),
+            "=AE99",
+            "columns roll over"
+        );
+        assert_eq!(adjust_formula_refs("=A1", -5, 0), "=A1", "row clamps at 1");
+    }
+
     #[test]
     fn renders_currency_and_global_number_codes() {
         assert_eq!(
