@@ -8,23 +8,17 @@
   <a href="LICENSE.md"><img alt="license" src="https://img.shields.io/badge/license-MIT-blue.svg"></a>
   <img alt="rust" src="https://img.shields.io/badge/Rust-1.95%2B-orange?logo=rust">
   <img alt="ui" src="https://img.shields.io/badge/UI-egui%200.33-blue">
-  <img alt="Build checked on Linux" src="https://img.shields.io/badge/build%20checked-Linux-informational">
+  <a href="https://github.com/vyn-7/GridLoom/actions/workflows/ci.yml"><img alt="Desktop CI" src="https://github.com/vyn-7/GridLoom/actions/workflows/ci.yml/badge.svg?branch=master"></a>
 </p>
 
 <p align="center">
-  <strong>An open-source, lightweight, safe desktop IDE for worksheets.</strong><br />
-  A local-first alternative to Microsoft Excel and Google Sheets for everyday
-  workbook editing, with folder inspection and repair on top.
+  <strong>Local-first spreadsheet editor and Excel workbook inspector for Linux, macOS and Windows.</strong><br />
+  <a href="#install">Install</a> · <a href="#features">Features</a> · <a href="CONTRIBUTING.md">Contribute</a> · <a href="SECURITY.md">Security</a>
 </p>
 
-<!-- TODO: add a screenshot of the workbook editor (a sheet open in the desktop app) -->
-
-GridLoom began as a CS50x final project and is now a standalone open-source application.
-
-## What it is
-
-GridLoom is a native Rust desktop app for editing spreadsheets on your own
-machine. It opens `.xlsx` and `.xlsm` files read-only, edits happen in memory,
+GridLoom is a native Rust desktop app built with egui. Edit spreadsheets,
+trace formula dependencies and scan folders for workbook issues offline.
+It opens `.xlsx` and `.xlsm` files read-only. Edits happen in memory,
 and saving writes a new `.xlsx` copy you choose — source files are never
 modified. It never runs macros or scripts and makes no network requests.
 Formulas are evaluated live by a sandboxed in-app evaluator (see below),
@@ -33,6 +27,24 @@ never as code and never touching the filesystem or network.
 The editor currently covers **A1:BL500** on each sheet. A saved copy of a
 larger workbook can omit cells outside that range. Keep the original for
 macros, drawings and other features that the copy writer does not preserve.
+
+## Install
+
+Choose your platform in [GitHub Releases](https://github.com/vyn-7/GridLoom/releases).
+If no release is available, sign in to GitHub, open a successful
+[CI run](https://github.com/vyn-7/GridLoom/actions/workflows/ci.yml) that
+includes installers, download your platform's artifact and unzip it.
+You can also [build from source](#build-and-run).
+
+| Desktop | Installer | Installation |
+| --- | --- | --- |
+| Windows x64 | `GridLoom-Windows-x64.exe` | Run setup, then open GridLoom from Start. |
+| macOS on Apple silicon | `GridLoom-macOS-arm64.dmg` | Open the disk image and drag GridLoom into Applications. |
+| Ubuntu 24.04 x86-64 and compatible Linux distributions | `GridLoom-Linux-amd64.deb` | Open with the system package installer or run `sudo apt install ./GridLoom-Linux-amd64.deb` in the download folder. |
+
+Development builds are unsigned on Windows and ad hoc signed without
+notarization on macOS. Your OS may warn or block launch. If a package is
+blocked, use the source build or wait for a trusted release.
 
 ## Features
 
@@ -114,42 +126,15 @@ macros, drawings and other features that the copy writer does not preserve.
 
 ## Build and run
 
-Use Rust 1.95 or newer with Cargo. The bundled SQLCipher and OpenSSL
-builds also need a target C compiler, Perl and Make (NMake on Windows).
-
-| Platform | Build and runtime status |
-|---|---|
-| Linux x86-64 | `cargo check -p gridloom-desktop` passes. Install GTK 3 development headers and `pkg-config` for native dialogs. |
-| Windows x86-64 | Native build and runtime unverified. Use the MSVC toolchain with Windows Perl. |
-| macOS Apple silicon | Native build and runtime unverified. Use the Xcode Command Line Tools and macOS SDK. |
-| Android arm64 | Requires the Android NDK. The app lacks an Activity backend and entry point. |
-| iOS arm64 | Requires Xcode with the iOS SDK. There is no iOS app bundle. |
-
-Neither mobile target has an installable app, native document pickers or
-integration with the device's private application storage.
+Install Rust 1.95 or newer and the [native build prerequisites](CONTRIBUTING.md#development-setup)
+for your operating system. From the repository root, run
 
 ```sh
-# Build the workspace
-cargo build --release --workspace
-
-# Launch the desktop application
-./target/release/gridloom-desktop
+cargo run --release --locked -p gridloom-desktop
 ```
 
-`gridloom-core` is the default workspace member, so headless tests and checks
-need no GUI headers:
-
-```sh
-cargo test -p gridloom-core -p gridloom-app
-cargo check -p gridloom-desktop
-```
-
-Synthetic workbooks for local testing live in `fixtures/`. Regenerate them
-byte-identically with:
-
-```sh
-python3 tools/generate_fixtures.py
-```
+See [Contributing](CONTRIBUTING.md) for tests, synthetic fixtures and packaging.
+GridLoom began as a CS50x final project. Its current targets are desktop systems.
 
 ## Architecture
 
