@@ -43,11 +43,13 @@ macros, drawings and other features that the copy writer does not preserve.
   IF, VLOOKUP, INDEX/MATCH, and more). The grid previews a bounded subset of
   formulas live, including text and logical results: arithmetic and
   comparisons, concatenation with `&`, SUM/AVERAGE/MIN/MAX/COUNT,
-  IF/IFERROR/AND/OR/NOT, INDEX/MATCH/VLOOKUP over bounded ranges, and
-  references to other sheets in the same workbook. Cycles and errors show
+  IF/IFERROR/AND/OR/NOT, INDEX/MATCH/VLOOKUP over bounded ranges, text
+  functions (LEN, LEFT, RIGHT, MID, CONCAT), math helpers (ROUND, ABS),
+  date serials (TODAY, NOW, UTC), and references to other sheets in the
+  same workbook. Cycles and errors show
   as `#CYCLE!`, `#DIV/0!`, `#VALUE!`, or `#N/A!`. Anything outside the
   subset (whole-column references, array formulas, external-workbook
-  links, text-formatting functions) keeps showing the file's cached
+  links, TEXT number-format codes, SUMIF/COUNTA) keeps showing the file's cached
   result. Saved copies keep formulas unchanged and carry a
   recalculate-on-load flag.
 - Type to replace a selected cell or press F2 to edit its current value.
