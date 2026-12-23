@@ -3573,6 +3573,41 @@ fn trailing_partial_function(buffer: &str) -> String {
     tail.to_string()
 }
 
+/// The innermost function whose parentheses are still open in `buffer`
+/// — the argument-guide target while typing.
+fn innermost_open_function(buffer: &str) -> Option<String> {
+    if !buffer.trim_start().starts_with('=') {
+        return None;
+    }
+    let bytes = buffer.as_bytes();
+    let mut depth = 0i32;
+    let mut last_open: Option<(usize, usize)> = None; // (name_start, paren_at)
+    for (i, b) in bytes.iter().enumerate() {
+        match b {
+            b'(' => {
+                depth += 1;
+                // Walk back over the function name.
+                let mut start = i;
+                while start > 0 && bytes[start - 1].is_ascii_alphanumeric() {
+                    start -= 1;
+                }
+                if start < i {
+                    last_open = Some((start, i));
+                }
+            }
+            b')' => {
+                depth -= 1;
+                if depth <= 0 {
+                    last_open = None;
+                    depth = 0;
+                }
+            }
+            _ => {}
+        }
+    }
+    last_open.map(|(start, paren)| buffer[start..paren].to_uppercase())
+}
+
 /// Catalog functions whose names start with the partial, best first.
 fn formula_suggestions(partial: &str, max: usize) -> Vec<&'static str> {
     let p = partial.to_ascii_uppercase();
@@ -4120,14 +4155,22 @@ impl GridLoomApp {
                         ..f.clone()
                     });
                 }
-                if ribbon_button(ui, "$", anchor_fmt.num_fmt == NumFmt::Currency).clicked()
-                    && let Some(ed) = self.editor.as_mut()
-                {
-                    ed.patch_selection_format(|f| CellFormat {
-                        num_fmt: NumFmt::Currency,
-                        ..f.clone()
-                    });
-                }
+                // Excel's $ button opens the currency list: one preset per
+                // country symbol, applied as a custom number format.
+                ui.menu_button("$", |ui| {
+                    for (label, code) in gridloom_core::edit::currency_presets() {
+                        if ui.button(*label).clicked()
+                            && let Some(ed) = self.editor.as_mut()
+                        {
+                            ui.close();
+                            ed.begin_mutation();
+                            ed.patch_selection_format(|f| CellFormat {
+                                num_fmt: NumFmt::Custom((*code).to_string()),
+                                ..f.clone()
+                            });
+                        }
+                    }
+                });
             });
         });
         // Editing group: pickers expand, icons where one mark says it all.
@@ -6114,12 +6157,16 @@ impl GridLoomApp {
             // Formula suggestions: while the buffer is focused and holds a
             // trailing partial function name, list the catalog matches;
             // Tab accepts (handled above), a click accepts here.
-            if buffer_response.has_focus() && !matches.is_empty() {
-                let top = matches[0];
-                let top_about = FORMULA_CATALOG
-                    .iter()
-                    .find(|(n, _, _)| *n == top)
-                    .map(|(_, _, a)| *a)
+            let open_fn = innermost_open_function(&state.formula_buffer);
+            if buffer_response.has_focus() && (!matches.is_empty() || open_fn.is_some()) {
+                let top_about = matches
+                    .first()
+                    .and_then(|top| {
+                        FORMULA_CATALOG
+                            .iter()
+                            .find(|(n, _, _)| n == top)
+                            .map(|(_, _, a)| *a)
+                    })
                     .unwrap_or("");
                 let mut accepted: Option<&'static str> = None;
                 egui::Area::new(egui::Id::new("formula-suggestions"))
@@ -6131,6 +6178,22 @@ impl GridLoomApp {
                     .show(ui.ctx(), |ui| {
                         egui::Frame::popup(ui.style()).show(ui, |ui| {
                             ui.set_min_width(260.0);
+                            // Argument guide: the function being typed,
+                            // with its full signature, stays pinned first.
+                            if let Some(open) = &open_fn
+                                && let Some((sig, about)) = FORMULA_CATALOG
+                                    .iter()
+                                    .find(|(n, _, _)| n == open)
+                                    .map(|(_, s, a)| (*s, *a))
+                            {
+                                ui.label(
+                                    egui::RichText::new(format!("{open}{sig}"))
+                                        .size(11.0)
+                                        .strong(),
+                                );
+                                ui.label(egui::RichText::new(about).size(10.0).color(TEXT_DIM));
+                                ui.separator();
+                            }
                             for name in &matches {
                                 let sig = FORMULA_CATALOG
                                     .iter()
@@ -11399,6 +11462,17 @@ mod editor_grid_render_tests {
     fn formula_bar_suggests_functions() {
         assert_eq!(trailing_partial_function("=SU"), "SU");
         assert_eq!(trailing_partial_function("=IF(A1,LE"), "LE");
+        assert_eq!(
+            innermost_open_function("=SUMIF(A1:A3,SUM(1,2"),
+            Some("SUM".into()),
+            "the innermost open function guides the argument hint"
+        );
+        assert_eq!(
+            innermost_open_function("=SUM(A1)"),
+            None,
+            "closed: no guide"
+        );
+        assert_eq!(innermost_open_function("=SUM("), Some("SUM".into()));
         assert_eq!(trailing_partial_function("=SUM(A1)"), "");
         assert_eq!(trailing_partial_function("SUM(A1)"), "");
         assert_eq!(trailing_partial_function(""), "");

@@ -729,18 +729,19 @@ pub fn format_value_text(value: &GridValue, fmt: &CellFormat) -> String {
     let Some(n) = number else {
         return value.value_text();
     };
-    match fmt.num_fmt {
-        NumFmt::General | NumFmt::Custom(_) => value.value_text(),
+    match &fmt.num_fmt {
+        NumFmt::General => value.value_text(),
+        NumFmt::Custom(code) => match render_num_code(code.as_str(), n) {
+            Some(text) => text,
+            None => value.value_text(),
+        },
         NumFmt::Number0 => format_fixed(n, 0, false),
         NumFmt::Number2 => format_fixed(n, 2, false),
         NumFmt::Thousands0 => format_fixed(n, 0, true),
         NumFmt::Thousands2 => format_fixed(n, 2, true),
         NumFmt::Percent0 => format_fixed(n * 100.0, 0, false) + "%",
         NumFmt::Percent2 => format_fixed(n * 100.0, 2, false) + "%",
-        NumFmt::Currency => {
-            let sign = if n < 0.0 { "-" } else { "" };
-            format!("{sign}${}", format_fixed(n.abs(), 2, true))
-        }
+        NumFmt::Currency => render_num_code("$#,##0.00", n).unwrap_or_else(|| value.value_text()),
         NumFmt::Date => match serial_to_ymd(n) {
             Some((y, m, d)) => format!("{y:04}-{m:02}-{d:02}"),
             None => value.value_text(),
@@ -751,6 +752,129 @@ pub fn format_value_text(value: &GridValue, fmt: &CellFormat) -> String {
         }
         NumFmt::Text => value.value_text(),
     }
+}
+
+/// Render `n` with an Excel-style number format code. Returns `None`
+/// when the code is not a supported numeric pattern (the caller then
+/// falls back to raw text). Supported: quoted literal runs (currency
+/// symbols), `0`/`#` digit sections with a decimal part, thousands
+/// grouping `#,##0`, percent scaling, and Indian grouping (`#,##,##0`).
+pub fn render_num_code(code: &str, n: f64) -> Option<String> {
+    let mut prefix = String::new();
+    let mut suffix = String::new();
+    let mut body = String::new();
+    let mut rest = code;
+    let mut percent = false;
+    loop {
+        if let Some(tail) = rest.strip_prefix('"') {
+            let end = tail.find('"')?;
+            let literal = &tail[..end];
+            if body.is_empty() {
+                prefix.push_str(literal);
+            } else {
+                suffix.push_str(literal);
+            }
+            rest = &tail[end + 1..];
+        } else if let Some(tail) = rest.strip_prefix('%') {
+            percent = true;
+            rest = tail;
+        } else if rest.is_empty() {
+            break;
+        } else {
+            // Digit-pattern section; any other character (spaces, letters,
+            // symbols) is a literal outside quotes.
+            let take = rest
+                .bytes()
+                .take_while(|b| matches!(b, b'0' | b'#' | b',' | b'.'))
+                .count();
+            if take == 0 {
+                let c = rest.chars().next().unwrap();
+                if body.is_empty() {
+                    prefix.push(c);
+                } else {
+                    suffix.push(c);
+                }
+                rest = &rest[c.len_utf8()..];
+            } else {
+                body.push_str(&rest[..take]);
+                rest = &rest[take..];
+            }
+        }
+    }
+    if body.is_empty() {
+        return None;
+    }
+    let (int_part, decimals) = if let Some((i, d)) = body.split_once('.') {
+        (i, d.chars().filter(|c| *c == '0').count())
+    } else {
+        (body.as_str(), 0)
+    };
+    let grouping = int_part.contains(',');
+    let indian = int_part.contains("#,##,");
+    let value = if percent { n * 100.0 } else { n };
+    let sign = if value < 0.0 { "-" } else { "" };
+    let digits = format_fixed(value.abs(), decimals, grouping && !indian);
+    let digits = if indian {
+        indian_group(&digits.replace(',', ""))
+    } else {
+        digits
+    };
+    let mut out = format!("{sign}{prefix}{digits}");
+    if percent {
+        out.push('%');
+    }
+    out.push_str(&suffix);
+    Some(out)
+}
+
+/// Indian numbering: last three digits, then groups of two (1,23,45,678).
+fn indian_group(digits: &str) -> String {
+    let (int, frac) = match digits.split_once('.') {
+        Some((i, f)) => (i, Some(f)),
+        None => (digits, None),
+    };
+    let n = int.len();
+    let mut out = String::new();
+    if n > 3 {
+        let head_len = (n - 3) % 2;
+        if head_len > 0 {
+            out.push_str(&int[..head_len]);
+            out.push(',');
+        }
+        let mut i = head_len;
+        while i < n - 3 {
+            out.push_str(&int[i..i + 2]);
+            out.push(',');
+            i += 2;
+        }
+        out.push_str(&int[n - 3..]);
+    } else {
+        out.push_str(int);
+    }
+    if let Some(f) = frac {
+        out.push('.');
+        out.push_str(f);
+    }
+    out
+}
+
+/// Currency presets for the format menu: (label, Excel-style code).
+pub fn currency_presets() -> &'static [(&'static str, &'static str)] {
+    &[
+        ("USD $", "\"$\"#,##0.00"),
+        ("EUR €", "\"€\"#,##0.00"),
+        ("EUR € (suffix)", "#,##0.00 \"€\""),
+        ("GBP £", "\"£\"#,##0.00"),
+        ("JPY ¥", "\"¥\"#,##0"),
+        ("CNY 元", "\"CN¥\"#,##0.00"),
+        ("INR ₹", "\"₹\"#,##,##0.00"),
+        ("KRW ₩", "\"₩\"#,##0"),
+        ("RUB ₽", "\"₽\"#,##0.00"),
+        ("BRL R$", "\"R$\"#,##0.00"),
+        ("CAD C$", "\"C$\"#,##0.00"),
+        ("AUD A$", "\"A$\"#,##0.00"),
+        ("CHF", "\"CHF\"#,##0.00"),
+    ]
 }
 
 /// One worksheet as a sparse-friendly row vector. Missing trailing cells
@@ -3896,7 +4020,40 @@ fn xml_escape(text: &str) -> String {
 }
 
 #[cfg(test)]
+#[cfg(test)]
 mod tests {
+    #[test]
+    fn renders_currency_and_global_number_codes() {
+        assert_eq!(
+            render_num_code("\"$\"#,##0.00", 1234.5),
+            Some("$1,234.50".into())
+        );
+        assert_eq!(
+            render_num_code("\"€\"#,##0.00", -12.5),
+            Some("-€12.50".into())
+        );
+        assert_eq!(
+            render_num_code("#,##0.00 \"€\"", 1234.5),
+            Some("1,234.50 €".into())
+        );
+        assert_eq!(
+            render_num_code("\"¥\"", 1500.0),
+            None,
+            "no digits: not numeric"
+        );
+        assert_eq!(
+            render_num_code("\"₹\"#,##,##0.00", 12345678.0),
+            Some("₹1,23,45,678.00".into())
+        );
+        assert_eq!(render_num_code("0.00%", 0.125), Some("12.50%".into()));
+        assert_eq!(
+            render_num_code("\"¥\"", 1500.0),
+            None,
+            "no digits: not numeric"
+        );
+        assert_eq!(render_num_code("\"¥\"#,##0", 1500.0), Some("¥1,500".into()));
+    }
+
     use super::*;
     use std::path::PathBuf;
 

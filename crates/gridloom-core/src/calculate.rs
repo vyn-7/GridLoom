@@ -517,6 +517,140 @@ impl Calculator<'_> {
             }
             "TODAY" if args.is_empty() => Ok(Val::Num(excel_serial(secs_now(), false))),
             "NOW" if args.is_empty() => Ok(Val::Num(excel_serial(secs_now(), true))),
+            "MOD" if args.len() == 2 => {
+                let a = self.number_arg(&args[0], sheet, depth + 1)?;
+                let b = self.number_arg(&args[1], sheet, depth + 1)?;
+                if b == 0.0 {
+                    return Err(Failure::DivisionByZero);
+                }
+                Ok(Val::Num(a - b * (a / b).floor()))
+            }
+            "INT" if args.len() == 1 => Ok(Val::Num(
+                self.number_arg(&args[0], sheet, depth + 1)?.floor(),
+            )),
+            "POWER" if args.len() == 2 => {
+                let base = self.number_arg(&args[0], sheet, depth + 1)?;
+                let exp = self.number_arg(&args[1], sheet, depth + 1)?;
+                finite(base.powf(exp)).map(Val::Num)
+            }
+            "SQRT" if args.len() == 1 => {
+                let x = self.number_arg(&args[0], sheet, depth + 1)?;
+                if x < 0.0 {
+                    return Err(Failure::Value);
+                }
+                Ok(Val::Num(x.sqrt()))
+            }
+            "ROUNDUP" | "ROUNDDOWN" if args.len() == 2 => {
+                let x = self.number_arg(&args[0], sheet, depth + 1)?;
+                let digits = self.number_arg(&args[1], sheet, depth + 1)?;
+                let factor = 10f64.powf(digits);
+                let scaled = x.abs() * factor;
+                let away = if name == "ROUNDUP" {
+                    scaled.ceil()
+                } else {
+                    scaled.floor()
+                };
+                Ok(Val::Num(x.signum() * away / factor))
+            }
+            "FLOOR" | "CEILING" if args.len() == 2 => {
+                let x = self.number_arg(&args[0], sheet, depth + 1)?;
+                let step = self.number_arg(&args[1], sheet, depth + 1)?;
+                if step == 0.0 {
+                    return Err(Failure::DivisionByZero);
+                }
+                let quotient = x / step;
+                let multiple = if name == "FLOOR" {
+                    quotient.floor()
+                } else {
+                    quotient.ceil()
+                };
+                finite(multiple * step).map(Val::Num)
+            }
+            "UPPER" | "LOWER" | "TRIM" | "PROPER" if args.len() == 1 => {
+                let text = self.text_arg(&args[0], sheet, depth + 1)?;
+                let out = match name {
+                    "UPPER" => text.to_uppercase(),
+                    "LOWER" => text.to_lowercase(),
+                    "TRIM" => text.split_whitespace().collect::<Vec<_>>().join(" "),
+                    _ => {
+                        // PROPER: capitalize each word's first letter,
+                        // lowercase the rest.
+                        let mut out = String::with_capacity(text.len());
+                        let mut at_word_start = true;
+                        for c in text.chars() {
+                            if c.is_alphanumeric() {
+                                if at_word_start {
+                                    out.extend(c.to_uppercase());
+                                    at_word_start = false;
+                                } else {
+                                    out.extend(c.to_lowercase());
+                                }
+                            } else {
+                                out.push(c);
+                                at_word_start = true;
+                            }
+                        }
+                        out
+                    }
+                };
+                Ok(Val::Text(out))
+            }
+            "COUNTBLANK" if args.len() == 1 => {
+                let (target, r0, c0, r1, c1) = self.range_arg(&args[0], sheet, depth + 1)?;
+                let mut count = 0usize;
+                for r in r0..=r1 {
+                    for c in c0..=c1 {
+                        self.spend(1, depth)?;
+                        if matches!(self.grid.sheets[target].cell(r, c), GridValue::Empty) {
+                            count += 1;
+                        }
+                    }
+                }
+                Ok(Val::Num(count as f64))
+            }
+            "SUMPRODUCT" if args.len() >= 2 => {
+                let (t0, a0, b0, a1, b1) = self.range_arg(&args[0], sheet, depth + 1)?;
+                let dims = (a1 - a0 + 1, b1 - b0 + 1);
+                let mut ranges = vec![(t0, a0, b0)];
+                for arg in &args[1..] {
+                    let (t, r0, c0, r1, c1) = self.range_arg(arg, sheet, depth + 1)?;
+                    if (r1 - r0 + 1, c1 - c0 + 1) != dims {
+                        return Err(Failure::Value);
+                    }
+                    ranges.push((t, r0, c0));
+                }
+                let mut sum = 0.0_f64;
+                for dr in 0..dims.0 {
+                    for dc in 0..dims.1 {
+                        self.spend(1, depth)?;
+                        let mut product = 1.0_f64;
+                        for (t, r0, c0) in &ranges {
+                            match self.cell(*t, (r0 + dr, c0 + dc), depth + 1)? {
+                                Val::Num(n) => product *= n,
+                                Val::Bool(b) => product *= if b { 1.0 } else { 0.0 },
+                                Val::Blank => product = 0.0,
+                                Val::Text(_) => return Err(Failure::Value),
+                            }
+                        }
+                        sum += product;
+                    }
+                }
+                finite(sum).map(Val::Num)
+            }
+            "TEXT" if args.len() == 2 => {
+                let value = self.eval(&args[0], sheet, depth + 1)?;
+                let code = self.text_arg(&args[1], sheet, depth + 1)?;
+                match &value {
+                    Val::Num(n) => match crate::edit::render_num_code(&code, *n) {
+                        Some(text) => Ok(Val::Text(text)),
+                        None => Err(Failure::Value),
+                    },
+                    Val::Blank => Ok(Val::Text(
+                        crate::edit::render_num_code(&code, 0.0).ok_or(Failure::Value)?,
+                    )),
+                    _ => Ok(Val::Text(self.val_display(&value))),
+                }
+            }
             "COUNTA" if !args.is_empty() => self.counta(args, sheet, depth),
             "COUNTIF" if args.len() == 2 => self.conditional("COUNTIF", args, sheet, depth),
             "SUMIF" if args.len() == 2 || args.len() == 3 => {
@@ -1015,6 +1149,73 @@ mod tests {
                 .collect(),
             truncated: false,
         }
+    }
+
+    #[test]
+    fn evaluates_math_text_and_format_functions() {
+        let grid = workbook(&[
+            &[
+                "-7.3",
+                "3",
+                "=MOD(A1,B1)",
+                "=INT(A1)",
+                "=POWER(B1,2)",
+                "=SQRT(B1)",
+                "=ROUNDUP(A1,0)",
+                "=ROUNDDOWN(A1,0)",
+                "=FLOOR(A1,B1)",
+                "=CEILING(A1,B1)",
+            ],
+            &[
+                "alice",
+                "bob",
+                "  a  b ",
+                "hello world",
+                "=UPPER(A2)",
+                "=LOWER(B2)",
+                "=TRIM(C2)",
+                "=PROPER(D2)",
+            ],
+            &[
+                "4",
+                "5",
+                "6",
+                "",
+                "",
+                "",
+                "=COUNTBLANK(E3:F3)",
+                "=SUMPRODUCT(A3:C3,A3:C3)",
+                "=TEXT(1234.5,\"$#,##0.00\")",
+                "",
+            ],
+        ]);
+        let r = preview(&grid, 0);
+        let num = |rc: (usize, usize)| match &r[&rc] {
+            Number(n) => *n,
+            other => panic!("numeric at {rc:?}, got {other:?}"),
+        };
+        assert!(
+            (num((0, 2)) - 1.7).abs() < 1e-9,
+            "MOD keeps the divisor's sign"
+        );
+        assert_eq!(num((0, 3)), -8.0, "INT floors toward -inf");
+        assert_eq!(num((0, 4)), 9.0);
+        assert!((num((0, 5)) - 3.0_f64.sqrt()).abs() < 1e-9);
+        assert_eq!(num((0, 6)), -8.0, "ROUNDUP away from zero");
+        assert_eq!(num((0, 7)), -7.0, "ROUNDDOWN toward zero");
+        assert_eq!(num((0, 8)), -9.0, "FLOOR steps down");
+        assert_eq!(num((0, 9)), -6.0, "CEILING steps up");
+        let txt = |rc: (usize, usize)| match &r[&rc] {
+            Text(t) => t.clone(),
+            other => panic!("text at {rc:?}, got {other:?}"),
+        };
+        assert_eq!(txt((1, 4)), "ALICE");
+        assert_eq!(txt((1, 5)), "bob");
+        assert_eq!(txt((1, 6)), "a b");
+        assert_eq!(txt((1, 7)), "Hello World");
+        assert_eq!(num((2, 6)), 2.0, "COUNTBLANK over two empty cells");
+        assert_eq!(num((2, 7)), 77.0, "SUMPRODUCT squares the row and sums");
+        assert_eq!(txt((2, 8)), "$1,234.50", "TEXT with a currency code");
     }
 
     #[test]
