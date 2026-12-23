@@ -616,32 +616,42 @@ fn validate_copy_destination(
     if !parent_canonical.is_dir() {
         return Err(invalid("The destination folder does not exist."));
     }
+    // The project folder can disappear or be redirected after source resolution.
+    let root = fs::canonicalize(project_root)
+        .ok()
+        .filter(|root| root.is_dir() && source.starts_with(root))
+        .ok_or_else(|| {
+            AppError::new(
+                "invalid_root",
+                "The project folder is no longer accessible.",
+            )
+        })?;
     let dest = parent_canonical.join(file_name);
-    let same_as_source = dest == source || fs::canonicalize(&dest).is_ok_and(|c| c == source);
-    if same_as_source {
+    // Only an absent directory entry is a new name. A dangling symlink
+    // also fails canonicalization, but replacing it would overwrite an entry.
+    let target = match fs::symlink_metadata(&dest) {
+        Ok(_) => Some(
+            fs::canonicalize(&dest)
+                .map_err(|_| invalid("The destination file cannot be resolved."))?,
+        ),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(_) => return Err(invalid("The destination file cannot be checked.")),
+    };
+    if dest == source || target.as_deref() == Some(source) {
         return Err(invalid(
             "Choose a different file. The original workbook is never overwritten.",
         ));
     }
-    if dest.exists() && !overwrite {
+    if dest.starts_with(&root) || target.as_ref().is_some_and(|path| path.starts_with(&root)) {
+        return Err(invalid(
+            "Choose a folder outside the project. The project folder is never written.",
+        ));
+    }
+    if target.is_some() && !overwrite {
         return Err(AppError::new(
             "destination_exists",
             "That file already exists. Choose a different name or confirm replacing it.",
         ));
-    }
-    // The project's source folder is read-only territory: a copy landing
-    // beside the sources would pollute future scans and edge toward
-    // modifying the corpus. Only the source file itself is compared above.
-    if let Ok(root) = fs::canonicalize(project_root) {
-        let inside_root = dest.starts_with(&root)
-            || fs::canonicalize(&dest)
-                .map(|c| c.starts_with(&root))
-                .unwrap_or(false);
-        if inside_root {
-            return Err(invalid(
-                "Choose a folder outside the project. The project folder is never written.",
-            ));
-        }
     }
     Ok(dest)
 }
@@ -822,6 +832,110 @@ mod tests {
 
     fn fixture_root() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures")
+    }
+
+    #[test]
+    fn copy_destination_requires_the_source_project_to_remain_accessible() {
+        let temp = TempDir::new("copy-root");
+        let root = temp.path.join("project");
+        let source = root.join("book.xlsx");
+        let destination = temp.path.join("copy.xlsx");
+        for overwrite in [false, true] {
+            let error = validate_copy_destination(&source, &root, &destination, overwrite)
+                .expect_err("a missing project cannot be checked for containment");
+            assert_eq!(error.code, "invalid_root");
+        }
+        fs::write(&root, b"not a directory").unwrap();
+        assert_eq!(
+            validate_copy_destination(&source, &root, &destination, true)
+                .unwrap_err()
+                .code,
+            "invalid_root"
+        );
+        assert!(!destination.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn copy_destination_checks_link_targets_and_canonical_parents() {
+        use std::os::unix::fs::symlink;
+        let temp = TempDir::new("copy-links");
+        let root = temp.path.join("project");
+        let external = temp.path.join("output");
+        fs::create_dir(&root).unwrap();
+        fs::create_dir(&external).unwrap();
+        let source = root.join("book.xlsx");
+        fs::write(&source, b"original").unwrap();
+        let source = fs::canonicalize(source).unwrap();
+        let alias = temp.path.join("alias");
+        symlink(&root, &alias).unwrap();
+        let linked = external.join("link.xlsx");
+        symlink(&source, &linked).unwrap();
+        let sibling = external.join("sibling.xlsx");
+        fs::write(root.join("other.xlsx"), b"other").unwrap();
+        symlink(root.join("other.xlsx"), &sibling).unwrap();
+        let dangling = external.join("dangling.xlsx");
+        symlink(root.join("missing.xlsx"), &dangling).unwrap();
+        for dest in [alias.join("new.xlsx"), linked, sibling, dangling] {
+            assert!(validate_copy_destination(&source, &root, &dest, true).is_err());
+        }
+        let output_alias = temp.path.join("output-alias");
+        symlink(&external, &output_alias).unwrap();
+        assert_eq!(
+            validate_copy_destination(&source, &root, &output_alias.join("new.xlsx"), false)
+                .unwrap(),
+            fs::canonicalize(&external).unwrap().join("new.xlsx")
+        );
+        assert_eq!(
+            validate_copy_destination(&source, &output_alias, &temp.path.join("new.xlsx"), false)
+                .unwrap_err()
+                .code,
+            "invalid_root"
+        );
+    }
+
+    #[test]
+    fn save_and_repair_write_only_outside_the_project() {
+        let temp = TempDir::new("copy");
+        let state = temp_state(&temp);
+        let root = temp.path.join("books");
+        fs::create_dir(&root).unwrap();
+        let source = root.join("simple.xlsx");
+        fs::copy(fixture_root().join("simple.xlsx"), &source).unwrap();
+        let original = fs::read(&source).unwrap();
+        let id = state
+            .create_project("Books", &root.to_string_lossy())
+            .unwrap()
+            .id;
+        let grid = state.open_workbook_grid(id, "simple.xlsx").unwrap();
+        for dest in [&source, &root.join("new.xlsx")] {
+            assert!(
+                state
+                    .save_workbook_copy(id, "simple.xlsx", &grid, dest, true)
+                    .is_err()
+            );
+            assert!(
+                state
+                    .repair_workbook_copy(id, "simple.xlsx", dest, true)
+                    .is_err()
+            );
+        }
+        let copy = temp.path.join("copy.xlsx");
+        state
+            .save_workbook_copy(id, "simple.xlsx", &grid, &copy, false)
+            .unwrap();
+        assert_eq!(
+            state
+                .repair_workbook_copy(id, "simple.xlsx", &copy, false)
+                .unwrap_err()
+                .code,
+            "destination_exists"
+        );
+        state
+            .repair_workbook_copy(id, "simple.xlsx", &copy, true)
+            .unwrap();
+        assert_eq!(fs::read(&source).unwrap(), original);
+        assert_eq!(fs::read_dir(root).unwrap().count(), 1);
     }
 
     #[test]

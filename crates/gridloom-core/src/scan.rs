@@ -133,6 +133,12 @@ pub fn scan_directory_with_progress(
 
     let files_seen = discovery.candidates.len();
     let mut files_completed = 0usize;
+    let cancelled = |files_completed| {
+        Ok(ScanOutcome::Cancelled(ScanCancellation {
+            files_seen,
+            files_completed,
+        }))
+    };
     on_progress(&ScanProgress {
         stage: ScanStage::InspectingWorkbooks,
         files_seen,
@@ -140,10 +146,7 @@ pub fn scan_directory_with_progress(
         current_relative_path: None,
     });
     if is_cancelled() {
-        return Ok(ScanOutcome::Cancelled(ScanCancellation {
-            files_seen,
-            files_completed,
-        }));
+        return cancelled(files_completed);
     }
 
     let mut findings: Vec<Finding> = discovery
@@ -156,10 +159,7 @@ pub fn scan_directory_with_progress(
     let mut files = Vec::with_capacity(discovery.candidates.len());
     for candidate in &discovery.candidates {
         if is_cancelled() {
-            return Ok(ScanOutcome::Cancelled(ScanCancellation {
-                files_seen,
-                files_completed,
-            }));
+            return cancelled(files_completed);
         }
         on_progress(&ScanProgress {
             stage: ScanStage::InspectingWorkbooks,
@@ -167,6 +167,9 @@ pub fn scan_directory_with_progress(
             files_completed,
             current_relative_path: Some(candidate.relative_path.clone()),
         });
+        if is_cancelled() {
+            return cancelled(files_completed);
+        }
         let record = scan_candidate(
             candidate,
             &limits.analysis,
@@ -183,10 +186,7 @@ pub fn scan_directory_with_progress(
         });
     }
     if is_cancelled() {
-        return Ok(ScanOutcome::Cancelled(ScanCancellation {
-            files_seen,
-            files_completed,
-        }));
+        return cancelled(files_completed);
     }
     on_progress(&ScanProgress {
         stage: ScanStage::FinalizingReport,
@@ -194,6 +194,9 @@ pub fn scan_directory_with_progress(
         files_completed,
         current_relative_path: None,
     });
+    if is_cancelled() {
+        return cancelled(files_completed);
+    }
     let (graph, graph_truncated) = graph_builder.finish();
 
     let mut coverage = base_coverage_notes();
@@ -217,7 +220,7 @@ pub fn scan_directory_with_progress(
         ));
     }
 
-    check_external_link_targets(&graph, &files, &mut findings);
+    check_external_link_targets(&graph, &discovery, &mut findings, &mut coverage);
 
     sort_findings(&mut findings);
 
@@ -276,6 +279,9 @@ pub fn scan_directory_with_progress(
         })
         .collect();
 
+    if is_cancelled() {
+        return cancelled(files_completed);
+    }
     Ok(ScanOutcome::Report(Box::new(ScanReport {
         schema_version: REPORT_SCHEMA_VERSION,
         analyzer_version: ANALYZER_VERSION.to_string(),
@@ -1146,68 +1152,55 @@ fn note(code: &str, message: impl Into<String>, count: Option<usize>) -> Coverag
     }
 }
 
-/// Flag named external-link targets that are absent from the scanned folder.
-///
-/// Runs once per scan over the finished graph: every `ExternalWorkbook` node
-/// with a filename-shaped label (e.g. `Budget2024.xlsx`) is compared,
-/// case-insensitively, against the basenames of the files that were actually
-/// scanned. Opaque relationship tokens (`[1]`) carry no filename and are
-/// skipped entirely. Absence is only ever confirmed *within the scanned set*.
+/// Compare named targets with the local inventory only. Opaque relationship
+/// tokens such as [1] contain no filename to match.
 fn check_external_link_targets(
     graph: &crate::domain::DependencyGraph,
-    files: &[FileRecord],
+    discovery: &Discovery,
     findings_out: &mut Vec<Finding>,
+    coverage: &mut Vec<CoverageNote>,
 ) {
     use crate::domain::GraphNodeKind;
+    use crate::graph::{NodeIdentity, parse_node_id};
     use std::collections::HashSet;
 
-    let scanned_basenames: HashSet<String> = files
+    let names: HashSet<_> = discovery
+        .candidates
         .iter()
-        .filter_map(|file| {
-            std::path::Path::new(&file.relative_path)
-                .file_name()
-                .map(|name| name.to_string_lossy().to_lowercase())
-        })
+        .map(|file| &file.relative_path)
+        .chain(discovery.unsupported.iter().map(|file| &file.relative_path))
+        .filter_map(|path| path.rsplit('/').next().map(str::to_lowercase))
         .collect();
 
-    let mut checked = 0usize;
-    let mut reported: HashSet<String> = HashSet::new();
+    let mut uncertain = 0;
     for node in &graph.nodes {
         if node.kind != GraphNodeKind::ExternalWorkbook {
             continue;
         }
         let label = node.label.trim();
-        if label.is_empty() || label.starts_with('[') {
-            continue; // opaque relationship token, no filename to check
-        }
-        if !label.contains('.') {
-            continue; // not filename-shaped; nothing reliable to compare
-        }
-        checked += 1;
-        let basename = std::path::Path::new(label)
-            .file_name()
-            .map(|name| name.to_string_lossy().to_lowercase())
-            .unwrap_or_default();
-        if basename.is_empty() || scanned_basenames.contains(&basename) {
+        if !label.contains('.') || names.contains(&label.to_lowercase()) {
             continue;
         }
-        if reported.insert(node.id.clone()) {
-            let referencing_file = graph
-                .edges
-                .iter()
-                .find(|edge| edge.target == node.id)
-                .map(|edge| edge.evidence.relative_path.clone())
-                .unwrap_or_default();
-            findings_out.push(crate::findings::link_target_missing(
-                &referencing_file,
+        if discovery.has_incomplete_inventory() {
+            uncertain += 1;
+            continue;
+        }
+        // Each external node already identifies its source workbook. Looking
+        // up the first incoming edge for every missing target is quadratic.
+        if let Some(NodeIdentity::ExternalWorkbook { workbook, .. }) = parse_node_id(&node.id) {
+            findings_out.push(findings::link_target_missing(
+                &workbook,
                 label,
                 vec![node.id.clone()],
             ));
         }
     }
-    if checked > 0 {
-        // Coverage note is added by the caller through findings; the check
-        // itself is silent when every target is present.
+    if uncertain > 0 {
+        coverage.push(note(
+            "LINK_TARGET_CHECK_INCOMPLETE",
+            format!("The folder inventory was incomplete. {uncertain} linked workbook name(s) could not be checked for absence."),
+            Some(uncertain),
+        ));
     }
 }
 

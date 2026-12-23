@@ -36,11 +36,19 @@ use crate::workbook::{CellAddress, SourceFormat, WorkbookError};
 pub const MAX_GRID_ROWS: usize = 500;
 /// Most columns materialized per sheet in the editor grid.
 pub const MAX_GRID_COLS: usize = 64;
+/// Upper bound for worksheet row heights, in points.
+pub const MAX_ROW_HEIGHT_POINTS: f32 = 409.0;
 /// Longest cell text kept in the grid; longer text is cut and flagged.
 pub const MAX_GRID_TEXT_CHARS: usize = 32_768;
 
-/// The cached result a workbook file stored for a formula cell. The app
-/// never recalculates; this is exactly what the file says the value was.
+fn valid_row_height(height: &f32) -> bool {
+    *height > 0.0 && *height <= MAX_ROW_HEIGHT_POINTS
+}
+
+/// The cached result a workbook file stored for a formula cell: exactly
+/// what the file says the value was. The editor may preview a bounded
+/// local recalculation for display (`crate::calculate`); neither this
+/// cache nor the saved copy is rewritten by that preview.
 #[derive(Debug, Clone, PartialEq)]
 pub enum CachedValue {
     Number(f64),
@@ -758,6 +766,8 @@ pub struct SheetGrid {
     pub formats: HashMap<(usize, usize), CellFormat>,
     /// Column widths in Excel units (characters of the standard font).
     pub col_widths: HashMap<usize, f32>,
+    /// Custom heights in points, keyed by zero-based row.
+    pub row_heights: HashMap<usize, f32>,
     pub hidden_rows: HashSet<usize>,
     pub hidden_cols: HashSet<usize>,
     /// Merged ranges as (r0, c0, r1, c1) with r0 <= r1 and c0 <= c1.
@@ -858,17 +868,29 @@ impl SheetGrid {
             .find(|&(r0, c0, r1, c1)| row >= r0 && row <= r1 && col >= c0 && col <= c1)
     }
 
-    /// Merge a range literally: the merge region spans the selection and
-    /// every non-empty value survives, concatenated row-major into the
-    /// top-left cell (space-separated), so merging never destroys data.
-    /// A range whose other cells are empty leaves the anchor untouched,
-    /// keeping its formula. Overlapping merges are rejected.
+    /// Keep a lone value in its original type. Multiple displayed values
+    /// become space-separated literal text in row order.
     pub fn merge_range(
         &mut self,
         r0: usize,
         c0: usize,
         r1: usize,
         c1: usize,
+    ) -> Result<(), String> {
+        self.merge_range_displayed(r0, c0, r1, c1, &HashMap::new())
+    }
+
+    /// Merge like [`SheetGrid::merge_range`], but formula cells take
+    /// their text from `preview` (the editor's displayed results) when
+    /// present. A lone formula keeps its formula; preview values are
+    /// only read, never stored.
+    pub fn merge_range_displayed(
+        &mut self,
+        r0: usize,
+        c0: usize,
+        r1: usize,
+        c1: usize,
+        preview: &HashMap<(usize, usize), CachedValue>,
     ) -> Result<(), String> {
         let (r0, r1) = (r0.min(r1), r0.max(r1));
         let (c0, c1) = (c0.min(c1), c1.max(c1));
@@ -882,33 +904,52 @@ impl SheetGrid {
         if overlaps {
             return Err("That range overlaps an existing merge.".to_string());
         }
-        let mut parts: Vec<String> = Vec::new();
+        if r1 >= MAX_GRID_ROWS || c1 >= MAX_GRID_COLS {
+            return Err("The range exceeds the worksheet limits.".into());
+        }
+        // Check the complete result before clearing any source cells.
+        let mut joined = String::new();
+        let mut first = None;
+        let mut count = 0;
+        let mut chars = 0;
         for r in r0..=r1 {
             for c in c0..=c1 {
-                if (r, c) == (r0, c0) {
+                let value = self.cell(r, c);
+                if matches!(value, GridValue::Empty) {
                     continue;
                 }
-                let text = self.cell(r, c).value_text();
-                if !text.trim().is_empty() {
-                    parts.push(text);
+                let text = if value.is_formula() {
+                    preview
+                        .get(&(r, c))
+                        .map_or_else(|| value.value_text(), CachedValue::display_text)
+                } else {
+                    value.value_text()
+                };
+                chars += text.chars().count() + usize::from(count > 0);
+                if chars > MAX_GRID_TEXT_CHARS {
+                    return Err("The combined text is too long for one cell.".into());
                 }
-                self.ensure(r, c);
-                self.rows[r][c] = GridValue::Empty;
+                if count == 0 {
+                    first = Some(value.clone());
+                } else {
+                    joined.push(' ');
+                }
+                joined.push_str(&text);
+                count += 1;
             }
         }
-        if !parts.is_empty() {
-            let anchor = self.cell(r0, c0).value_text();
-            let anchor = if anchor.trim().is_empty() {
-                None
-            } else {
-                Some(anchor)
-            };
-            let joined = match anchor {
-                Some(a) => std::iter::once(a).chain(parts).collect::<Vec<_>>().join(" "),
-                None => parts.join(" "),
-            };
+        if let Some(value) = first {
+            for row in self.rows.iter_mut().take(r1 + 1).skip(r0) {
+                for cell in row.iter_mut().take(c1 + 1).skip(c0) {
+                    *cell = GridValue::Empty;
+                }
+            }
             self.ensure(r0, c0);
-            self.rows[r0][c0] = GridValue::parse_edit_text(&joined);
+            self.rows[r0][c0] = if count == 1 {
+                value
+            } else {
+                GridValue::Text(joined)
+            };
         }
         self.merges.push((r0, c0, r1, c1));
         Ok(())
@@ -1153,8 +1194,8 @@ impl SheetGrid {
         }
     }
 
-    /// Insert blank rows at `at`, shifting values, formats, merges, and
-    /// hidden state down. Affected merges inside the insertion grow.
+    /// Insert blank rows at `at`. Dimensions and formatting may extend
+    /// beyond the last row with values.
     pub fn insert_rows(&mut self, at: usize, count: usize) {
         if count == 0 {
             return;
@@ -1162,12 +1203,14 @@ impl SheetGrid {
         let len = self.rows.len();
         if len <= at {
             self.rows.resize(at + count, Vec::new());
-            return;
-        }
-        for _ in 0..count {
-            self.rows.insert(at, Vec::new());
+        } else {
+            for _ in 0..count {
+                self.rows.insert(at, Vec::new());
+            }
         }
         self.formats = shift_keys(self.formats.clone(), Shift::Row(at, count));
+        self.row_heights =
+            shift_sizes(std::mem::take(&mut self.row_heights), Shift::Row(at, count));
         self.hidden_rows = shift_set(self.hidden_rows.clone(), Shift::Row(at, count));
         self.merges = shift_merges(self.merges.clone(), Shift::Row(at, count));
         if self.freeze_rows > at {
@@ -1186,6 +1229,10 @@ impl SheetGrid {
             self.rows.drain(at..end);
         }
         self.formats = shift_keys(self.formats.clone(), Shift::DelRow(at, count));
+        self.row_heights = shift_sizes(
+            std::mem::take(&mut self.row_heights),
+            Shift::DelRow(at, count),
+        );
         self.hidden_rows = shift_set(self.hidden_rows.clone(), Shift::DelRow(at, count));
         self.merges = shift_merges(self.merges.clone(), Shift::DelRow(at, count));
         if self.freeze_rows > at + count {
@@ -1209,7 +1256,7 @@ impl SheetGrid {
         }
         self.formats = shift_keys(self.formats.clone(), Shift::Col(at, count));
         self.hidden_cols = shift_set(self.hidden_cols.clone(), Shift::Col(at, count));
-        self.col_widths = shift_widths(self.col_widths.clone(), Shift::Col(at, count));
+        self.col_widths = shift_sizes(std::mem::take(&mut self.col_widths), Shift::Col(at, count));
         self.merges = shift_merges(self.merges.clone(), Shift::Col(at, count));
         if self.freeze_cols > at {
             self.freeze_cols += count;
@@ -1229,7 +1276,10 @@ impl SheetGrid {
         }
         self.formats = shift_keys(self.formats.clone(), Shift::DelCol(at, count));
         self.hidden_cols = shift_set(self.hidden_cols.clone(), Shift::DelCol(at, count));
-        self.col_widths = shift_widths(self.col_widths.clone(), Shift::DelCol(at, count));
+        self.col_widths = shift_sizes(
+            std::mem::take(&mut self.col_widths),
+            Shift::DelCol(at, count),
+        );
         self.merges = shift_merges(self.merges.clone(), Shift::DelCol(at, count));
     }
 }
@@ -1596,6 +1646,7 @@ pub fn clear_auto_filter(sheet: &mut SheetGrid) {
     }
 }
 
+#[derive(Clone, Copy)]
 enum Shift {
     Row(usize, usize),
     Col(usize, usize),
@@ -1631,33 +1682,25 @@ fn shift_keys(
         .collect()
 }
 
-fn shift_set(set: HashSet<usize>, shift: Shift) -> HashSet<usize> {
-    let is_row = matches!(shift, Shift::Row(..) | Shift::DelRow(..));
-    if !is_row && matches!(shift, Shift::Col(..) | Shift::DelCol(..)) {
-        // Column shifts apply to the column set; row shifts to rows. The
-        // caller passes the matching set, so both simply shift here.
-        let _ = is_row;
+fn shifted_index(i: usize, shift: Shift) -> Option<usize> {
+    match shift {
+        Shift::Row(at, n) | Shift::Col(at, n) if i >= at => i.checked_add(n),
+        Shift::DelRow(at, n) | Shift::DelCol(at, n) if i >= at => {
+            i.checked_sub(n).filter(|&new| new >= at)
+        }
+        _ => Some(i),
     }
+}
+
+fn shift_set(set: HashSet<usize>, shift: Shift) -> HashSet<usize> {
     set.into_iter()
-        .filter_map(|i| match shift {
-            Shift::Row(at, n) | Shift::Col(at, n) if i >= at => Some(i + n),
-            Shift::DelRow(at, n) | Shift::DelCol(at, n) if i >= at + n => Some(i - n),
-            Shift::DelRow(at, _) | Shift::DelCol(at, _) if i < at => Some(i),
-            Shift::Row(at, _) | Shift::Col(at, _) if i < at => Some(i),
-            _ => None,
-        })
+        .filter_map(|i| shifted_index(i, shift))
         .collect()
 }
 
-fn shift_widths(map: HashMap<usize, f32>, shift: Shift) -> HashMap<usize, f32> {
+fn shift_sizes(map: HashMap<usize, f32>, shift: Shift) -> HashMap<usize, f32> {
     map.into_iter()
-        .filter_map(|(i, v)| match shift {
-            Shift::Col(at, n) if i >= at => Some((i + n, v)),
-            Shift::Col(at, _) if i < at => Some((i, v)),
-            Shift::DelCol(at, n) if i >= at + n => Some((i - n, v)),
-            Shift::DelCol(at, _) if i < at => Some((i, v)),
-            _ => None,
-        })
+        .filter_map(|(i, v)| shifted_index(i, shift).map(|new| (new, v)))
         .collect()
 }
 
@@ -2609,6 +2652,7 @@ fn parse_book_meta(path: &Path) -> BookMeta {
 struct SheetExtras {
     formats: HashMap<(usize, usize), CellFormat>,
     col_widths: HashMap<usize, f32>,
+    row_heights: HashMap<usize, f32>,
     hidden_rows: HashSet<usize>,
     hidden_cols: HashSet<usize>,
     merges: Vec<(usize, usize, usize, usize)>,
@@ -2670,10 +2714,19 @@ fn parse_sheet_extras(
         }
     }
     for (attrs, _) in find_elements(xml, "row") {
-        if matches!(attr_value(&attrs, "hidden"), Some("1" | "true"))
-            && let Some(r) = attr_value(&attrs, "r").and_then(|v| v.parse::<usize>().ok())
-            && (1..=MAX_GRID_ROWS).contains(&r)
+        let Some(r) = attr_value(&attrs, "r")
+            .and_then(|v| v.parse::<usize>().ok())
+            .filter(|r| (1..=MAX_GRID_ROWS).contains(r))
+        else {
+            continue;
+        };
+        if let Some(height) = attr_value(&attrs, "ht")
+            .and_then(|v| v.parse::<f32>().ok())
+            .filter(valid_row_height)
         {
+            extras.row_heights.insert(r - 1, height);
+        }
+        if matches!(attr_value(&attrs, "hidden"), Some("1" | "true")) {
             extras.hidden_rows.insert(r - 1);
         }
     }
@@ -2846,6 +2899,7 @@ pub fn read_workbook_grid(path: &Path, limits: &AnalysisLimits) -> Result<Workbo
             let extras = parse_sheet_extras(&xml, &style_xfs, &style_dxfs);
             grid.formats = extras.formats;
             grid.col_widths = extras.col_widths;
+            grid.row_heights = extras.row_heights;
             grid.hidden_rows = extras.hidden_rows;
             grid.hidden_cols = extras.hidden_cols;
             grid.merges = extras.merges;
@@ -3302,12 +3356,11 @@ pub fn write_workbook_copy(
             "destination folder does not exist".to_string(),
         ));
     }
-    let mut tmp_name = dest.file_name().map(|n| n.to_owned()).unwrap_or_default();
-    tmp_name.push(".gridloom-tmp.xlsx");
-    let tmp = parent.join(tmp_name);
+    let tmp = crate::repair::temporary_package_path(parent);
+    let file = File::create_new(&tmp)
+        .map_err(|err| EditError::WriteFailed(sanitize_reason(&err.to_string())))?;
 
     let result = (|| -> Result<(), String> {
-        let file = File::create(&tmp).map_err(|e| sanitize_reason(&e.to_string()))?;
         let mut zip = ZipWriter::new(file);
         let options: SimpleFileOptions =
             SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
@@ -3392,23 +3445,21 @@ pub fn write_workbook_copy(
                 &sheet_xml(sheet, &tables),
             )?;
         }
-        zip.finish().map_err(|e| sanitize_reason(&e.to_string()))?;
+        zip.finish()
+            .and_then(|file| Ok(file.sync_all()?))
+            .map_err(|e| sanitize_reason(&e.to_string()))?;
         Ok(())
     })();
 
     match result {
-        Ok(()) => {
-            if dest.exists() && overwrite {
-                std::fs::remove_file(dest).map_err(|e| {
-                    let _ = std::fs::remove_file(&tmp);
-                    EditError::WriteFailed(sanitize_reason(&e.to_string()))
-                })?;
-            }
-            std::fs::rename(&tmp, dest).map_err(|e| {
-                let _ = std::fs::remove_file(&tmp);
+        Ok(()) => crate::repair::publish_copy(&tmp, dest, overwrite).map_err(|e| {
+            let _ = std::fs::remove_file(&tmp);
+            if e.kind() == std::io::ErrorKind::AlreadyExists {
+                EditError::DestinationExists(dest.to_owned())
+            } else {
                 EditError::WriteFailed(sanitize_reason(&e.to_string()))
-            })
-        }
+            }
+        }),
         Err(reason) => {
             let _ = std::fs::remove_file(&tmp);
             Err(EditError::WriteFailed(reason))
@@ -3495,22 +3546,35 @@ fn sheet_xml(sheet: &SheetGrid, tables: &StyleTables) -> String {
         .rows
         .len()
         .max(sheet.hidden_rows.iter().max().map_or(0, |r| r + 1))
+        .max(
+            sheet
+                .row_heights
+                .keys()
+                .filter(|&&r| r < MAX_GRID_ROWS)
+                .max()
+                .map_or(0, |r| r + 1),
+        )
         .max(sheet.formats.keys().map(|&(r, _)| r + 1).max().unwrap_or(0));
     for r in 0..row_count {
         let hidden = sheet.hidden_rows.contains(&r);
+        let height = sheet.row_heights.get(&r).copied().filter(valid_row_height);
         let row_values = sheet.rows.get(r);
         let has_value = row_values.is_some_and(|row| row.iter().any(|v| *v != GridValue::Empty));
         let has_format = sheet.formats.keys().any(|&(fr, _)| fr == r);
-        if !has_value && !has_format && !hidden {
+        if !has_value && !has_format && !hidden && height.is_none() {
             continue;
         }
         let hidden_attr = if hidden { " hidden=\"1\"" } else { "" };
+        out.push_str(&format!("<row r=\"{}\"{hidden_attr}", r + 1));
+        if let Some(height) = height {
+            out.push_str(&format!(" ht=\"{height}\" customHeight=\"1\""));
+        }
         if !has_value && !has_format {
-            out.push_str(&format!("<row r=\"{}\"{} />", r + 1, hidden_attr));
+            out.push_str("/>");
             continue;
         }
         {
-            out.push_str(&format!("<row r=\"{}\"{hidden_attr}>", r + 1));
+            out.push('>');
             let row_len = row_values.map_or(0, |row| row.len());
             let fmt_max_col = sheet
                 .formats
@@ -3890,6 +3954,24 @@ mod tests {
     }
 
     #[test]
+    fn saving_preserves_sibling_and_round_trips_vertical_merge() {
+        let limits = AnalysisLimits::default();
+        let mut grid = read_workbook_grid(&fixture("simple.xlsx"), &limits).unwrap();
+        grid.sheets[0].merge_range(0, 0, 4, 0).unwrap();
+        let dir = temp_dir("save-merge");
+        let dest = dir.join("copy.xlsx");
+        let sibling = dir.join("copy.xlsx.gridloom-tmp.xlsx");
+        std::fs::write(&sibling, b"existing workbook").unwrap();
+        write_workbook_copy(&grid, &dest, false).unwrap();
+        assert_eq!(std::fs::read(&sibling).unwrap(), b"existing workbook");
+        let saved = read_workbook_grid(&dest, &limits).unwrap();
+        assert_eq!(saved.sheets[0].merge_at(4, 0), Some((0, 0, 4, 0)));
+        assert_eq!(saved.sheets[0].cell(0, 0).value_text(), "10 30");
+        write_workbook_copy(&grid, &dest, true).unwrap();
+        assert_eq!(std::fs::read_dir(dir).unwrap().count(), 2);
+    }
+
+    #[test]
     fn grid_round_trips_through_writer_and_reader() {
         let limits = AnalysisLimits::default();
         let grid = read_workbook_grid(&fixture("simple.xlsx"), &limits).expect("read fixture");
@@ -3947,6 +4029,49 @@ mod tests {
     }
 
     #[test]
+    fn merge_keeps_literal_text_and_rejects_oversize_before_mutation() {
+        let mut sheet = sample_sheet();
+        sheet.rows[0][0] = GridValue::Text("=A1".into());
+        sheet.rows[1][0] = GridValue::Text("notes".into());
+        sheet.merge_range(0, 0, 1, 0).unwrap();
+        assert_eq!(sheet.cell(0, 0), &GridValue::Text("=A1 notes".into()));
+        sheet.unmerge_at(0, 0);
+        sheet.rows[1][0] = GridValue::Text("a".repeat(MAX_GRID_TEXT_CHARS));
+        let before = sheet.clone();
+        assert!(sheet.merge_range(0, 0, 1, 0).is_err());
+        assert_eq!(sheet, before);
+    }
+
+    #[test]
+    fn merge_displayed_uses_preview_text_for_formulas() {
+        let mut sheet = sample_sheet();
+        // Cached result says 999; the editor preview says 42.
+        sheet.rows[0][0] = GridValue::Formula {
+            src: "B1*2".into(),
+            cached: Some(CachedValue::Number(999.0)),
+        };
+        sheet.rows[1][0] = GridValue::Text("notes".into());
+        let preview = HashMap::from([((0, 0), CachedValue::Number(42.0))]);
+        sheet.merge_range_displayed(0, 0, 1, 0, &preview).unwrap();
+        assert_eq!(sheet.cell(0, 0), &GridValue::Text("42 notes".into()));
+        // A lone formula keeps its formula (and file cache) under merge.
+        sheet.unmerge_at(0, 0);
+        sheet.rows[0][0] = GridValue::Formula {
+            src: "B1*2".into(),
+            cached: Some(CachedValue::Number(999.0)),
+        };
+        sheet.rows[1][0] = GridValue::Empty;
+        sheet.merge_range_displayed(0, 0, 1, 0, &preview).unwrap();
+        assert_eq!(
+            sheet.cell(0, 0),
+            &GridValue::Formula {
+                src: "B1*2".into(),
+                cached: Some(CachedValue::Number(999.0)),
+            }
+        );
+    }
+
+    #[test]
     fn merge_literal_keeps_every_value_and_unmerge_undoes_the_region() {
         let mut sheet = sample_sheet();
         sheet.merge_range(0, 0, 0, 0).unwrap_err(); // single cell rejected
@@ -3966,6 +4091,61 @@ mod tests {
         assert!(sheet.unmerge_at(1, 0));
         assert!(sheet.merge_at(1, 0).is_none());
         assert_eq!(sheet.cell(0, 0), &GridValue::Text("b a".to_string()));
+    }
+
+    #[test]
+    fn row_heights_round_trip_populated_hidden_and_empty_rows() {
+        let mut sheet = sample_sheet();
+        sheet.row_heights = HashMap::from([(0, 24.75), (1, 15.0), (9, 32.25)]);
+        sheet.hidden_rows.insert(1);
+        let grid = WorkbookGrid {
+            sheets: vec![sheet],
+            truncated: false,
+        };
+        let dir = temp_dir("row-heights");
+        let dest = dir.join("dimensions.xlsx");
+        write_workbook_copy(&grid, &dest, false).expect("save dimensions");
+        let xml = read_zip_part(&dest, "xl/worksheets/sheet1.xml").unwrap();
+        assert_eq!(xml.matches("customHeight=\"1\"").count(), 3);
+        let saved = read_workbook_grid(&dest, &AnalysisLimits::default()).unwrap();
+        assert_eq!(saved.sheets[0].row_heights, grid.sheets[0].row_heights);
+        assert!(saved.sheets[0].hidden_rows.contains(&1));
+        assert_eq!(saved.sheets[0].cell(0, 0), grid.sheets[0].cell(0, 0));
+    }
+
+    #[test]
+    fn row_heights_shift_through_sparse_insertions_and_deletions() {
+        let mut sheet = sample_sheet();
+        sheet.row_heights = HashMap::from([(1, 18.0), (8, 25.0), (10, 37.5)]);
+        sheet.insert_rows(8, 2);
+        assert_eq!(
+            sheet.row_heights,
+            HashMap::from([(1, 18.0), (10, 25.0), (12, 37.5)])
+        );
+        sheet.delete_rows(9, 3);
+        assert_eq!(sheet.row_heights, HashMap::from([(1, 18.0), (9, 37.5)]));
+        sheet.insert_rows(0, 1);
+        assert_eq!(sheet.row_heights, HashMap::from([(2, 18.0), (10, 37.5)]));
+    }
+
+    #[test]
+    fn row_heights_reject_invalid_dimensions_without_losing_visibility() {
+        let xml = format!(
+            r#"<sheetData>
+            <row r="0" ht="9"/><row r="1" ht="NaN"/>
+            <row r="2" ht="inf"/><row r="3" ht="-4"/>
+            <row r="4" ht="0" hidden="1"/><row r="5" ht="invalid"/>
+            <row r="6" ht="1000000"/><row r="7" ht="409"/>
+            <row r="{}" ht="13"/>
+        </sheetData>"#,
+            MAX_GRID_ROWS + 1
+        );
+        let extras = parse_sheet_extras(&xml, &[], &[]);
+        assert_eq!(
+            extras.row_heights,
+            HashMap::from([(6, MAX_ROW_HEIGHT_POINTS)])
+        );
+        assert!(extras.hidden_rows.contains(&3));
     }
 
     #[test]
@@ -3999,10 +4179,7 @@ mod tests {
         assert!(sheet.hidden_rows.contains(&2));
         // Literal merge: the anchor keeps its value and picks up the
         // covered cell's, and the joined text survives the round trip.
-        assert_eq!(
-            sheet.cell(1, 0),
-            &GridValue::Text("a 1".to_string())
-        );
+        assert_eq!(sheet.cell(1, 0), &GridValue::Text("a 1".to_string()));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

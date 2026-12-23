@@ -8,7 +8,7 @@
   <a href="LICENSE.md"><img alt="license" src="https://img.shields.io/badge/license-MIT-blue.svg"></a>
   <img alt="rust" src="https://img.shields.io/badge/Rust-1.95%2B-orange?logo=rust">
   <img alt="ui" src="https://img.shields.io/badge/UI-egui%200.33-blue">
-  <img alt="platform" src="https://img.shields.io/badge/platform-Linux%20%7C%20Windows%20%7C%20macOS-informational">
+  <img alt="Build checked on Linux" src="https://img.shields.io/badge/build%20checked-Linux-informational">
 </p>
 
 <p align="center">
@@ -26,7 +26,12 @@ GridLoom began as a CS50x final project and is now a standalone open-source appl
 GridLoom is a native Rust desktop app for editing spreadsheets on your own
 machine. It opens `.xlsx` and `.xlsm` files read-only, edits happen in memory,
 and saving writes a new `.xlsx` copy you choose — source files are never
-modified. It never executes workbook content and makes no network requests.
+modified. It never runs macros or scripts and makes no network requests.
+The editor previews bounded local arithmetic (see below) in memory only.
+
+The editor currently covers **A1:BL500** on each sheet. A saved copy of a
+larger workbook can omit cells outside that range. Keep the original for
+macros, drawings and other features that the copy writer does not preserve.
 
 ## Features
 
@@ -35,19 +40,38 @@ modified. It never executes workbook content and makes no network requests.
 - Multiple sheets per workbook: add, rename, duplicate, reorder, hide, and
   delete sheets, with per-sheet tab colors.
 - Formula bar with function suggestions for a built-in catalog (SUM, AVERAGE,
-  IF, VLOOKUP, INDEX/MATCH, and more). Formulas are stored, not evaluated;
-  saved copies carry a recalculate-on-load flag for your own spreadsheet app.
-- In-cell editing with full undo/redo.
+  IF, VLOOKUP, INDEX/MATCH, and more). The grid previews a bounded subset of
+  formulas live, including text and logical results: arithmetic and
+  comparisons, concatenation with `&`, SUM/AVERAGE/MIN/MAX/COUNT,
+  IF/IFERROR/AND/OR/NOT, INDEX/MATCH/VLOOKUP over bounded ranges, and
+  references to other sheets in the same workbook. Cycles and errors show
+  as `#CYCLE!`, `#DIV/0!`, `#VALUE!`, or `#N/A!`. Anything outside the
+  subset (whole-column references, array formulas, external-workbook
+  links, text-formatting functions) keeps showing the file's cached
+  result. Saved copies keep formulas unchanged and carry a
+  recalculate-on-load flag.
+- Type to replace a selected cell or press F2 to edit its current value.
+  Enter commits, Escape cancels, and undo/redo restores workbook snapshots.
 - Cut, copy, paste, and paste special: values only, formats only, or
   transposed.
 - Sort A to Z / Z to A, and Text to Columns on a delimiter.
+- Select a nonempty cell below the header and choose **Data → By cell value**
+  to show matching rows. **Clear filter** restores rows in the filter range.
+- Right-click a range and choose **Merge cells**. A single value keeps its
+  type (a lone formula stays a formula). Multiple values become one
+  space-separated string in row order, using the values as displayed
+  (live preview included). **Unmerge** keeps the combined value. Use
+  Undo to recover the original cells.
 
 ### Formatting
 
 - Font family and size, bold, italic, underline, strikethrough.
 - Fill and text colors, with per-worksheet recent colors.
-- Number formats, alignment, merged cells, freeze rows and columns.
-- Hidden rows and columns, resizable columns.
+- Number formats, alignment, merged cells and frozen rows.
+- Hidden rows and columns. Drag a column or row header's edge (resize
+  cursor, lit grip and a live size readout while dragging) to set its
+  width or height; double-click the edge to auto-fit. The ribbon's Size
+  group also has AutoFit and Reset for rows and columns.
 - Data validation and conditional formatting.
 
 ### Folder tools
@@ -61,16 +85,19 @@ modified. It never executes workbook content and makes no network requests.
 ### Interface
 
 - Find and replace, zoom, gridlines toggle.
-- Drag range selection, right-click cell menu, and a full keyboard model
+- Drag range selection, right-click cell menu and keyboard shortcuts
   (Ctrl+Z/Ctrl+Y undo/redo, Ctrl+C/X/V, Ctrl+F find, Ctrl+H replace,
-  Ctrl+S save, Ctrl+A, Ctrl+B/I/U).
+  Ctrl+S save a copy, Ctrl+A, Ctrl+B/I/U, Ctrl+D fill down, Ctrl+R fill
+  right). Use Command on macOS.
 
 ## Safety
 
 - **Local-first and offline.** No network access, no cloud, no telemetry, no
   update checks.
-- **Workbook content is never executed.** No macros, no scripts, no formula
-  evaluation. GridLoom parses workbooks statically.
+- **Workbook content is never executed.** No macros, no scripts. Scanning
+  parses workbooks statically and never evaluates formulas; the editor's
+  bounded same-sheet arithmetic preview runs in memory only, follows no
+  external links, and is never written to a copy or the database.
 - **Source files are never modified.** Workbooks open read-only; every save
   writes a new copy at a destination you choose.
 - The full contract — trust boundaries, parser caps, storage and export
@@ -78,13 +105,19 @@ modified. It never executes workbook content and makes no network requests.
 
 ## Build and run
 
-Requirements:
+Use Rust 1.95 or newer with Cargo. The bundled SQLCipher and OpenSSL
+builds also need a target C compiler, Perl and Make (NMake on Windows).
 
-- Rust 1.95 or newer with Cargo (workspace `rust-version` is 1.95).
-- Linux: GTK 3 development headers (native file dialogs) and a C compiler
-  (the build compiles bundled SQLCipher and OpenSSL).
-- Windows and macOS build from the same code, but have not been
-  runtime-verified in this workspace yet.
+| Platform | Build and runtime status |
+|---|---|
+| Linux x86-64 | `cargo check -p gridloom-desktop` passes. Install GTK 3 development headers and `pkg-config` for native dialogs. |
+| Windows x86-64 | Native build and runtime unverified. Use the MSVC toolchain with Windows Perl. |
+| macOS Apple silicon | Native build and runtime unverified. Use the Xcode Command Line Tools and macOS SDK. |
+| Android arm64 | Requires the Android NDK. The app lacks an Activity backend and entry point. |
+| iOS arm64 | Requires Xcode with the iOS SDK. There is no iOS app bundle. |
+
+Neither mobile target has an installable app, native document pickers or
+integration with the device's private application storage.
 
 ```sh
 # Build the workspace

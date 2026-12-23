@@ -119,6 +119,48 @@ fn cancellation_during_discovery_discards_partial_discovery() {
 }
 
 #[test]
+fn cancellation_when_a_file_starts_prevents_its_inspection() {
+    let cancel = AtomicBool::new(false);
+    let outcome = scan_directory_with_progress(
+        &fixture_root(),
+        &ScanLimits::default(),
+        &mut |progress| {
+            if progress.current_relative_path.is_some() {
+                cancel.store(true, Ordering::SeqCst);
+            }
+        },
+        &|| cancel.load(Ordering::SeqCst),
+    )
+    .expect("cancel scan");
+    let ScanOutcome::Cancelled(info) = outcome else {
+        panic!("expected cancellation before first workbook");
+    };
+    assert!(info.files_seen > 0);
+    assert_eq!(info.files_completed, 0);
+}
+
+#[test]
+fn cancellation_at_finalization_discards_the_report() {
+    let cancel = AtomicBool::new(false);
+    let outcome = scan_directory_with_progress(
+        &fixture_root(),
+        &ScanLimits::default(),
+        &mut |progress| {
+            if progress.stage == ScanStage::FinalizingReport {
+                cancel.store(true, Ordering::SeqCst);
+            }
+        },
+        &|| cancel.load(Ordering::SeqCst),
+    )
+    .expect("cancel scan");
+    let ScanOutcome::Cancelled(info) = outcome else {
+        panic!("expected cancellation at finalization");
+    };
+    assert!(info.files_seen > 0);
+    assert_eq!(info.files_completed, info.files_seen);
+}
+
+#[test]
 fn cancellation_between_files_stops_scheduling_new_work() {
     let expected = scan_directory(&fixture_root(), &ScanLimits::default()).expect("fixture scan");
     let cancel = AtomicBool::new(false);

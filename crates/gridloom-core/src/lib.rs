@@ -1,9 +1,9 @@
 //! Analysis core for GridLoom.
 //!
-//! This crate reads supported Excel workbooks as untrusted data. It never
-//! executes VBA, evaluates formulas, activates external links, or writes to
-//! source files. Every module here is independent of Tauri so it can be
-//! tested and reused without a desktop shell.
+//! The scanner treats workbooks as untrusted data and never evaluates
+//! formulas. The editor separately previews a bounded subset of formulas
+//! within the same workbook for display (`calculate`).
+//! Neither runs VBA, activates external links, or writes to source files.
 //!
 //! Phase 2 scope: bounded scan pipeline, archive preflight hardening,
 //! fingerprinting, dependency graph, findings, and deterministic report DTOs.
@@ -11,6 +11,7 @@
 //! later phases.
 
 pub mod archive;
+pub mod calculate;
 pub mod dependencies;
 pub mod domain;
 pub mod edit;

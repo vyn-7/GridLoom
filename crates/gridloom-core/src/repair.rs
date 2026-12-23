@@ -14,7 +14,7 @@ use std::fs::File;
 use std::io::{Cursor, Read, Write};
 use std::path::{Path, PathBuf};
 
-use calamine::{Reader, open_workbook_auto};
+use calamine::{Reader, SheetType, Xlsx, open_workbook};
 use zip::ZipArchive;
 use zip::ZipWriter;
 use zip::write::SimpleFileOptions;
@@ -51,7 +51,7 @@ pub struct RepairReport {
     pub content_type_override_part_names: Vec<String>,
     /// Whether a stale calcChain part (and its references) was removed.
     pub removed_calc_chain: bool,
-    /// Sheets the validated copy opens with.
+    /// Worksheets whose cell data was successfully read from the copy.
     pub sheets_recovered: usize,
     /// True when recovery scanned local file headers because the central
     /// directory was unusable.
@@ -93,7 +93,7 @@ impl std::fmt::Display for RepairError {
             ),
             RepairError::ValidationFailed => write!(
                 f,
-                "the rebuilt copy did not open as a workbook, so nothing was saved"
+                "the rebuilt workbook or its worksheets could not be read, so nothing was saved"
             ),
             RepairError::Io(reason) => write!(f, "repair failed: {reason}"),
         }
@@ -421,9 +421,27 @@ fn has_workbook_part(entries: &[(String, Vec<u8>)]) -> bool {
         .any(|(name, _)| name.eq_ignore_ascii_case("xl/workbook.xml"))
 }
 
-/// Write recovered entries as a fresh ZIP package at `dest`.
-pub(crate) fn write_package(entries: &[(String, Vec<u8>)], dest: &Path) -> Result<(), RepairError> {
-    let file = File::create(dest).map_err(|e| RepairError::Io(sanitize_reason(&e.to_string())))?;
+/// Create exclusively so a name collision can never truncate a source,
+/// a concurrent repair, or a file reached through a symlink.
+fn write_package(entries: &[(String, Vec<u8>)], dest: &Path) -> Result<(), RepairError> {
+    let mut options = File::options();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let file = options
+        .open(dest)
+        .map_err(|e| RepairError::Io(sanitize_reason(&e.to_string())))?;
+    let result = write_entries(entries, file);
+    if result.is_err() {
+        let _ = std::fs::remove_file(dest);
+    }
+    result
+}
+
+fn write_entries(entries: &[(String, Vec<u8>)], file: File) -> Result<(), RepairError> {
     let mut zip = ZipWriter::new(file);
     let options: SimpleFileOptions =
         SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
@@ -493,16 +511,45 @@ pub(crate) fn salvage_to_tempfile(
     if !has_workbook_part(&outcome.entries) {
         return None;
     }
+    let path = temporary_package_path(&std::env::temp_dir());
+    write_package(&outcome.entries, &path).ok()?;
+    Some((path, outcome))
+}
+
+pub(crate) fn temporary_package_path(parent: &Path) -> PathBuf {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    let path = std::env::temp_dir().join(format!(
-        "gridloom-salvage-{}-{nanos}.xlsx",
+    parent.join(format!(
+        ".gridloom-salvage-{}-{nanos}.xlsx",
         std::process::id()
-    ));
-    write_package(&outcome.entries, &path).ok()?;
-    Some((path, outcome))
+    ))
+}
+
+/// Publish a finished sibling file. Callers own the temporary path and
+/// must clean it up on failure. Never unlink an old copy before replacement.
+pub(crate) fn publish_copy(tmp: &Path, dest: &Path, overwrite: bool) -> std::io::Result<()> {
+    if overwrite {
+        return std::fs::rename(tmp, dest);
+    }
+
+    // Linking creates the new name atomically, even if an unrelated writer
+    // took it while we were building or validating the copy.
+    match std::fs::hard_link(tmp, dest) {
+        Ok(()) => std::fs::remove_file(tmp),
+        Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => Err(err),
+        // Some removable media and network volumes don't support hard
+        // links. Reserve the name exclusively before renaming over it.
+        Err(_) => publish_with_reservation(tmp, dest),
+    }
+}
+
+fn publish_with_reservation(tmp: &Path, dest: &Path) -> std::io::Result<()> {
+    drop(File::create_new(dest)?);
+    std::fs::rename(tmp, dest).inspect_err(|_| {
+        let _ = std::fs::remove_file(dest);
+    })
 }
 
 /// Add the `[Content_Types].xml` overrides Excel requires for the parts the
@@ -560,6 +607,35 @@ fn ensure_content_type_overrides(entries: &mut [(String, Vec<u8>)]) -> (usize, V
     (added, names)
 }
 
+/// Reading the sheet list alone misses absent parts and truncated cell data.
+/// Stream cells to avoid materializing a large sparse worksheet.
+fn validate_copy(path: &Path, limits: &AnalysisLimits) -> Result<usize, RepairError> {
+    crate::archive::preflight_archive(path, limits).map_err(|_| RepairError::ValidationFailed)?;
+    let mut workbook: Xlsx<_> = open_workbook(path).map_err(|_| RepairError::ValidationFailed)?;
+    if workbook.sheets_metadata().len() > limits.max_sheets {
+        return Err(RepairError::ValidationFailed);
+    }
+    let mut recovered = 0;
+    for sheet in workbook.sheets_metadata().to_vec() {
+        if sheet.typ != SheetType::WorkSheet {
+            continue;
+        }
+        let mut reader = workbook
+            .worksheet_cells_reader(&sheet.name)
+            .map_err(|_| RepairError::ValidationFailed)?;
+        while reader
+            .next_cell()
+            .map_err(|_| RepairError::ValidationFailed)?
+            .is_some()
+        {}
+        recovered += 1;
+    }
+    if recovered == 0 {
+        return Err(RepairError::ValidationFailed);
+    }
+    Ok(recovered)
+}
+
 /// Repair a damaged workbook into a NEW file at `dest`. The source is only
 /// read. The copy is validated by opening it before it is put in place;
 /// a failed validation leaves no destination file behind.
@@ -608,15 +684,17 @@ pub fn repair_workbook_copy(
     let entries_skipped = outcome.skipped;
     let via_local = outcome.via_local_headers;
 
-    let tmp = dest.with_extension("gridloom-tmp.xlsx");
+    let tmp = temporary_package_path(parent);
+    write_package(&outcome.entries, &tmp)?;
     let build = (|| -> Result<usize, RepairError> {
-        write_package(&outcome.entries, &tmp)?;
-        let sheets = open_workbook_auto(&tmp)
-            .map(|wb: calamine::Sheets<_>| wb.sheets_metadata().len())
-            .map_err(|_| RepairError::ValidationFailed)?;
-        if sheets == 0 {
-            return Err(RepairError::ValidationFailed);
-        }
+        let sheets = validate_copy(&tmp, limits)?;
+        publish_copy(&tmp, dest, overwrite).map_err(|e| {
+            if e.kind() == std::io::ErrorKind::AlreadyExists {
+                RepairError::DestinationExists(dest.to_path_buf())
+            } else {
+                RepairError::Io(sanitize_reason(&e.to_string()))
+            }
+        })?;
         Ok(sheets)
     })();
     let sheets_recovered = match build {
@@ -626,10 +704,6 @@ pub fn repair_workbook_copy(
             return Err(err);
         }
     };
-    if dest.exists() && overwrite {
-        std::fs::remove_file(dest).map_err(|e| RepairError::Io(sanitize_reason(&e.to_string())))?;
-    }
-    std::fs::rename(&tmp, dest).map_err(|e| RepairError::Io(sanitize_reason(&e.to_string())))?;
 
     Ok(RepairReport {
         entries_copied,
@@ -709,6 +783,83 @@ mod tests {
         let path = dir.join("sample.xlsx");
         write_workbook_copy(&grid, &path, false).expect("write sample");
         path
+    }
+
+    #[test]
+    fn repair_never_uses_the_source_as_its_temporary_file() {
+        let dir = temp_dir("source-collision");
+        let src = dir.join("fixed.gridloom-tmp.xlsx");
+        std::fs::rename(sample_workbook(&dir), &src).expect("name source");
+        let original = std::fs::read(&src).expect("source bytes");
+        let dest = dir.join("fixed.xlsx");
+        repair_workbook_copy(&src, &dest, &AnalysisLimits::default(), false).expect("repair copy");
+        assert_eq!(std::fs::read(&src).expect("source must remain"), original);
+        assert!(dest.is_file());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unreadable_worksheet_cannot_replace_a_previous_copy() {
+        let dir = temp_dir("invalid-sheet");
+        let limits = AnalysisLimits::default();
+        let dest = sample_workbook(&dir);
+        let original = std::fs::read(&dest).expect("previous copy");
+        let mut package = salvage_entries(&dest, &limits).expect("sample entries");
+        let sheet = package
+            .entries
+            .iter_mut()
+            .find(|(name, _)| name == "xl/worksheets/sheet1.xml")
+            .expect("worksheet");
+        sheet.1 = b"<worksheet><sheetData><row><c r=\"A1\"><v>1</v></c>".to_vec();
+        let damaged = dir.join("damaged.xlsx");
+        write_package(&package.entries, &damaged).expect("write partial worksheet");
+        assert_eq!(
+            repair_workbook_copy(&damaged, &dest, &limits, true),
+            Err(RepairError::ValidationFailed)
+        );
+        assert_eq!(std::fs::read(&dest).unwrap(), original);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn repair_refuses_dangling_symlink_destination_without_overwrite() {
+        let dir = temp_dir("dangling-destination");
+        let src = sample_workbook(&dir);
+        let dest = dir.join("copy.xlsx");
+        let missing = dir.join("missing.xlsx");
+        std::os::unix::fs::symlink(&missing, &dest).unwrap();
+        assert_eq!(
+            repair_workbook_copy(&src, &dest, &AnalysisLimits::default(), false),
+            Err(RepairError::DestinationExists(dest.clone()))
+        );
+        assert_eq!(std::fs::read_link(&dest).unwrap(), missing);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reservation_fallback_preserves_existing_files_and_cleans_up_failed_writes() {
+        let dir = temp_dir("reservation");
+        let tmp = dir.join("ready.xlsx");
+        let dest = dir.join("copy.xlsx");
+        assert!(publish_with_reservation(&tmp, &dest).is_err());
+        assert!(!dest.exists());
+
+        std::fs::write(&tmp, b"first").unwrap();
+        publish_with_reservation(&tmp, &dest).expect("publish without hard links");
+        assert!(!tmp.exists());
+        std::fs::write(&tmp, b"second").unwrap();
+        assert_eq!(
+            publish_with_reservation(&tmp, &dest).unwrap_err().kind(),
+            std::io::ErrorKind::AlreadyExists
+        );
+        assert_eq!(std::fs::read(&dest).unwrap(), b"first");
+        publish_copy(&tmp, &dest, true).expect("confirmed replacement");
+        assert_eq!(std::fs::read(&dest).unwrap(), b"second");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -84,13 +84,18 @@ impl Discovery {
     /// True when traversal hit any configured limit or skipped an entry that
     /// may have contained workbook data.
     pub fn is_partial(&self) -> bool {
+        self.has_incomplete_inventory() || self.stats.unsupported_spreadsheet_files > 0
+    }
+
+    /// Unsupported spreadsheets still have known filenames unless the
+    /// skip-record limit was hit. Their presence alone leaves names complete.
+    pub(crate) fn has_incomplete_inventory(&self) -> bool {
         !self.limit_hits.is_empty()
             || self.stats.symlinks_skipped > 0
             || self.stats.unreadable_directories > 0
             || self.stats.unreadable_files > 0
             || self.stats.path_escape_skipped > 0
             || self.stats.non_utf8_paths > 0
-            || self.stats.unsupported_spreadsheet_files > 0
             || self.stats.candidate_files_skipped_after_limit > 0
             || self.stats.depth_skipped_directories > 0
     }
@@ -222,6 +227,7 @@ fn visit_dir(
     is_cancelled: &dyn Fn() -> bool,
 ) -> VisitOutcome {
     let mut children: Vec<(OsString, PathBuf, fs::FileType)> = Vec::new();
+    let mut outcome = VisitOutcome::Continue;
 
     for entry_result in entries {
         if is_cancelled() {
@@ -234,8 +240,12 @@ fn visit_dir(
                     limit: limits.max_entries,
                 },
             );
-            return VisitOutcome::LimitReached;
+            // Stop collecting entries, but still classify every file that
+            // already counted toward the budget in this directory.
+            outcome = VisitOutcome::LimitReached;
+            break;
         }
+        discovery.stats.entries_seen += 1;
         let entry = match entry_result {
             Ok(entry) => entry,
             Err(_) => {
@@ -243,7 +253,6 @@ fn visit_dir(
                 continue;
             }
         };
-        discovery.stats.entries_seen += 1;
         let file_type = match entry.file_type() {
             Ok(file_type) => file_type,
             Err(_) => {
@@ -266,6 +275,9 @@ fn visit_dir(
         }
         if file_type.is_dir() {
             discovery.stats.directories_seen += 1;
+            if outcome == VisitOutcome::LimitReached {
+                continue;
+            }
             if depth >= limits.max_depth {
                 discovery.stats.depth_skipped_directories += 1;
                 push_limit(
@@ -287,7 +299,7 @@ fn visit_dir(
                         is_cancelled,
                     ) {
                         VisitOutcome::Cancelled => return VisitOutcome::Cancelled,
-                        VisitOutcome::LimitReached => return VisitOutcome::LimitReached,
+                        VisitOutcome::LimitReached => outcome = VisitOutcome::LimitReached,
                         VisitOutcome::Continue => {}
                     }
                 }
@@ -302,7 +314,7 @@ fn visit_dir(
         }
     }
 
-    VisitOutcome::Continue
+    outcome
 }
 
 fn handle_file(root: &Path, path: &Path, limits: &ScanLimits, discovery: &mut Discovery) {

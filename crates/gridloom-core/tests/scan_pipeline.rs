@@ -207,6 +207,26 @@ fn external_link_targets_present_in_the_folder_are_not_flagged() {
 }
 
 #[test]
+fn incomplete_discovery_does_not_confirm_missing_links() {
+    let temp = TempDir::new("link-target-skipped");
+    copy_fixture("external_refs.xlsx", &temp.path().join("A.xlsx"));
+    copy_fixture("simple.xlsx", &temp.path().join("Budget2024.xlsx"));
+    let limits = ScanLimits {
+        max_files: 1,
+        ..ScanLimits::default()
+    };
+    let report = scan_directory(temp.path(), &limits).expect("limited scan");
+    assert_eq!(report.status, ScanStatus::Partial);
+    assert_eq!(report.totals.skipped_files, 1);
+    assert_eq!(
+        details_with_rule(&report, "LINK.EXTERNAL_REFERENCE").len(),
+        3
+    );
+    assert!(details_with_rule(&report, "LINK.TARGET_MISSING").is_empty());
+    assert!(coverage_codes(&report).contains(&"LINK_TARGET_CHECK_INCOMPLETE"));
+}
+
+#[test]
 fn fixture_scan_reports_inventory_findings_and_coverage() {
     let report = scan_directory(&fixture_root(), &ScanLimits::default()).expect("fixture scan");
 
@@ -238,7 +258,7 @@ fn fixture_scan_reports_inventory_findings_and_coverage() {
     assert_eq!(report.totals.findings_by_severity.high, 2);
     assert_eq!(report.totals.findings_by_severity.medium, 3);
     assert_eq!(report.totals.findings_by_severity.low, 6);
-    assert_eq!(report.totals.findings_by_severity.info, 2);
+    assert_eq!(report.totals.findings_by_severity.info, 3);
 
     assert_eq!(report.files.len(), 13);
     assert_eq!(
@@ -285,12 +305,26 @@ fn fixture_scan_reports_inventory_findings_and_coverage() {
         details_with_rule(&report, "FILE.UNSUPPORTED_FORMAT").len(),
         1
     );
-    // Only dynamic.xlsx keeps an uninspected-feature finding (INDIRECT);
-    // defined_names.xlsx no longer has one because its names resolve through
-    // their definitions.
+    // Static feature inventory counts table parts separately from formula
+    // dependencies. Defined names resolve without an additional finding.
+    let uninspected = details_with_rule(&report, "ANALYSIS.FEATURE_UNINSPECTED");
     assert_eq!(
-        details_with_rule(&report, "ANALYSIS.FEATURE_UNINSPECTED").len(),
-        1
+        uninspected
+            .iter()
+            .map(|f| (f.relative_path.as_deref(), f.severity))
+            .collect::<Vec<_>>(),
+        vec![
+            (Some("dynamic.xlsx"), Severity::Low),
+            (Some("structured.xlsx"), Severity::Info),
+        ]
+    );
+    assert_eq!(
+        file_record(&report, "structured.xlsx")
+            .coverage
+            .iter()
+            .find(|note| note.code == "TABLES_PRESENT")
+            .and_then(|note| note.count),
+        Some(1)
     );
     assert!(details_with_rule(&report, "FILE.RESOURCE_LIMIT").is_empty());
 
@@ -358,6 +392,7 @@ fn fixture_scan_reports_inventory_findings_and_coverage() {
             "LIMITATION_VBA_INSPECTION",
             "LIMITATION_DEFINED_NAME_SCOPE",
             "LIMITATION_STRUCTURED_TABLES",
+            "LIMITATION_FEATURE_INVENTORY",
             "DISCOVERY_UNSUPPORTED_FILES",
         ]
     );
@@ -796,12 +831,31 @@ fn traversal_stops_at_max_entries_and_records_the_limit() {
     let report = scan_directory(temp.path(), &limits).expect("entry-limited scan");
     assert_eq!(report.status, ScanStatus::Partial);
     assert_eq!(report.discovery.stats.entries_seen, 2);
-    assert!(report.totals.candidate_files <= 2);
+    assert_eq!(report.totals.candidate_files, 2);
+    assert_eq!(report.totals.parsed_files, 2);
     assert_eq!(
         report.discovery.limit_hits,
         vec![DiscoveryLimit::MaxEntries { limit: 2 }]
     );
     assert!(coverage_codes(&report).contains(&"DISCOVERY_MAX_ENTRIES"));
+}
+
+#[test]
+fn nested_entry_limit_keeps_already_counted_siblings() {
+    let temp = TempDir::new("nested-entries");
+    for name in ["a/child.xlsx", "a/second.xlsx", "z.xlsx"] {
+        copy_fixture("simple.xlsx", &temp.path().join(name));
+    }
+    // The root directory accounts for two entries before descending into a/.
+    let limits = ScanLimits {
+        max_entries: 3,
+        ..ScanLimits::default()
+    };
+    let report = scan_directory(temp.path(), &limits).expect("nested scan");
+    assert_eq!(report.status, ScanStatus::Partial);
+    assert_eq!(report.discovery.stats.entries_seen, 3);
+    assert_eq!(report.totals.parsed_files, 2);
+    assert_eq!(file_record(&report, "z.xlsx").status, FileStatus::Parsed);
 }
 
 #[test]

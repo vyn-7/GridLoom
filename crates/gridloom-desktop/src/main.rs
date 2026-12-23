@@ -843,6 +843,10 @@ pub struct CellRange {
 }
 
 impl CellRange {
+    fn intersects(self, (r0, c0, r1, c1): (usize, usize, usize, usize)) -> bool {
+        self.r0 <= r1 && self.r1 >= r0 && self.c0 <= c1 && self.c1 >= c0
+    }
+
     pub fn contains(&self, cell: &(usize, usize)) -> bool {
         let (r, c) = *cell;
         self.r0 <= r && r <= self.r1 && self.c0 <= c && c <= self.c1
@@ -857,10 +861,7 @@ impl CellRange {
     }
 }
 
-fn range_rect(
-    anchor: Option<(usize, usize)>,
-    end: Option<(usize, usize)>,
-) -> Option<CellRange> {
+fn range_rect(anchor: Option<(usize, usize)>, end: Option<(usize, usize)>) -> Option<CellRange> {
     let (r0, c0) = anchor?;
     let (r1, c1) = end.unwrap_or((r0, c0));
     Some(CellRange {
@@ -1071,7 +1072,8 @@ struct EditorState {
     relative_path: String,
     file_name: String,
     is_xlsm: bool,
-    grid: WorkbookGrid,
+    // Rendering and undo share immutable snapshots until the next edit.
+    grid: Arc<WorkbookGrid>,
     sheet: usize,
     selected: Option<(usize, usize)>,
     formula_buffer: String,
@@ -1091,8 +1093,8 @@ struct EditorState {
     /// Sheet pending removal confirmation (only asked when it has rows).
     remove_sheet_confirm: Option<usize>,
     /// Undo/redo: grid snapshots taken before each mutation.
-    undo_stack: Vec<WorkbookGrid>,
-    redo_stack: Vec<WorkbookGrid>,
+    undo_stack: Vec<Arc<WorkbookGrid>>,
+    redo_stack: Vec<Arc<WorkbookGrid>>,
     /// Find in sheet: open state, query, matches, and a pending jump.
     find_open: bool,
     find_buffer: String,
@@ -1123,6 +1125,102 @@ struct EditorState {
 const RECENT_COLORS_SHOWN: usize = 5;
 
 impl EditorState {
+    fn navigate(&mut self, input: &egui::InputState) {
+        use egui::Key;
+        use gridloom_core::edit::{GridValue, MAX_GRID_COLS, MAX_GRID_ROWS};
+        let Some(anchor) = self.selected else { return };
+        let Some(key) = [
+            Key::ArrowUp,
+            Key::ArrowDown,
+            Key::ArrowLeft,
+            Key::ArrowRight,
+            Key::Tab,
+            Key::Enter,
+            Key::PageDown,
+            Key::PageUp,
+            Key::Home,
+            Key::End,
+        ]
+        .into_iter()
+        .find(|&key| input.key_pressed(key)) else {
+            return;
+        };
+        let extend = input.modifiers.shift && !matches!(key, Key::Tab | Key::Enter);
+        let (row, col) = if extend {
+            self.range_end.unwrap_or(anchor)
+        } else {
+            anchor
+        };
+        let sheet = self.active_sheet();
+        let (top, left, bottom, right) = sheet.merge_at(row, col).unwrap_or((row, col, row, col));
+        let reverse = input.modifiers.shift;
+        let jump = input.modifiers.command;
+        let (r, c) = match key {
+            Key::Home => (if jump { 0 } else { row }, 0),
+            Key::End if jump => sheet.used_range().map_or((0, 0), |(_, _, r, c)| (r, c)),
+            Key::End => (row, MAX_GRID_COLS - 1),
+            Key::PageUp => (row.saturating_sub(20), col),
+            Key::PageDown => ((row + 20).min(MAX_GRID_ROWS - 1), col),
+            _ => {
+                let (mut r, mut c, dr, dc): (_, _, isize, isize) = match key {
+                    Key::ArrowUp => (top, col, -1, 0),
+                    Key::ArrowLeft => (row, left, 0, -1),
+                    Key::Tab if reverse => (row, left, 0, -1),
+                    Key::Tab | Key::ArrowRight => (row, right, 0, 1),
+                    Key::Enter if reverse => (top, col, -1, 0),
+                    _ => (bottom, col, 1, 0),
+                };
+                let to_edge = jump && !matches!(key, Key::Tab | Key::Enter);
+                let mut in_run = false;
+                while let (Some(nr), Some(nc)) =
+                    (r.checked_add_signed(dr), c.checked_add_signed(dc))
+                {
+                    if nr >= MAX_GRID_ROWS || nc >= MAX_GRID_COLS {
+                        break;
+                    }
+                    let hidden = sheet.hidden_rows.contains(&nr) || sheet.hidden_cols.contains(&nc);
+                    let filled = sheet.cell(nr, nc) != &GridValue::Empty;
+                    if in_run && !filled {
+                        break;
+                    }
+                    (r, c) = (nr, nc);
+                    if hidden {
+                        continue;
+                    }
+                    if !to_edge
+                        || (filled
+                            && !in_run
+                            && (r.abs_diff(row) + c.abs_diff(col) > 1
+                                || sheet.cell(row, col) == &GridValue::Empty))
+                    {
+                        break;
+                    }
+                    in_run = filled;
+                }
+                if sheet.hidden_rows.contains(&r) || sheet.hidden_cols.contains(&c) {
+                    return;
+                }
+                (r, c)
+            }
+        };
+        if extend {
+            self.range_end = Some((r, c));
+        } else {
+            self.select_cell(r, c);
+        }
+        self.find_scroll_pending = true;
+    }
+
+    fn select_cell(&mut self, row: usize, col: usize) {
+        let merge = self.active_sheet().merge_at(row, col);
+        let (r, c, end_r, end_c) = merge.unwrap_or((row, col, row, col));
+        self.selected = Some((r, c));
+        self.range_end = merge.map(|_| (end_r, end_c));
+        self.formula_buffer = self.active_sheet().cell(r, c).edit_text();
+        self.cell_edit = None;
+        self.formula_focus = false;
+    }
+
     /// Record a color as just used on `sheet`, newest first and deduped.
     fn remember_recent(
         slots: &mut Vec<(usize, gridloom_core::edit::Rgb)>,
@@ -1149,7 +1247,11 @@ impl EditorState {
 
     /// Snapshot the grid before a mutation so Ctrl+Z can restore it.
     fn begin_mutation(&mut self) {
-        self.undo_stack.push(self.grid.clone());
+        self.record_undo(self.grid.clone());
+    }
+
+    fn record_undo(&mut self, before: Arc<WorkbookGrid>) {
+        self.undo_stack.push(before);
         if self.undo_stack.len() > 50 {
             self.undo_stack.remove(0);
         }
@@ -1220,9 +1322,7 @@ impl EditorState {
             })
             .unwrap_or(0);
         let (r, c) = self.find_matches[after];
-        self.selected = Some((r, c));
-        self.cell_edit = None;
-        self.formula_buffer = self.grid.sheets[self.sheet].cell(r, c).edit_text();
+        self.select_cell(r, c);
         self.find_scroll_pending = true;
     }
 }
@@ -1244,6 +1344,13 @@ enum OverwriteConfirm {
         content: String,
     },
 }
+
+/// (grid snapshot, sheet, bounded preview) kept between frames.
+type CalcPreviewCache = (
+    std::sync::Weak<WorkbookGrid>,
+    usize,
+    Arc<std::collections::HashMap<(usize, usize), gridloom_core::edit::CachedValue>>,
+);
 
 struct GridLoomApp {
     state: Arc<AppState>,
@@ -1287,6 +1394,12 @@ struct GridLoomApp {
     result_dialog: Option<(String, String, Option<&'static str>)>,
     selected_workbook: Option<String>,
     editor: Option<EditorState>,
+    column_cache: Option<(std::sync::Weak<WorkbookGrid>, usize, Vec<f32>)>,
+    /// Bounded formula preview for the sheet in `calc_cache`'s key.
+    calc_cache: Option<CalcPreviewCache>,
+    /// Header resize drags in progress (set on the edge, cleared on release).
+    col_resize_drag: Option<usize>,
+    row_resize_drag: Option<usize>,
     overwrite_confirm: Option<OverwriteConfirm>,
     discard_editor_confirm: bool,
     /// Compact-shell library drawer visibility (always open at desktop widths).
@@ -1334,6 +1447,10 @@ impl GridLoomApp {
             result_dialog: None,
             selected_workbook: None,
             editor: None,
+            column_cache: None,
+            calc_cache: None,
+            col_resize_drag: None,
+            row_resize_drag: None,
             overwrite_confirm: None,
             discard_editor_confirm: false,
             library_open: true,
@@ -1796,7 +1913,7 @@ impl eframe::App for GridLoomApp {
         // before so evidence gets more room; the range keeps every row
         // usable at the minimum and caps how much width it can take.
         let compact_shell = ctx.input(|i| i.content_rect().width()) < 760.0;
-        if !compact_shell || self.library_open {
+        if self.library_open {
             egui::SidePanel::left("library")
                 .default_width(192.0)
                 .width_range(168.0..=280.0)
@@ -1819,11 +1936,17 @@ impl eframe::App for GridLoomApp {
         }
 
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(BG).inner_margin(if compact_shell {
-                egui::Margin::symmetric(10, 10)
-            } else {
-                egui::Margin::symmetric(24, 20)
-            }))
+            .frame(
+                egui::Frame::new()
+                    .fill(BG)
+                    .inner_margin(if self.screen == Screen::Editor {
+                        egui::Margin::symmetric(8, 6)
+                    } else if compact_shell {
+                        egui::Margin::symmetric(10, 10)
+                    } else {
+                        egui::Margin::symmetric(24, 20)
+                    }),
+            )
             .show(ctx, |ui| {
                 // Content enters with a 220ms ease-out fade and 8px rise when
                 // the screen, project, or section changes. Keyboard switches
@@ -2467,9 +2590,7 @@ impl GridLoomApp {
             RAIL_TEXT,
         );
 
-        // Compact shells get a library toggle beside the brand; desktop
-        // widths always show the library rail.
-        if band.width() < 760.0 {
+        let drag_start = {
             let toggle_rect = egui::Rect::from_center_size(
                 egui::pos2(brand_x + grid_g.size().x + loom_g.size().x + 24.0, cy),
                 egui::vec2(34.0, 28.0),
@@ -2501,13 +2622,14 @@ impl GridLoomApp {
             if lib_clicked {
                 self.library_open = !self.library_open;
             }
-        }
+            toggle_rect.right()
+        };
 
         // Window controls: three 26px circles, 4px apart, 8px from the right
         // edge - the same inset family as the vertical padding.
         let controls_right = band.right() - 8.0;
         let drag_rect = egui::Rect::from_min_max(
-            egui::pos2(band.left(), band.top()),
+            egui::pos2(drag_start, band.top()),
             egui::pos2(controls_right - 3.0 * 26.0 - 2.0 * 4.0, band.bottom()),
         );
         let drag_resp = ui.allocate_rect(drag_rect, egui::Sense::click_and_drag());
@@ -2936,9 +3058,12 @@ fn parse_a1_range(text: &str) -> Option<(usize, usize, usize, usize)> {
                 return None;
             }
             col = col * 26 + (ch.to_ascii_uppercase() as usize - 'A' as usize + 1);
+            if col > gridloom_core::edit::MAX_GRID_COLS {
+                return None;
+            }
         }
         let row: usize = digits.parse().ok()?;
-        if row == 0 || col == 0 {
+        if row == 0 || row > gridloom_core::edit::MAX_GRID_ROWS || col == 0 {
             return None;
         }
         Some((row - 1, col - 1))
@@ -3087,11 +3212,20 @@ fn color_selector(
     let enabled = ui.is_enabled();
     let (rect, resp) = ui.allocate_exact_size(
         egui::vec2(30.0, 26.0),
-        if enabled { egui::Sense::click() } else { egui::Sense::hover() },
+        if enabled {
+            egui::Sense::click()
+        } else {
+            egui::Sense::hover()
+        },
     );
     let painter = ui.painter();
     painter.rect_filled(rect, 5, if resp.hovered() { BG_RAISED } else { BG_CARD });
-    painter.rect_stroke(rect, 5, stroke(1.0, STROKE_STRONG), egui::StrokeKind::Inside);
+    painter.rect_stroke(
+        rect,
+        5,
+        stroke(1.0, STROKE_STRONG),
+        egui::StrokeKind::Inside,
+    );
     let face = egui::Rect::from_min_size(
         egui::pos2(rect.left() + 4.0, rect.center().y - 7.0),
         egui::vec2(16.0, 14.0),
@@ -3287,7 +3421,7 @@ impl EditorState {
 
     fn active_sheet_mut(&mut self) -> &mut gridloom_core::edit::SheetGrid {
         let idx = self.sheet.min(self.grid.sheets.len().saturating_sub(1));
-        &mut self.grid.sheets[idx]
+        &mut Arc::make_mut(&mut self.grid).sheets[idx]
     }
 
     /// Apply a format patch derived from the anchor cell to the whole
@@ -3369,15 +3503,27 @@ const RIBBON_ROW_H: f32 = 28.0;
 /// most, plus the ones the scanner treats specially (INDEX, MATCH).
 const FORMULA_CATALOG: &[(&str, &str, &str)] = &[
     ("SUM", "SUM(number, …)", "Adds its arguments"),
-    ("AVERAGE", "AVERAGE(number, …)", "Arithmetic mean of the arguments"),
+    (
+        "AVERAGE",
+        "AVERAGE(number, …)",
+        "Arithmetic mean of the arguments",
+    ),
     ("COUNT", "COUNT(value, …)", "Counts numeric values"),
     ("COUNTA", "COUNTA(value, …)", "Counts non-empty values"),
     ("MIN", "MIN(number, …)", "Smallest value"),
     ("MAX", "MAX(number, …)", "Largest value"),
-    ("ROUND", "ROUND(number, digits)", "Rounds to the given digits"),
+    (
+        "ROUND",
+        "ROUND(number, digits)",
+        "Rounds to the given digits",
+    ),
     ("ABS", "ABS(number)", "Absolute value"),
     ("IF", "IF(test, then, else)", "Branches on a condition"),
-    ("IFERROR", "IFERROR(value, fallback)", "Replaces errors with a fallback"),
+    (
+        "IFERROR",
+        "IFERROR(value, fallback)",
+        "Replaces errors with a fallback",
+    ),
     ("CONCAT", "CONCAT(text, …)", "Joins text values"),
     ("LEFT", "LEFT(text, n)", "First n characters"),
     ("RIGHT", "RIGHT(text, n)", "Last n characters"),
@@ -3386,8 +3532,16 @@ const FORMULA_CATALOG: &[(&str, &str, &str)] = &[
     ("TEXT", "TEXT(value, format)", "Formats a value as text"),
     ("TODAY", "TODAY()", "The current date"),
     ("NOW", "NOW()", "The current date and time"),
-    ("SUMIF", "SUMIF(range, test, [sum_range])", "Conditional sum"),
-    ("VLOOKUP", "VLOOKUP(key, range, col, [exact])", "Looks up in a table"),
+    (
+        "SUMIF",
+        "SUMIF(range, test, [sum_range])",
+        "Conditional sum",
+    ),
+    (
+        "VLOOKUP",
+        "VLOOKUP(key, range, col, [exact])",
+        "Looks up in a table",
+    ),
     ("INDEX", "INDEX(range, row, [col])", "Value at a position"),
     ("MATCH", "MATCH(key, range, [type])", "Position of a value"),
 ];
@@ -3408,9 +3562,7 @@ fn trailing_partial_function(buffer: &str) -> String {
     if !buffer.trim_start().starts_with('=') {
         return String::new();
     }
-    let start = buffer
-        .rfind(['(', ',', ';', '='])
-        .map_or(0, |i| i + 1);
+    let start = buffer.rfind(['(', ',', ';', '=']).map_or(0, |i| i + 1);
     let tail = &buffer[start..];
     if tail.is_empty() || !tail.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
         return String::new();
@@ -3478,16 +3630,178 @@ fn ribbon_group(ui: &mut egui::Ui, caption: &str, contents: impl FnOnce(&mut egu
     ui.add_space(4.0);
 }
 
+struct CellEditor {
+    rect: egui::Rect,
+    anchor: (usize, usize),
+    last_r: usize,
+    font: egui::FontId,
+    text_color: egui::Color32,
+    align: egui::Align,
+    wrap: bool,
+}
+
+impl CellEditor {
+    fn show(self, ui: &mut egui::Ui, editor: &mut EditorState) {
+        let (r, c) = self.anchor;
+        let mut buffer = editor.cell_edit_buffer.clone();
+        let h = self.align;
+        // A merge can extend past the visible slice (anchor scrolled off,
+        // or crossing the freeze split). Edit inside the part that is
+        // actually on screen, where the user clicked, instead of placing
+        // the full box above the viewport and losing the text there.
+        let old_clip = ui.clip_rect();
+        let visible = self.rect.intersect(old_clip);
+        let rect = if visible.width() >= 8.0 && visible.height() >= 8.0 {
+            visible
+        } else {
+            self.rect
+        };
+        let margin = egui::Margin {
+            left: if h == egui::Align::Max { 6 } else { 4 },
+            right: if h == egui::Align::Center { 4 } else { 6 },
+            top: if self.wrap { 3 } else { 0 },
+            bottom: 0,
+        };
+        let mut layout = |ui: &egui::Ui, text: &dyn egui::TextBuffer, _: f32| {
+            ui.painter().layout(
+                text.as_str().to_owned(),
+                self.font.clone(),
+                self.text_color,
+                (rect.width() - 12.0).max(1.0),
+            )
+        };
+        let mut edit = egui::TextEdit::singleline(&mut buffer)
+            .id(ui.make_persistent_id(("sheet-cell", editor.sheet, r, c)))
+            .frame(false)
+            .margin(margin)
+            .min_size(rect.size())
+            .font(self.font.clone())
+            .text_color(self.text_color)
+            .horizontal_align(h)
+            .vertical_align(if self.wrap {
+                egui::Align::Min
+            } else {
+                egui::Align::Center
+            });
+        if self.wrap {
+            edit = edit.layouter(&mut layout);
+        }
+        ui.set_clip_rect(old_clip.intersect(rect));
+        let response = ui.place(rect, edit);
+        ui.set_clip_rect(old_clip);
+        if editor.cell_edit_focus_pending {
+            response.request_focus();
+            editor.cell_edit_focus_pending = false;
+        }
+        let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
+        if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            editor.cell_edit = None;
+            response.surrender_focus();
+        } else if response.lost_focus() || enter {
+            if buffer != editor.active_sheet().cell(r, c).edit_text() {
+                editor.begin_mutation();
+                let sheet = editor.active_sheet_mut();
+                sheet.ensure(r, c);
+                sheet.rows[r][c] = gridloom_core::edit::GridValue::parse_edit_text(&buffer);
+                editor.dirty = true;
+            }
+            if enter {
+                editor.select_cell(
+                    (self.last_r + 1).min(gridloom_core::edit::MAX_GRID_ROWS - 1),
+                    c,
+                );
+            } else if editor.selected == Some(self.anchor) {
+                editor.select_cell(r, c);
+            }
+            editor.cell_edit = None;
+            response.surrender_focus();
+        } else {
+            editor.cell_edit_buffer = buffer;
+        }
+    }
+}
+
+/// Width of the header edge that resizes (the rest selects).
+const HEADER_RESIZE_ZONE: f32 = 6.0;
+
+/// Live size readout that follows the pointer during a header resize drag:
+/// the new size, in the units the file stores (Excel shows the same way).
+fn draw_size_readout(ctx: &egui::Context, at: egui::Pos2, label: &str) {
+    let painter = ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Tooltip,
+        egui::Id::new("size-readout"),
+    ));
+    let galley = painter.layout_no_wrap(label.to_owned(), egui::FontId::proportional(11.0), TEXT);
+    let mut rect = egui::Rect::from_min_size(
+        at + egui::vec2(10.0, 14.0),
+        galley.size() + egui::vec2(12.0, 8.0),
+    );
+    let screen = ctx.input(|i| i.content_rect());
+    if rect.right() > screen.right() {
+        rect = rect.translate(egui::vec2(screen.right() - rect.right(), 0.0));
+    }
+    if rect.bottom() > screen.bottom() {
+        rect = rect.translate(egui::vec2(0.0, screen.bottom() - rect.bottom()));
+    }
+    painter.rect_filled(rect, 3.0, BG_RAISED);
+    painter.rect_stroke(
+        rect,
+        3.0,
+        stroke(1.0, STROKE_STRONG),
+        egui::StrokeKind::Inside,
+    );
+    painter.galley(rect.left_top() + egui::vec2(6.0, 4.0), galley, TEXT);
+}
+
+/// Height (points) that fits row `r`: the tallest wrapped content, at
+/// least one line at the row's largest font. Widths are the zoomed paint
+/// widths, so the estimate matches what is on screen.
+fn autofit_row_height_points(
+    sheet: &gridloom_core::edit::SheetGrid,
+    r: usize,
+    widths: &[f32],
+    zoom: f32,
+) -> f32 {
+    let mut needed_px = 21.0_f32;
+    for (c, value) in sheet
+        .rows
+        .get(r)
+        .into_iter()
+        .flat_map(|row| row.iter().enumerate())
+    {
+        let (eff_r, eff_c, _, last_c) = sheet.merge_at(r, c).unwrap_or((r, c, r, c));
+        if (eff_r, eff_c) != (r, c) {
+            continue;
+        }
+        let fmt = sheet.format_at(r, c);
+        let size = fmt.size.clamp(8.0, 20.0);
+        let text = value.value_text();
+        let lines = if fmt.wrap && !text.is_empty() {
+            let span: f32 = widths
+                .get(c..=last_c.min(widths.len().saturating_sub(1)))
+                .map_or(0.0, |w| w.iter().sum());
+            let chars_per_line = (span / (size * zoom * 0.58)).max(1.0);
+            (text.chars().count() as f32 / chars_per_line)
+                .ceil()
+                .max(1.0)
+        } else {
+            1.0
+        };
+        needed_px = needed_px.max(lines * size * zoom * 1.35 + 6.0 * zoom);
+    }
+    ((needed_px / zoom.max(0.01)) * 0.75).clamp(6.0, gridloom_core::edit::MAX_ROW_HEIGHT_POINTS)
+}
+
 /// Parameters for painting one editor grid row (shared by pinned freeze
 /// rows and the scrolling body so both render identically).
 struct EditorRowPaint<'a> {
+    offsets: &'a [f32],
     sheet: &'a gridloom_core::edit::SheetGrid,
     /// Frozen-row count: merges crossing the boundary center their text
     /// inside the anchor's pane.
     freeze_rows: usize,
     widths: &'a [f32],
     cols: usize,
-    cell_h: f32,
     row_w: f32,
     selected: Option<(usize, usize)>,
     range_end: Option<(usize, usize)>,
@@ -3497,12 +3811,16 @@ struct EditorRowPaint<'a> {
     find_set: &'a std::collections::HashSet<(usize, usize)>,
     find_scroll_pending: bool,
     zoom: f32,
+    /// Bounded local formula preview for this sheet (display only; saved
+    /// copies keep the file's cached results and recalculate on load).
+    calc: &'a std::collections::HashMap<(usize, usize), gridloom_core::edit::CachedValue>,
 }
 
 impl GridLoomApp {
     /// Excel-style ribbon: tab strip plus one scrollable group row. Every
-    /// visible control works on the live grid; nothing here evaluates
-    /// formulas (cached values stay what the file stored).
+    /// visible control works on the live grid. Formula cells show the
+    /// bounded local preview (see `calc_preview`); stored formulas and
+    /// their file caches stay untouched.
     fn draw_ribbon(&mut self, ui: &mut egui::Ui) {
         let Some(state) = self.editor.clone() else {
             return;
@@ -3535,9 +3853,7 @@ impl GridLoomApp {
             .id_salt("editor-ribbon")
             .show(ui, |ui| {
                 ui.horizontal(|ui| match state.ribbon_tab {
-                    RibbonTab::Home => {
-                                        self.draw_ribbon_home(ui, &anchor_fmt, has_sel)
-                    }
+                    RibbonTab::Home => self.draw_ribbon_home(ui, &anchor_fmt, has_sel),
                     RibbonTab::Insert => self.draw_ribbon_insert(ui, &state),
                     RibbonTab::Data => self.draw_ribbon_data(ui, &state),
                     RibbonTab::View => self.draw_ribbon_view(ui, &state),
@@ -3906,7 +4222,7 @@ impl GridLoomApp {
                 let mut dup = clone;
                 dup.name = name;
                 let at = ed.sheet + 1;
-                ed.grid.sheets.insert(at, dup);
+                Arc::make_mut(&mut ed.grid).sheets.insert(at, dup);
                 ed.sheet = at;
                 ed.dirty = true;
             }
@@ -3917,7 +4233,9 @@ impl GridLoomApp {
                         && ed.sheet > 0
                     {
                         ed.begin_mutation();
-                        ed.grid.sheets.swap(ed.sheet, ed.sheet - 1);
+                        Arc::make_mut(&mut ed.grid)
+                            .sheets
+                            .swap(ed.sheet, ed.sheet - 1);
                         ed.sheet -= 1;
                         ed.dirty = true;
                     }
@@ -3928,7 +4246,9 @@ impl GridLoomApp {
                         && ed.sheet + 1 < ed.grid.sheets.len()
                     {
                         ed.begin_mutation();
-                        ed.grid.sheets.swap(ed.sheet, ed.sheet + 1);
+                        Arc::make_mut(&mut ed.grid)
+                            .sheets
+                            .swap(ed.sheet, ed.sheet + 1);
                         ed.sheet += 1;
                         ed.dirty = true;
                     }
@@ -4011,7 +4331,49 @@ impl GridLoomApp {
         });
     }
 
-    fn draw_ribbon_data(&mut self, ui: &mut egui::Ui, _state: &EditorState) {
+    fn draw_ribbon_data(&mut self, ui: &mut egui::Ui, state: &EditorState) {
+        ribbon_group(ui, "Filter", |ui| {
+            let sheet = state.active_sheet();
+            let active = sheet.auto_filter.is_some();
+            let filter = state.selected.and_then(|(r, c)| {
+                let (r0, c0, r1, c1) = sheet
+                    .auto_filter
+                    .as_ref()
+                    .map(|f| f.range())
+                    .or_else(|| sheet.used_range())?;
+                let text = sheet.cell(r, c).value_text();
+                (r > r0
+                    && r <= r1
+                    && (c0..=c1).contains(&c)
+                    && !text.is_empty()
+                    && (active || !sheet.hidden_rows.iter().any(|&row| row > r0 && row <= r1)))
+                .then_some((r0, c0, r1, c1, c, text))
+            });
+            if ui.add_enabled(filter.is_some(), egui::Button::new("By cell value"))
+                .on_hover_text("Keep rows matching this cell. The first used row is the header.")
+                .on_disabled_hover_text("Select a nonempty cell below the header. Unhide rows before starting a filter.")
+                .clicked()
+                && let Some((r0, c0, r1, c1, col, text)) = filter
+                && let Some(ed) = self.editor.as_mut()
+            {
+                ed.begin_mutation();
+                let sh = ed.active_sheet_mut();
+                let f = sh.auto_filter.get_or_insert_with(|| gridloom_core::edit::AutoFilterState::new(r0, c0, r1, c1));
+                f.shown.insert(col, [text].into_iter().collect());
+                sh.apply_auto_filter();
+                ed.dirty = true;
+            }
+            if ui
+                .add_enabled(active, egui::Button::new("Clear filter"))
+                .on_hover_text("Remove the filter and show all rows in its range.")
+                .clicked()
+                && let Some(ed) = self.editor.as_mut()
+            {
+                ed.begin_mutation();
+                ed.active_sheet_mut().clear_auto_filter();
+                ed.dirty = true;
+            }
+        });
         ribbon_group(ui, "Sort", |ui| {
             if ribbon_button(ui, "Sort A to Z", false).clicked() {
                 self.ribbon_sort(false);
@@ -4086,13 +4448,6 @@ impl GridLoomApp {
                 }
             });
         });
-        ribbon_group(ui, "Scope", |ui| {
-            ui.label(
-                egui::RichText::new("Offline only. No external data connections are opened.")
-                    .size(10.0)
-                    .color(TEXT_SOFT),
-            );
-        });
     }
 
     fn draw_ribbon_view(&mut self, ui: &mut egui::Ui, state: &EditorState) {
@@ -4157,7 +4512,7 @@ impl GridLoomApp {
                 ed.dirty = true;
             }
         });
-        ribbon_group(ui, "Columns", |ui| {
+        ribbon_group(ui, "Size", |ui| {
             if ribbon_button(ui, "AutoFit columns", false).clicked()
                 && let Some(ed) = self.editor.as_mut()
             {
@@ -4186,6 +4541,39 @@ impl GridLoomApp {
             {
                 ed.begin_mutation();
                 ed.active_sheet_mut().col_widths.clear();
+                ed.dirty = true;
+            }
+            if ribbon_button(ui, "AutoFit rows", false).clicked()
+                && let Some(ed) = self.editor.as_mut()
+            {
+                ed.begin_mutation();
+                let sheet = ed.active_sheet_mut();
+                let cols = sheet.rows.iter().map(|r| r.len()).max().unwrap_or(0).max(1);
+                let widths: Vec<f32> = (0..cols)
+                    .map(|c| {
+                        if let Some(w) = sheet.col_widths.get(&c) {
+                            return (w * 7.0 + 10.0).clamp(28.0, 600.0);
+                        }
+                        let longest = (0..sheet.rows.len())
+                            .filter_map(|r| sheet.rows.get(r).and_then(|row| row.get(c)))
+                            .map(|v| v.value_text().len())
+                            .max()
+                            .unwrap_or(0);
+                        (longest as f32 * 6.2 + 22.0).clamp(64.0, 220.0)
+                    })
+                    .collect();
+                let row_count = sheet.rows.len().max(1);
+                for r in 0..row_count {
+                    let pt = autofit_row_height_points(sheet, r, &widths, 1.0);
+                    sheet.row_heights.insert(r, pt);
+                }
+                ed.dirty = true;
+            }
+            if ribbon_button(ui, "Reset heights", false).clicked()
+                && let Some(ed) = self.editor.as_mut()
+            {
+                ed.begin_mutation();
+                ed.active_sheet_mut().row_heights.clear();
                 ed.dirty = true;
             }
         });
@@ -4395,36 +4783,48 @@ impl GridLoomApp {
     }
 
     fn ribbon_merge(&mut self, unmerge: bool) {
-        let mut msg: Option<String> = None;
-        if let Some(ed) = self.editor.as_mut() {
-            if unmerge {
-                match ed.selected {
-                    Some((r, c)) => {
-                        ed.begin_mutation();
-                        if ed.active_sheet_mut().unmerge_at(r, c) {
-                            ed.dirty = true;
-                        } else {
-                            msg = Some("This cell is not in a merge.".to_string());
-                        }
-                    }
-                    None => msg = Some("Select a merged cell first.".to_string()),
-                }
-            } else {
-                match ed.selection_bounds() {
-                    Some((r0, c0, r1, c1)) => {
-                        ed.begin_mutation();
-                        match ed.active_sheet_mut().merge_range(r0, c0, r1, c1) {
-                            Ok(()) => ed.dirty = true,
-                            Err(e) => msg = Some(e),
-                        }
-                    }
-                    None => msg = Some("Select a range to merge.".to_string()),
-                }
+        // Merging joins the values as displayed, preview included.
+        let Some((grid, sheet_idx)) = self.editor.as_ref().map(|ed| (ed.grid.clone(), ed.sheet))
+        else {
+            return;
+        };
+        let preview = self.calc_preview(&grid, sheet_idx);
+        let Some(ed) = self.editor.as_mut() else {
+            return;
+        };
+        let Some((r0, c0, r1, c1)) = ed.selection_bounds() else {
+            return;
+        };
+        let bounds = CellRange { r0, c0, r1, c1 };
+        if unmerge {
+            if !ed
+                .active_sheet()
+                .merges
+                .iter()
+                .any(|&m| bounds.intersects(m))
+            {
+                return;
             }
+            ed.begin_mutation();
+            ed.active_sheet_mut()
+                .merges
+                .retain(|&m| !bounds.intersects(m));
+        } else {
+            let before = ed.grid.clone();
+            if let Err(message) = ed
+                .active_sheet_mut()
+                .merge_range_displayed(r0, c0, r1, c1, &preview)
+            {
+                self.push_toast(message, Tone::Error);
+                return;
+            }
+            ed.record_undo(before);
         }
-        if let Some(m) = msg {
-            self.push_toast(m, Tone::Error);
-        }
+        ed.selected = Some(bounds.start());
+        ed.range_end = Some(bounds.end());
+        ed.formula_buffer = ed.active_sheet().cell(r0, c0).edit_text();
+        ed.cell_edit = None;
+        ed.dirty = true;
     }
 
     /// Insert or delete rows/columns at the selection (Excel inserts as
@@ -4461,19 +4861,48 @@ impl GridLoomApp {
         }
     }
 
+    /// Bounded local formula preview for one sheet, cached per grid
+    /// snapshot. Editing a precedent makes a new snapshot, so the next
+    /// frame recomputes; unsupported formulas simply miss the map and
+    /// keep showing the file's cached result.
+    fn calc_preview(
+        &mut self,
+        grid: &Arc<WorkbookGrid>,
+        sheet: usize,
+    ) -> Arc<std::collections::HashMap<(usize, usize), gridloom_core::edit::CachedValue>> {
+        let key = Arc::downgrade(grid);
+        if let Some((cached_key, cached_sheet, values)) = &self.calc_cache
+            && *cached_sheet == sheet
+            && cached_key.ptr_eq(&key)
+        {
+            return values.clone();
+        }
+        let values = Arc::new(gridloom_core::calculate::preview(grid, sheet));
+        self.calc_cache = Some((key, sheet, values.clone()));
+        values
+    }
+
     /// Paint one grid row: row header, cells with fills/borders/text
     /// through each cell's format, merges (covered cells stay blank and
     /// select their top-left), in-cell editing, and selection input.
     /// Returns true when it consumed a pending find scroll jump.
-    fn paint_editor_row(&mut self, ui: &mut egui::Ui, p: &EditorRowPaint, r: usize) -> bool {
+    fn paint_editor_row(
+        &mut self,
+        ui: &mut egui::Ui,
+        p: &EditorRowPaint,
+        r: usize,
+        overlay: &mut Option<CellEditor>,
+    ) -> bool {
         let mut scrolled = false;
+        let cell_h = p.offsets[r + 1] - p.offsets[r];
+        ui.spacing_mut().interact_size.y = cell_h;
         let sheet = p.sheet;
         let selected = p.selected;
         ui.horizontal(|ui| {
-            let (head_rect, head_resp) = ui
-                .allocate_exact_size(egui::vec2(p.row_w, p.cell_h), egui::Sense::click_and_drag());
-            let row_active = selected.map(|(sr, _)| sr) == Some(r)
-                || range_rect(p.selected, p.range_end).is_some_and(|b| b.contains(&(r, 0)));
+            let (head_rect, head_resp) =
+                ui.allocate_exact_size(egui::vec2(p.row_w, cell_h), egui::Sense::click_and_drag());
+            let row_active =
+                range_rect(p.selected, p.range_end).is_some_and(|b| (b.r0..=b.r1).contains(&r));
             ui.painter().rect_filled(head_rect, 0, BG_SUNK);
             if row_active {
                 ui.painter().rect_filled(head_rect, 0, ACCENT_SOFT);
@@ -4486,8 +4915,71 @@ impl GridLoomApp {
                 if row_active { ACCENT_INK } else { TEXT_SOFT },
             );
             let shift = ui.input(|i| i.modifiers.shift);
-            if head_resp.double_clicked() {
+            // Resize affordance: the bottom edge of the row header. The
+            // rest of the header selects the row; the edge resizes it,
+            // with a resize cursor, a lit grip and a live readout.
+            let pointer = ui.input(|i| i.pointer.interact_pos());
+            let on_resize_edge = pointer.is_some_and(|pos| {
+                pos.x >= head_rect.left()
+                    && pos.x <= head_rect.right()
+                    && pos.y > head_rect.bottom() - HEADER_RESIZE_ZONE
+                    && pos.y <= head_rect.bottom()
+            });
+            // Classify by where the press started: by drag_started the
+            // pointer has already moved out of the thin edge zone.
+            let pressed_on_edge = ui.input(|i| i.pointer.press_origin()).is_some_and(|pos| {
+                pos.x >= head_rect.left()
+                    && pos.x <= head_rect.right()
+                    && pos.y > head_rect.bottom() - HEADER_RESIZE_ZONE
+                    && pos.y <= head_rect.bottom()
+            });
+            if head_resp.drag_started() && pressed_on_edge {
+                self.row_resize_drag = Some(r);
                 if let Some(ed) = self.editor.as_mut() {
+                    ed.begin_mutation();
+                }
+            }
+            if head_resp.drag_stopped() && self.row_resize_drag == Some(r) {
+                self.row_resize_drag = None;
+            }
+            let resizing_this = self.row_resize_drag == Some(r);
+            if on_resize_edge || resizing_this {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeRow);
+            }
+            {
+                let painter = ui.painter();
+                painter.line_segment(
+                    [head_rect.left_bottom(), head_rect.right_bottom()],
+                    stroke(1.0, STROKE_STRONG),
+                );
+                if on_resize_edge || resizing_this {
+                    let y = head_rect.bottom() - 1.0;
+                    painter.line_segment(
+                        [
+                            egui::pos2(head_rect.left(), y),
+                            egui::pos2(head_rect.right(), y),
+                        ],
+                        stroke(2.0, ACCENT_INK),
+                    );
+                    let grip_y = head_rect.bottom() - 4.0;
+                    painter.line_segment(
+                        [
+                            egui::pos2(head_rect.center().x - 5.0, grip_y),
+                            egui::pos2(head_rect.center().x + 5.0, grip_y),
+                        ],
+                        stroke(2.0, ACCENT_INK),
+                    );
+                }
+            }
+            if head_resp.double_clicked() {
+                if on_resize_edge {
+                    if let Some(ed) = self.editor.as_mut() {
+                        ed.begin_mutation();
+                        let pt = autofit_row_height_points(ed.active_sheet(), r, p.widths, p.zoom);
+                        ed.active_sheet_mut().row_heights.insert(r, pt);
+                        ed.dirty = true;
+                    }
+                } else if let Some(ed) = self.editor.as_mut() {
                     ed.begin_mutation();
                     let sh = ed.active_sheet_mut();
                     if sh.hidden_rows.contains(&r) {
@@ -4496,6 +4988,22 @@ impl GridLoomApp {
                         sh.hidden_rows.insert(r);
                     }
                     ed.dirty = true;
+                }
+            } else if resizing_this && head_resp.dragged() {
+                let delta = head_resp.drag_delta().y;
+                if delta != 0.0
+                    && let Some(ed) = self.editor.as_mut()
+                {
+                    let cur = p.offsets[r + 1] - p.offsets[r];
+                    let pt = (((cur + delta) / p.zoom) * 0.75)
+                        .clamp(6.0, gridloom_core::edit::MAX_ROW_HEIGHT_POINTS);
+                    ed.active_sheet_mut().row_heights.insert(r, pt);
+                    ed.dirty = true;
+                    if let (Some(pos), Some(pt)) =
+                        (pointer, ed.active_sheet().row_heights.get(&r).copied())
+                    {
+                        draw_size_readout(ui.ctx(), pos, &format!("{pt:.0} pt"));
+                    }
                 }
             } else if head_resp.dragged() {
                 if let Some(ed) = self.editor.as_mut() {
@@ -4520,70 +5028,79 @@ impl GridLoomApp {
                 ed.cell_edit = None;
                 ed.formula_buffer = ed.active_sheet().cell(r, 0).edit_text();
             }
-            head_resp.on_hover_text(format!(
-                "Row {}. Click to select the row; double-click to hide or show it.",
-                r + 1
-            ));
+            head_resp.on_hover_text(if on_resize_edge || resizing_this {
+                format!(
+                    "Row {}. Drag the bottom edge to resize; double-click it to auto-fit.",
+                    r + 1
+                )
+            } else {
+                format!(
+                    "Row {}. Click to select the row; double-click to hide or show it.",
+                    r + 1
+                )
+            });
             for c in 0..p.cols {
-                let width = p.widths[c];
-                let (rect, response) = ui.allocate_exact_size(
-                    egui::vec2(width, p.cell_h),
-                    egui::Sense::click_and_drag(),
-                );
+                let merge = sheet.merge_at(r, c);
+                if merge.is_some_and(|(_, left, _, _)| c != left) {
+                    continue;
+                }
+                let (eff_r, eff_c, last_r, last_c) = merge.unwrap_or((r, c, r, c));
+                let width: f32 = p.widths[c..=last_c.min(p.cols - 1)].iter().sum();
                 if width < 4.0 {
                     continue;
                 }
-                // Right-click: the paste-special and clear modes, where
-                // Excel keeps them - the Clipboard group stays three icons.
+                let (rect, response) = ui
+                    .allocate_exact_size(egui::vec2(width, cell_h), egui::Sense::click_and_drag());
+                if response.secondary_clicked()
+                    && let Some(editor) = self.editor.as_mut()
+                    && !range_rect(editor.selected, editor.range_end)
+                        .is_some_and(|b| b.contains(&(eff_r, eff_c)))
+                {
+                    editor.select_cell(eff_r, eff_c);
+                }
                 response.context_menu(|ui| {
-                    // Excel switches the selection to the cell under the
-                    // right click when it is outside the current selection,
-                    // so the menu's actions hit that cell.
-                    if ui.input(|i| i.pointer.secondary_pressed())
-                        && let Some(editor) = self.editor.as_mut()
-                    {
-                        let inside = range_rect(editor.selected, editor.range_end)
-                            .is_some_and(|b| b.contains(&(r, c)));
-                        if !inside {
-                            editor.selected = Some((r, c));
-                            editor.range_end = None;
-                            editor.cell_edit = None;
-                            editor.formula_buffer = sheet.cell(r, c).edit_text();
-                        }
-                    }
-                    if ui.button("Insert row above").clicked() {
-                        ui.close();
-                        self.ribbon_insert(true, false);
-                    }
-                    if ui.button("Insert column left").clicked() {
-                        ui.close();
-                        self.ribbon_insert(false, false);
-                    }
-                    if ui.button("Delete rows").clicked() {
-                        ui.close();
-                        self.ribbon_insert(true, true);
-                    }
-                    if ui.button("Delete columns").clicked() {
-                        ui.close();
-                        self.ribbon_insert(false, true);
-                    }
-                    ui.separator();
-                    // One toggle: the selection's own state decides merge
-                    // vs unmerge — never two buttons for one fact.
-                    let sel_merged = self.editor.as_ref().is_some_and(|ed| {
-                        ed.selection_bounds().is_some_and(|(r0, c0, r1, c1)| {
-                            ed.active_sheet().merges.iter().any(|&(m0, n0, m1, n1)| {
-                                r0 <= m1 && r1 >= m0 && c0 <= n1 && c1 >= n0
-                            })
-                        })
-                    });
+                    ui.spacing_mut().item_spacing = egui::vec2(6.0, 3.0);
+                    ui.spacing_mut().interact_size.y = 24.0;
+                    let bounds = self
+                        .editor
+                        .as_ref()
+                        .and_then(|ed| range_rect(ed.selected, ed.range_end));
+                    let sel_merged =
+                        bounds.is_some_and(|b| sheet.merges.iter().any(|&m| b.intersects(m)));
+                    let enabled = sel_merged || bounds.is_some_and(|b| b.start() != b.end());
                     if ui
-                        .button(if sel_merged { "Unmerge" } else { "Merge cells" })
+                        .add_enabled(
+                            enabled,
+                            egui::Button::new(if sel_merged { "Unmerge" } else { "Merge cells" }),
+                        )
+                        .on_disabled_hover_text("Select two or more cells to merge.")
                         .clicked()
                     {
                         ui.close();
                         self.ribbon_merge(sel_merged);
                     }
+                    ui.separator();
+                    ui.menu_button("Insert", |ui| {
+                        if ui.button("Rows above").clicked() {
+                            ui.close();
+                            self.ribbon_insert(true, false);
+                        }
+                        if ui.button("Columns left").clicked() {
+                            ui.close();
+                            self.ribbon_insert(false, false);
+                        }
+                    });
+                    ui.menu_button("Delete", |ui| {
+                        if ui.button("Rows").clicked() {
+                            ui.close();
+                            self.ribbon_insert(true, true);
+                        }
+                        if ui.button("Columns").clicked() {
+                            ui.close();
+                            self.ribbon_insert(false, true);
+                        }
+                    });
+                    ui.separator();
                     // Cell formatting lives here, at the cell, like Excel's
                     // right-click Format Cells.
                     ui.menu_button("Fill color", |ui| {
@@ -4653,40 +5170,44 @@ impl GridLoomApp {
                         }
                     });
                     ui.separator();
-                    if ui.button("Paste values").clicked() {
-                        ui.close();
-                        self.ribbon_paste_mode(PasteSpecial::Values);
-                    }
-                    if ui.button("Paste formats").clicked() {
-                        ui.close();
-                        self.ribbon_paste_mode(PasteSpecial::Formats);
-                    }
-                    if ui.button("Paste transposed").clicked() {
-                        ui.close();
-                        self.ribbon_paste_mode(PasteSpecial::Transpose);
-                    }
-                    ui.separator();
-                    if ui.button("Clear contents").clicked() {
-                        ui.close();
-                        self.ribbon_clear(gridloom_core::edit::ClearMode::Contents);
-                    }
-                    if ui.button("Clear formatting").clicked() {
-                        ui.close();
-                        self.ribbon_clear(gridloom_core::edit::ClearMode::Formats);
-                    }
-                    if ui.button("Clear all").clicked() {
-                        ui.close();
-                        self.ribbon_clear(gridloom_core::edit::ClearMode::All);
-                    }
+                    let can_paste = self
+                        .editor
+                        .as_ref()
+                        .is_some_and(|ed| ed.clipboard.is_some());
+                    ui.add_enabled_ui(can_paste, |ui| {
+                        ui.menu_button("Paste special", |ui| {
+                            for (label, mode) in [
+                                ("Values", PasteSpecial::Values),
+                                ("Formats", PasteSpecial::Formats),
+                                ("Transpose", PasteSpecial::Transpose),
+                            ] {
+                                if ui.button(label).clicked() {
+                                    ui.close();
+                                    self.ribbon_paste_mode(mode);
+                                }
+                            }
+                        });
+                    });
+                    ui.menu_button("Clear", |ui| {
+                        use gridloom_core::edit::ClearMode;
+                        for (label, mode) in [
+                            ("Contents", ClearMode::Contents),
+                            ("Formatting", ClearMode::Formats),
+                            ("All", ClearMode::All),
+                        ] {
+                            if ui.button(label).clicked() {
+                                ui.close();
+                                self.ribbon_clear(mode);
+                            }
+                        }
+                    });
                 });
-                let merge = sheet.merge_at(r, c);
-                let covered = merge.is_some_and(|(r0, c0, _, _)| (r0, c0) != (r, c));
-                let (eff_r, eff_c) = merge.map_or((r, c), |(r0, c0, _, _)| (r0, c0));
-                let value = sheet.cell(r, c);
+                let covered = r != eff_r;
+                let value = sheet.cell(eff_r, eff_c);
                 // Conditional formatting overlays the stored format; the
                 // first matching rule wins, exactly as the writer numbers
                 // them.
-                let fmt = match gridloom_core::edit::cf_style_at(sheet, r, c, value) {
+                let fmt = match gridloom_core::edit::cf_style_at(sheet, eff_r, eff_c, value) {
                     Some(cf) => {
                         let mut fmt = sheet.format_at(eff_r, eff_c);
                         if cf.fill.is_some() {
@@ -4707,34 +5228,25 @@ impl GridLoomApp {
                 let in_range = range_rect(selected, p.range_end)
                     .map(|bounds| bounds.contains(&(r, c)))
                     .unwrap_or(false);
-                let is_match = p.find_active && p.find_set.contains(&(r, c));
-                let is_jump = p.find_active && p.find_scroll_pending && selected == Some((r, c));
+                let is_match = p.find_active && p.find_set.contains(&(eff_r, eff_c));
+                let is_jump = p.find_scroll_pending && selected == Some((r, c));
                 // Owned handle: the in-cell editor below re-borrows `ui`
                 // mutably, which a held painter borrow would forbid.
                 let painter = ui.painter().clone();
                 let is_sel = selected == Some((eff_r, eff_c));
                 let base_fill = fmt.fill.map_or(BG_CARD, rgb_to_color);
-                // A merged region paints as one cell: the anchor covers the
-                // whole span and covered cells stay blank — no fill, no
-                // gridlines, no text — exactly like Excel's merged cell.
-                let paint_rect = merge.map_or(rect, |(m0, n0, m1, n1)| {
-                    let w: f32 = p.widths[n0..=n1.min(p.cols - 1)].iter().sum();
-                    let h = (m1 - m0 + 1) as f32 * p.cell_h;
-                    egui::Rect::from_min_size(rect.left_top(), egui::vec2(w, h))
-                });
-                // Each row paints its own slice of a merge (Excel's pane
-                // model): a merge crossing the frozen-row boundary must
-                // render in both panes, so no row may paint past its own.
-                // Only the merge's first column in each row paints the
-                // slice; later columns are inside it.
-                let first_in_row = !covered || merge.is_some_and(|(_, n0, _, _)| c == n0);
-                let strip = merge.map_or(rect, |(_, n0, _, n1)| {
-                    let w: f32 = p.widths[n0..=n1.min(p.cols - 1)].iter().sum();
-                    egui::Rect::from_min_size(rect.left_top(), egui::vec2(w, p.cell_h))
-                });
-                if !first_in_row {
-                    // Inside the slice painted by this row's first cell.
-                } else {
+                // Each visible row clips the same logical cell to its own strip.
+                // The anchor may be above the virtualized viewport.
+                let strip = rect;
+                let top = rect.top() - (p.offsets[r] - p.offsets[eff_r]);
+                let bottom = top + p.offsets[last_r + 1] - p.offsets[eff_r];
+                let paint_rect = egui::Rect::from_min_max(
+                    egui::pos2(rect.left(), top),
+                    egui::pos2(rect.right(), bottom),
+                );
+                let cap_top = p.offsets[r] == p.offsets[eff_r];
+                let cap_bottom = p.offsets[r + 1] == p.offsets[last_r + 1];
+                {
                     painter.rect_filled(strip, 0, base_fill);
                     if p.show_gridlines && merge.is_none() {
                         painter.rect_stroke(
@@ -4744,12 +5256,17 @@ impl GridLoomApp {
                             egui::StrokeKind::Inside,
                         );
                     }
-                    // Merge borders cap at the merge's own edges; plain
-                    // cells border all four sides.
-                    let (cap_top, cap_bottom, cap_left, cap_right) = merge.map_or(
-                        (true, true, true, true),
-                        |(m0, n0, m1, n1)| (r == m0, r == m1, c == n0, c == n1),
-                    );
+                    if p.show_gridlines && merge.is_some() {
+                        let grid = stroke(0.5, STROKE);
+                        painter.line_segment([strip.left_top(), strip.left_bottom()], grid);
+                        painter.line_segment([strip.right_top(), strip.right_bottom()], grid);
+                        if cap_top {
+                            painter.line_segment([strip.left_top(), strip.right_top()], grid);
+                        }
+                        if cap_bottom {
+                            painter.line_segment([strip.left_bottom(), strip.right_bottom()], grid);
+                        }
+                    }
                     if fmt.border == gridloom_core::edit::BorderStyle::ThinAll {
                         let bs = stroke(1.0, STROKE_STRONG);
                         if cap_top {
@@ -4758,12 +5275,8 @@ impl GridLoomApp {
                         if cap_bottom {
                             painter.line_segment([strip.left_bottom(), strip.right_bottom()], bs);
                         }
-                        if cap_left {
-                            painter.line_segment([strip.left_top(), strip.left_bottom()], bs);
-                        }
-                        if cap_right {
-                            painter.line_segment([strip.right_top(), strip.right_bottom()], bs);
-                        }
+                        painter.line_segment([strip.left_top(), strip.left_bottom()], bs);
+                        painter.line_segment([strip.right_top(), strip.right_bottom()], bs);
                     }
                     // Data-validation marker: a small dot in the corner, the
                     // quiet "this cell expects input" cue.
@@ -4780,9 +5293,9 @@ impl GridLoomApp {
                     if is_match && !is_sel {
                         painter.rect_filled(strip, 0, egui::Color32::from_rgb(0x3A, 0x33, 0x1B));
                     }
-                    if is_sel {
+                    if is_sel && fmt.fill.is_none() {
                         painter.rect_filled(strip, 0, ACCENT_SOFT);
-                    } else if response.hovered() {
+                    } else if response.hovered() && merge.is_none() {
                         painter.rect_filled(strip, 0, BG_RAISED.gamma_multiply(0.6));
                     }
                     // Excel's range outline: crisp 2px edges on the sides
@@ -4802,66 +5315,43 @@ impl GridLoomApp {
                         if c == c0 {
                             painter.line_segment([strip.left_top(), strip.left_bottom()], edge);
                         }
-                        if c == c1 {
+                        if last_c >= c1 {
                             painter.line_segment([strip.right_top(), strip.right_bottom()], edge);
                         }
                     }
                 }
-                // In-cell editing: only the top-left cell of a merge can
-                // hold the editor (covered cells select their anchor).
-                let editing_here = !covered
-                    && self
-                        .editor
-                        .as_ref()
-                        .is_some_and(|e| e.cell_edit == Some((eff_r, eff_c)));
-                if editing_here {
-                    let editor_state = self.editor.as_ref().expect("editor");
-                    let mut buffer = editor_state.cell_edit_buffer.clone();
-                    let focus_pending = editor_state.cell_edit_focus_pending;
-                    let edit_response = ui.put(
-                        paint_rect,
-                        egui::TextEdit::singleline(&mut buffer)
-                            .desired_width(paint_rect.width())
-                            .font(egui::FontId::monospace(11.0)),
-                    );
-                    if focus_pending {
-                        edit_response.request_focus();
-                    }
-                    let committed =
-                        edit_response.lost_focus() || ui.input(|i| i.key_pressed(egui::Key::Enter));
-                    if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-                        if let Some(editor) = self.editor.as_mut() {
-                            editor.cell_edit = None;
-                            editor.cell_edit_focus_pending = false;
-                        }
-                    } else if committed && let Some(editor) = self.editor.as_mut() {
-                        let parsed = gridloom_core::edit::GridValue::parse_edit_text(&buffer);
-                        editor.begin_mutation();
-                        let sheet_mut = &mut editor.grid.sheets[editor.sheet];
-                        sheet_mut.ensure(eff_r, eff_c);
-                        sheet_mut.rows[eff_r][eff_c] = parsed;
-                        editor.dirty = true;
-                        let next_row = (eff_r + 1).min(sheet_mut.rows.len().saturating_sub(1));
-                        editor.selected = Some((next_row, eff_c));
-                        editor.formula_buffer = sheet_mut.cell(next_row, eff_c).edit_text();
-                        editor.cell_edit = None;
-                        editor.cell_edit_focus_pending = false;
-                        edit_response.surrender_focus();
-                    } else if let Some(editor) = self.editor.as_mut() {
-                        editor.cell_edit_buffer = buffer;
-                        editor.cell_edit_focus_pending = false;
-                    }
-                }
-                if !covered && !editing_here {
-                    let text = if p.show_formulas {
-                        match value {
-                            gridloom_core::edit::GridValue::Empty => String::new(),
-                            other => other.display_text(),
-                        }
+                let editing_here = self
+                    .editor
+                    .as_ref()
+                    .is_some_and(|e| e.cell_edit == Some((eff_r, eff_c)));
+                if !(eff_r < p.freeze_rows && r >= p.freeze_rows) {
+                    let text_rect = if eff_r < p.freeze_rows && last_r >= p.freeze_rows {
+                        let h = p.offsets[p.freeze_rows] - p.offsets[eff_r];
+                        egui::Rect::from_min_size(paint_rect.min, egui::vec2(width, h))
                     } else {
-                        gridloom_core::edit::format_value_text(value, &fmt)
+                        paint_rect
                     };
-                    if !text.is_empty() {
+                    // The bounded preview replaces the file's cached result
+                    // for display only; the stored formula is untouched.
+                    let preview_value = if p.show_formulas {
+                        None
+                    } else {
+                        p.calc.get(&(eff_r, eff_c)).map(|cached| {
+                            gridloom_core::edit::GridValue::Formula {
+                                src: String::new(),
+                                cached: Some(cached.clone()),
+                            }
+                        })
+                    };
+                    let shown = preview_value.as_ref().unwrap_or(value);
+                    let text = if editing_here {
+                        String::new()
+                    } else if p.show_formulas {
+                        value.display_text()
+                    } else {
+                        gridloom_core::edit::format_value_text(shown, &fmt)
+                    };
+                    if editing_here || !text.is_empty() {
                         let font_size = (fmt.size.clamp(8.0, 20.0) * p.zoom).max(8.0);
                         let font = if fmt.bold {
                             font_bold(font_size)
@@ -4870,101 +5360,107 @@ impl GridLoomApp {
                         } else {
                             egui::FontId::proportional(font_size)
                         };
-                        let text_color = cell_text_color(&fmt, value, p.show_formulas);
-                        // Merge span width for wrapping/alignment paint.
-                        let span_w = merge.map_or(width, |(_, c0, _, c1)| {
-                            p.widths[c0..=c1.min(p.cols - 1)].iter().sum()
-                        });
+                        let text_color = cell_text_color(&fmt, shown, p.show_formulas);
+                        let span_w = width;
                         let align = match fmt.align {
                             gridloom_core::edit::AlignH::Left => 0,
                             gridloom_core::edit::AlignH::Center => 1,
                             gridloom_core::edit::AlignH::Right => 2,
-                            gridloom_core::edit::AlignH::General => match value {
+                            gridloom_core::edit::AlignH::General => match shown {
                                 gridloom_core::edit::GridValue::Number(_) => 2,
                                 gridloom_core::edit::GridValue::Bool(_) => 1,
                                 gridloom_core::edit::GridValue::Formula {
                                     cached: Some(gridloom_core::edit::CachedValue::Number(_)),
                                     ..
                                 } if !p.show_formulas => 2,
+                                gridloom_core::edit::GridValue::Formula {
+                                    cached: Some(gridloom_core::edit::CachedValue::Bool(_)),
+                                    ..
+                                } if !p.show_formulas => 1,
                                 _ => 0,
                             },
                         };
-                        // A merge crossing the frozen boundary centers its
-                        // text in the part inside the anchor's pane.
-                        let text_rect = merge.map_or(paint_rect, |(m0, _, m1, _)| {
-                            if m0 < p.freeze_rows && m1 >= p.freeze_rows {
-                                let h = (p.freeze_rows - m0) as f32 * p.cell_h;
-                                egui::Rect::from_min_size(
-                                    paint_rect.left_top(),
-                                    egui::vec2(paint_rect.width(), h),
-                                )
-                            } else {
-                                paint_rect
-                            }
-                        });
-                        let clipped = painter.with_clip_rect(text_rect);
-                        if fmt.wrap {
-                            let galley = clipped.layout(
-                                text.clone(),
-                                font.clone(),
+
+                        if editing_here && (r < p.freeze_rows) == (eff_r < p.freeze_rows) {
+                            // Draw after the pane's fills, including rows below the anchor.
+                            // Only the pane owning the anchor hosts the editor, so a
+                            // merge crossing the freeze split never builds it twice.
+                            *overlay = Some(CellEditor {
+                                rect: text_rect,
+                                anchor: (eff_r, eff_c),
+                                last_r,
+                                font,
                                 text_color,
-                                span_w - 12.0,
-                            );
-                            let x = match align {
-                                1 => {
-                                    (paint_rect.center().x - galley.size().x / 2.0)
-                                        .max(paint_rect.left() + 4.0)
-                                }
-                                2 => (paint_rect.left() + span_w - 6.0 - galley.size().x)
-                                    .max(paint_rect.left() + 4.0),
-                                _ => paint_rect.left() + 4.0,
-                            };
-                            clipped.galley(
-                                egui::pos2(x, paint_rect.top() + 3.0),
-                                galley,
-                                text_color,
-                            );
+                                wrap: fmt.wrap,
+                                align: match align {
+                                    1 => egui::Align::Center,
+                                    2 => egui::Align::Max,
+                                    _ => egui::Align::Min,
+                                },
+                            });
                         } else {
-                            let galley =
-                                clipped.layout_no_wrap(text.clone(), font.clone(), text_color);
-                            let w = galley.size().x.min(span_w - 8.0);
-                            let x = match align {
-                                1 => paint_rect.center().x + (span_w - width) / 2.0 - w / 2.0,
-                                2 => paint_rect.left() + span_w - 6.0 - w,
-                                _ => paint_rect.left() + 4.0,
-                            };
-                            let y = text_rect.center().y;
-                            clipped.galley(
-                                egui::pos2(x, y - galley.size().y / 2.0),
-                                galley,
-                                text_color,
-                            );
-                            if fmt.underline {
-                                painter.line_segment(
-                                    [
-                                        egui::pos2(x, y + font_size * 0.38),
-                                        egui::pos2(x + w, y + font_size * 0.38),
-                                    ],
-                                    stroke(1.0, text_color),
+                            let clipped = painter.with_clip_rect(text_rect.intersect(strip));
+                            if fmt.wrap {
+                                let galley = clipped.layout(
+                                    text.clone(),
+                                    font.clone(),
+                                    text_color,
+                                    span_w - 12.0,
                                 );
-                            }
-                            if fmt.strike {
-                                painter.line_segment(
-                                    [egui::pos2(x, y), egui::pos2(x + w, y)],
-                                    stroke(1.0, text_color),
+                                let x = match align {
+                                    1 => (paint_rect.center().x - galley.size().x / 2.0)
+                                        .max(paint_rect.left() + 4.0),
+                                    2 => (paint_rect.left() + span_w - 6.0 - galley.size().x)
+                                        .max(paint_rect.left() + 4.0),
+                                    _ => paint_rect.left() + 4.0,
+                                };
+                                clipped.galley(
+                                    egui::pos2(x, paint_rect.top() + 3.0),
+                                    galley,
+                                    text_color,
                                 );
+                            } else {
+                                let galley =
+                                    clipped.layout_no_wrap(text.clone(), font.clone(), text_color);
+                                let w = galley.size().x.min(span_w - 8.0);
+                                let x = match align {
+                                    1 => paint_rect.center().x - w / 2.0,
+                                    2 => paint_rect.left() + span_w - 6.0 - w,
+                                    _ => paint_rect.left() + 4.0,
+                                };
+                                let y = text_rect.center().y;
+                                clipped.galley(
+                                    egui::pos2(x, y - galley.size().y / 2.0),
+                                    galley,
+                                    text_color,
+                                );
+                                if fmt.underline {
+                                    clipped.line_segment(
+                                        [
+                                            egui::pos2(x, y + font_size * 0.38),
+                                            egui::pos2(x + w, y + font_size * 0.38),
+                                        ],
+                                        stroke(1.0, text_color),
+                                    );
+                                }
+                                if fmt.strike {
+                                    clipped.line_segment(
+                                        [egui::pos2(x, y), egui::pos2(x + w, y)],
+                                        stroke(1.0, text_color),
+                                    );
+                                }
                             }
                         }
                     }
                 }
                 if is_jump {
-                    response.scroll_to_me(Some(egui::Align::Center));
+                    response.scroll_to_me(None);
                     scrolled = true;
                 }
                 if response.double_clicked()
                     && let Some(editor) = self.editor.as_mut()
                 {
-                    editor.selected = Some((eff_r, eff_c));
+                    editor.select_cell(eff_r, eff_c);
                     editor.cell_edit = Some((eff_r, eff_c));
                     editor.cell_edit_buffer = sheet.cell(eff_r, eff_c).edit_text();
                     editor.cell_edit_focus_pending = true;
@@ -4975,8 +5471,7 @@ impl GridLoomApp {
                     if shift {
                         editor.range_end = Some((r, c));
                     } else {
-                        editor.selected = Some((eff_r, eff_c));
-                        editor.range_end = None;
+                        editor.select_cell(eff_r, eff_c);
                     }
                     editor.cell_edit = None;
                     editor.formula_buffer = sheet.cell(eff_r, eff_c).edit_text();
@@ -4987,12 +5482,10 @@ impl GridLoomApp {
                 // the range; a swept release is a drag, not a click, so
                 // the range survives.
                 if let Some(editor) = self.editor.as_mut() {
-                    if response.drag_started() && editor.cell_edit.is_none() {
-                        editor.selected = Some((eff_r, eff_c));
-                        editor.range_end = None;
-                        editor.cell_edit = None;
-                        editor.formula_buffer = sheet.cell(eff_r, eff_c).edit_text();
-                        editor.formula_focus = false;
+                    if response.drag_started_by(egui::PointerButton::Primary)
+                        && editor.cell_edit.is_none()
+                    {
+                        editor.select_cell(eff_r, eff_c);
                     } else if editor.selected.is_some()
                         && editor.cell_edit.is_none()
                         && ui.input(|i| {
@@ -5008,42 +5501,10 @@ impl GridLoomApp {
                     }
                 }
             }
-            // Row gridline, broken around merges that span this boundary:
-            // inside a merged region there are no internal gridlines.
-            let mut crossings: Vec<(f32, f32)> = p
-                .sheet
-                .merges
-                .iter()
-                .filter(|&&(m0, c0, m1, _)| m0 <= r && r < m1 && c0 < p.cols)
-                .map(|&(_, c0, _, c1)| {
-                    let left: f32 = p.widths.iter().take(c0).sum();
-                    let right: f32 = p.widths.iter().take((c1 + 1).min(p.cols)).sum();
-                    (head_rect.left() + left, head_rect.left() + right)
-                })
-                .collect();
-            crossings.sort_by(|a, b| a.0.total_cmp(&b.0));
-            let mut x = head_rect.left();
-            for (l, rt) in crossings {
-                if l > x {
-                    ui.painter().line_segment(
-                        [
-                            egui::pos2(x, head_rect.bottom()),
-                            egui::pos2(l.min(head_rect.right()), head_rect.bottom()),
-                        ],
-                        stroke(1.0, STROKE),
-                    );
-                }
-                x = x.max(rt.min(head_rect.right()));
-            }
-            if x < head_rect.right() {
-                ui.painter().line_segment(
-                    [
-                        egui::pos2(x, head_rect.bottom()),
-                        egui::pos2(head_rect.right(), head_rect.bottom()),
-                    ],
-                    stroke(1.0, STROKE),
-                );
-            }
+            ui.painter().line_segment(
+                [head_rect.left_bottom(), head_rect.right_bottom()],
+                stroke(1.0, STROKE),
+            );
         });
         scrolled
     }
@@ -5054,13 +5515,15 @@ impl GridLoomApp {
             return;
         };
 
-        // Toolbar: back, file identity, dirty state, sheet tabs, save.
+        ui.spacing_mut().item_spacing.y = 3.0;
+        // Keep the save action visible on narrow windows.
         ui.horizontal(|ui| {
             if button_icon(ui, "Back", Btn::Secondary, Glyph::ChevronLeft, 0.0).clicked() {
                 if state.dirty {
                     self.discard_editor_confirm = true;
                 } else {
                     self.editor = None;
+                    self.library_open = true;
                     self.screen = Screen::Workspace;
                 }
             }
@@ -5083,7 +5546,7 @@ impl GridLoomApp {
             // Quick Access undo/redo, the way Excel keeps them top-left.
             // Compact widths skip these text buttons; the ribbon's
             // Clipboard group carries Undo/Redo instead.
-            let toolbar_compact = ui.ctx().input(|i| i.content_rect().width()) < 760.0;
+            let toolbar_compact = ui.available_width() < 540.0;
             if !toolbar_compact {
                 let undo_resp = button_impl(
                     ui,
@@ -5112,18 +5575,11 @@ impl GridLoomApp {
                     editor.redo();
                 }
             }
-            if state.dirty {
+            if state.dirty && !toolbar_compact {
                 status_dot(ui, WARNING_TEXT, 4.0);
                 ui.label(egui::RichText::new("edited").size(10.0).color(WARNING_TEXT));
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if let Some(saved) = &state.saved_copy_name {
-                    ui.label(
-                        egui::RichText::new(format!("Copy saved: {}", saved))
-                            .size(10.0)
-                            .color(ACCENT_INK),
-                    );
-                }
                 let save_clicked = button_icon(
                     ui,
                     "Save a copy",
@@ -5136,6 +5592,9 @@ impl GridLoomApp {
                     0.0,
                 )
                 .clicked();
+                if !state.dirty && !toolbar_compact && let Some(saved) = &state.saved_copy_name {
+                    elided_label(ui, &format!("Saved {saved}"), font_strong(11.0), ACCENT_INK, ui.available_width().min(240.0));
+                }
                 if save_clicked || state.pending_save {
                     if let Some(editor) = self.editor.as_mut() {
                         editor.pending_save = false;
@@ -5147,7 +5606,7 @@ impl GridLoomApp {
                                 dest,
                                 project_id: state.project_id,
                                 relative_path: state.relative_path.clone(),
-                                grid: state.grid.clone(),
+                                grid: (*state.grid).clone(),
                             });
                         } else {
                             self.perform_save_copy(
@@ -5157,11 +5616,6 @@ impl GridLoomApp {
                                 dest,
                                 false,
                             );
-                            if let Some(editor) = self.editor.as_mut() {
-                                editor.dirty = false;
-                                editor.saved_copy_name =
-                                    Some(copy_file_name(&state.relative_path, "- copy"));
-                            }
                         }
                     }
                 }
@@ -5250,7 +5704,7 @@ impl GridLoomApp {
                             if !query.is_empty() {
                                 ed.begin_mutation();
                                 let sheet_idx = ed.sheet.min(ed.grid.sheets.len() - 1);
-                                let sheet = &mut ed.grid.sheets[sheet_idx];
+                                let sheet = &mut Arc::make_mut(&mut ed.grid).sheets[sheet_idx];
                                 for row in sheet.rows.iter_mut() {
                                     for value in row.iter_mut() {
                                         if let gridloom_core::edit::GridValue::Text(text) = value
@@ -5357,7 +5811,7 @@ impl GridLoomApp {
                         if let Some(editor) = self.editor.as_mut() {
                             if commit && message.is_none() {
                                 editor.begin_mutation();
-                                editor.grid.sheets[index].name = name;
+                                Arc::make_mut(&mut editor.grid).sheets[index].name = name;
                                 editor.dirty = true;
                             }
                             editor.renaming_sheet = None;
@@ -5422,9 +5876,8 @@ impl GridLoomApp {
                 if tab_response.clicked()
                     && let Some(editor) = self.editor.as_mut() {
                         editor.sheet = index;
-                        editor.selected = None;
-                        editor.formula_buffer.clear();
-                        editor.cell_edit = None;
+                        editor.select_cell(0, 0);
+                        editor.find_matches.clear();
                         // Navigating away disarms a pending removal.
                         editor.remove_sheet_confirm = None;
                     }
@@ -5464,10 +5917,10 @@ impl GridLoomApp {
                         if let Some(editor) = self.editor.as_mut() {
                             if armed || sheet.rows.is_empty() {
                                 editor.begin_mutation();
-                                editor.grid.sheets.remove(index);
+                                Arc::make_mut(&mut editor.grid).sheets.remove(index);
                                 editor.sheet = index.saturating_sub(1);
-                                editor.selected = None;
-                                editor.cell_edit = None;
+                                editor.select_cell(0, 0);
+                                editor.find_matches.clear();
                                 editor.dirty = true;
                                 // A stale arm would pre-arm the next sheet's close mark.
                                 editor.remove_sheet_confirm = None;
@@ -5496,10 +5949,10 @@ impl GridLoomApp {
                 name = format!("Sheet{n}");
             }
             editor.begin_mutation();
-            editor.grid.sheets.push(egui_grid_sheet(&name));
+            Arc::make_mut(&mut editor.grid).sheets.push(egui_grid_sheet(&name));
             editor.sheet = editor.grid.sheets.len() - 1;
-            editor.selected = None;
-            editor.cell_edit = None;
+            editor.select_cell(0, 0);
+            editor.find_matches.clear();
             editor.dirty = true;
         }
         if state.grid.truncated {
@@ -5523,11 +5976,6 @@ impl GridLoomApp {
                 .selected
                 .map(|(r, c)| format!("{}{}", column_letter(c), r + 1))
                 .unwrap_or_else(|| "\u{2013}".to_string());
-            ui.label(
-                egui::RichText::new("fx")
-                    .font(font_italic(11.0))
-                    .color(TEXT_SOFT),
-            );
             // Name Box: type a reference (B2 or A1:D5) and Enter to go
             // there, the way Excel's Name Box works.
             let name_resp = {
@@ -5541,39 +5989,41 @@ impl GridLoomApp {
                         .hint_text("Name Box"),
                 )
             };
-            if !name_resp.has_focus()
+            if (name_resp.has_focus() || name_resp.lost_focus())
+                && ui.input(|i| i.key_pressed(egui::Key::Enter))
+            {
+                tab_accepted = true;
+                if let Some(editor) = self.editor.as_mut()
+                    && let Some((r0, c0, r1, c1)) = parse_a1_range(&editor.name_box_buffer)
+                {
+                    editor.select_cell(r0, c0);
+                    if (r0, c0) != (r1, c1) {
+                        editor.range_end = Some((r1, c1));
+                    }
+                    editor.find_scroll_pending = true;
+                    name_resp.surrender_focus();
+                } else {
+                    self.push_toast("Enter a cell or range within A1:BL500.", Tone::Error);
+                    name_resp.request_focus();
+                }
+            } else if !name_resp.has_focus()
                 && let Some(editor) = self.editor.as_mut()
             {
                 editor.name_box_buffer = address.clone();
             }
-            if name_resp.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                match parse_a1_range(&state.name_box_buffer) {
-                    Some((r0, c0, r1, c1)) => {
-                        if let Some(editor) = self.editor.as_mut() {
-                            editor.selected = Some((r0, c0));
-                            editor.range_end = Some((r1, c1));
-                            editor.cell_edit = None;
-                            editor.formula_buffer = editor.active_sheet().cell(r0, c0).edit_text();
-                            editor.name_box_buffer = format!("{}:{}", a1_of(r0, c0), a1_of(r1, c1));
-                        }
-                        name_resp.surrender_focus();
-                    }
-                    None => {
-                        self.push_toast(
-                            "That reference is not valid. Try B2 or A1:D5.",
-                            Tone::Error,
-                        );
-                    }
-                }
-            }
+            ui.label(
+                egui::RichText::new("fx")
+                    .font(font_italic(13.0))
+                    .color(TEXT_SOFT),
+            );
             let buffer_response = {
                 let Some(editor) = self.editor.as_mut() else {
                     return;
                 };
                 ui.add(
                     egui::TextEdit::singleline(&mut editor.formula_buffer)
-                        .desired_width(ui.available_width() - 8.0)
-                        .hint_text("Select a cell, edit here, press Enter to apply"),
+                        .desired_width((ui.available_width() - 8.0).max(30.0))
+                        .hint_text("Value or formula"),
                 )
             };
             // Tab is read before the TextEdit: egui consumes it for focus
@@ -5595,9 +6045,7 @@ impl GridLoomApp {
                 formula_suggestions(&partial, 6)
             };
             let tab_accept = tab_pressed && buffer_engaged && !matches.is_empty();
-            if tab_accept
-                && let Some(editor) = self.editor.as_mut()
-            {
+            if tab_accept && let Some(editor) = self.editor.as_mut() {
                 accept_formula_suggestion(&mut editor.formula_buffer, matches[0]);
                 editor.formula_focus = true;
                 tab_accepted = true;
@@ -5612,7 +6060,7 @@ impl GridLoomApp {
                     editor.begin_mutation();
                     let value =
                         gridloom_core::edit::GridValue::parse_edit_text(&editor.formula_buffer);
-                    let sheet = &mut editor.grid.sheets[editor.sheet];
+                    let sheet = editor.active_sheet_mut();
                     sheet.ensure(r, c);
                     sheet.rows[r][c] = value;
                     editor.dirty = true;
@@ -5634,59 +6082,47 @@ impl GridLoomApp {
             // Tab accepts (handled above), a click accepts here.
             if buffer_response.has_focus() && !matches.is_empty() {
                 let top = matches[0];
-                        let top_about = FORMULA_CATALOG
-                            .iter()
-                            .find(|(n, _, _)| *n == top)
-                            .map(|(_, _, a)| *a)
-                            .unwrap_or("");
-                        let mut accepted: Option<&'static str> = None;
-                        egui::Area::new(egui::Id::new("formula-suggestions"))
-                            .order(egui::Order::Foreground)
-                            .fixed_pos(egui::pos2(
-                                buffer_response.rect.left(),
-                                buffer_response.rect.bottom() + 4.0,
-                            ))
-                            .show(ui.ctx(), |ui| {
-                                egui::Frame::popup(ui.style()).show(ui, |ui| {
-                                    ui.set_min_width(260.0);
-                                    for name in &matches {
-                                        let sig = FORMULA_CATALOG
-                                            .iter()
-                                            .find(|(n, _, _)| n == name)
-                                            .map(|(_, s, _)| *s)
-                                            .unwrap_or("");
-                                        ui.horizontal(|ui| {
-                                            if ui
-                                                .button(
-                                                    egui::RichText::new(*name)
-                                                        .size(11.0)
-                                                        .strong(),
-                                                )
-                                                .clicked()
-                                            {
-                                                accepted = Some(name);
-                                            }
-                                            ui.label(
-                                                egui::RichText::new(sig)
-                                                    .size(10.0)
-                                                    .color(TEXT_DIM),
-                                            );
-                                        });
+                let top_about = FORMULA_CATALOG
+                    .iter()
+                    .find(|(n, _, _)| *n == top)
+                    .map(|(_, _, a)| *a)
+                    .unwrap_or("");
+                let mut accepted: Option<&'static str> = None;
+                egui::Area::new(egui::Id::new("formula-suggestions"))
+                    .order(egui::Order::Foreground)
+                    .fixed_pos(egui::pos2(
+                        buffer_response.rect.left(),
+                        buffer_response.rect.bottom() + 4.0,
+                    ))
+                    .show(ui.ctx(), |ui| {
+                        egui::Frame::popup(ui.style()).show(ui, |ui| {
+                            ui.set_min_width(260.0);
+                            for name in &matches {
+                                let sig = FORMULA_CATALOG
+                                    .iter()
+                                    .find(|(n, _, _)| n == name)
+                                    .map(|(_, s, _)| *s)
+                                    .unwrap_or("");
+                                ui.horizontal(|ui| {
+                                    if ui
+                                        .button(egui::RichText::new(*name).size(11.0).strong())
+                                        .clicked()
+                                    {
+                                        accepted = Some(name);
                                     }
-                                    ui.separator();
-                                    ui.label(
-                                        egui::RichText::new(top_about)
-                                            .size(10.0)
-                                            .color(TEXT_SOFT),
-                                    );
+                                    ui.label(egui::RichText::new(sig).size(10.0).color(TEXT_DIM));
                                 });
-                            });
-                        if let Some(name) = accepted
-                            && let Some(editor) = self.editor.as_mut()
-                        {
-                            accept_formula_suggestion(&mut editor.formula_buffer, name);
-                            editor.formula_focus = true;
-                        }
+                            }
+                            ui.separator();
+                            ui.label(egui::RichText::new(top_about).size(10.0).color(TEXT_SOFT));
+                        });
+                    });
+                if let Some(name) = accepted
+                    && let Some(editor) = self.editor.as_mut()
+                {
+                    accept_formula_suggestion(&mut editor.formula_buffer, name);
+                    editor.formula_focus = true;
+                }
             }
         });
         ui.add_space(8.0);
@@ -5710,11 +6146,19 @@ impl GridLoomApp {
         // grid navigation out of the frame where a Tab just completed a
         // formula suggestion — egui already moved focus by the time this
         // runs, so the memory check alone would still see "no text field".
-        let text_focus =
-            ui.memory(|m| m.focused().is_some()) || std::mem::take(&mut tab_accepted);
+        let text_focus = state.cell_edit.is_some()
+            || self.overwrite_confirm.is_some()
+            || self.discard_editor_confirm
+            || self.show_help
+            || self.show_about
+            || self.show_create_form
+            || self.delete_target.is_some()
+            || egui::Popup::is_any_open(ui.ctx())
+            || ui.memory(|m| m.focused().is_some())
+            || std::mem::take(&mut tab_accepted);
         if !text_focus {
             let z_action = ui.input(|i| {
-                if i.modifiers.ctrl && i.key_pressed(egui::Key::Z) {
+                if i.modifiers.command && i.key_pressed(egui::Key::Z) {
                     Some(i.modifiers.shift)
                 } else {
                     None
@@ -5731,66 +6175,31 @@ impl GridLoomApp {
             }
         }
         if !text_focus
-            && ui.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::Y))
+            && ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::Y))
             && let Some(editor) = self.editor.as_mut()
         {
             editor.redo();
         }
 
-        // Keyboard grid navigation, Excel-style: arrows move the selection,
-        // Enter commits and steps down, Escape discards the buffer. Only
-        // while no text field holds focus.
-        if !text_focus && let Some((r, c)) = state.selected {
-            let move_sel = ui.input(|i| {
-                let plain = !i.modifiers.shift && !i.modifiers.ctrl && !i.modifiers.alt;
-                if plain && i.key_pressed(egui::Key::ArrowDown) {
-                    Some((r + 1, c))
-                } else if plain && i.key_pressed(egui::Key::ArrowUp) {
-                    Some((r.saturating_sub(1), c))
-                } else if plain && i.key_pressed(egui::Key::ArrowRight) {
-                    Some((r, c + 1))
-                } else if plain && i.key_pressed(egui::Key::ArrowLeft) {
-                    Some((r, c.saturating_sub(1)))
-                } else {
-                    None
-                }
-            });
-            if let Some((nr, nc)) = move_sel
-                && let Some(editor) = self.editor.as_mut()
-            {
-                let sheet_len = editor.grid.sheets[editor.sheet].rows.len();
-                editor.selected = Some((nr.min(sheet_len.saturating_sub(1)), nc.min(63)));
-                editor.formula_buffer = editor.grid.sheets[editor.sheet]
-                    .cell(editor.selected.unwrap().0, editor.selected.unwrap().1)
-                    .edit_text();
-            }
-        }
         // Extended Excel keyboard model while the grid owns focus:
         // clipboard, clear, select-all, format toggles, Tab commit-and-
         // move, Shift/Ctrl navigation, Home/End, and page moves.
         if !text_focus {
             let keys = ui.input(|i| {
                 (
-                    i.modifiers.ctrl && i.key_pressed(egui::Key::S),
-                    i.modifiers.ctrl && i.key_pressed(egui::Key::F),
-                    i.modifiers.ctrl && i.key_pressed(egui::Key::H),
-                    i.modifiers.ctrl && i.key_pressed(egui::Key::C),
-                    i.modifiers.ctrl && i.key_pressed(egui::Key::X),
-                    i.modifiers.ctrl && i.key_pressed(egui::Key::V),
-                    i.modifiers.ctrl && i.key_pressed(egui::Key::A),
-                    i.modifiers.ctrl && i.key_pressed(egui::Key::B),
-                    i.modifiers.ctrl && i.key_pressed(egui::Key::I),
-                    i.modifiers.ctrl && i.key_pressed(egui::Key::U),
+                    i.modifiers.command && i.key_pressed(egui::Key::S),
+                    i.modifiers.command && i.key_pressed(egui::Key::F),
+                    i.modifiers.command && i.key_pressed(egui::Key::H),
+                    i.modifiers.command && i.key_pressed(egui::Key::C),
+                    i.modifiers.command && i.key_pressed(egui::Key::X),
+                    i.modifiers.command && i.key_pressed(egui::Key::V),
+                    i.modifiers.command && i.key_pressed(egui::Key::A),
+                    i.modifiers.command && i.key_pressed(egui::Key::B),
+                    i.modifiers.command && i.key_pressed(egui::Key::I),
+                    i.modifiers.command && i.key_pressed(egui::Key::U),
                     i.modifiers.alt && i.key_pressed(egui::Key::Equals),
                     i.key_pressed(egui::Key::Delete),
                     i.key_pressed(egui::Key::F2),
-                    i.key_pressed(egui::Key::Tab),
-                    i.key_pressed(egui::Key::Home),
-                    i.key_pressed(egui::Key::End),
-                    i.key_pressed(egui::Key::PageDown),
-                    i.key_pressed(egui::Key::PageUp),
-                    i.modifiers.shift,
-                    i.modifiers.ctrl,
                 )
             });
             let (
@@ -5807,14 +6216,13 @@ impl GridLoomApp {
                 alt_eq,
                 delete_key,
                 f2_key,
-                tab_key,
-                home_key,
-                end_key,
-                page_down,
-                page_up,
-                shift_mod,
-                ctrl_mod,
             ) = keys;
+            if ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::D)) {
+                self.ribbon_fill(true);
+            }
+            if ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::R)) {
+                self.ribbon_fill(false);
+            }
             if ctrl_s && let Some(ed) = self.editor.as_mut() {
                 ed.pending_save = true;
             }
@@ -5878,137 +6286,36 @@ impl GridLoomApp {
             if delete_key {
                 self.ribbon_clear(gridloom_core::edit::ClearMode::Contents);
             }
-            if f2_key && let (Some((r, c)), Some(ed)) = (state.selected, self.editor.as_mut()) {
-                ed.cell_edit = Some((r, c));
-                ed.cell_edit_buffer = ed.active_sheet().cell(r, c).edit_text();
-                ed.cell_edit_focus_pending = true;
-            }
-            // Tab commits the formula-bar buffer then moves (Shift+Tab
-            // goes back), Home/End jump within the row, Page keys move
-            // by a screenful, Ctrl+arrows jump to the data edge, and
-            // Shift+arrows extend the selection.
-            let nav: Option<(i32, i32)> = ui.input(|i| {
-                if i.key_pressed(egui::Key::Tab) {
-                    Some((0i32, if i.modifiers.shift { -1 } else { 1 }))
-                } else if i.key_pressed(egui::Key::Home) && i.modifiers.ctrl {
-                    Some((-2, 0))
-                } else if i.key_pressed(egui::Key::End) && i.modifiers.ctrl {
-                    Some((-3, 0))
-                } else if i.key_pressed(egui::Key::Home) {
-                    Some((-4, 0))
-                } else if i.key_pressed(egui::Key::End) {
-                    Some((-5, 0))
-                } else if i.key_pressed(egui::Key::PageDown) {
-                    Some((-6, 0))
-                } else if i.key_pressed(egui::Key::PageUp) {
-                    Some((-7, 0))
-                } else if i.modifiers.shift && i.key_pressed(egui::Key::ArrowDown) {
-                    Some((1, 0))
-                } else if i.modifiers.shift && i.key_pressed(egui::Key::ArrowUp) {
-                    Some((-1, 0))
-                } else if i.modifiers.shift && i.key_pressed(egui::Key::ArrowRight) {
-                    Some((0, 1))
-                } else if i.modifiers.shift && i.key_pressed(egui::Key::ArrowLeft) {
-                    Some((0, -1))
-                } else if i.modifiers.ctrl && i.key_pressed(egui::Key::ArrowDown) {
-                    Some((10, 0))
-                } else if i.modifiers.ctrl && i.key_pressed(egui::Key::ArrowUp) {
-                    Some((-10, 0))
-                } else if i.modifiers.ctrl && i.key_pressed(egui::Key::ArrowRight) {
-                    Some((0, 10))
-                } else if i.modifiers.ctrl && i.key_pressed(egui::Key::ArrowLeft) {
-                    Some((0, -10))
-                } else {
-                    None
-                }
-            });
-            let _ = (
-                tab_key, home_key, end_key, page_down, page_up, shift_mod, ctrl_mod,
-            );
-            if let Some((dr, dc)) = nav
-                && let Some((r, c)) = state.selected
-                && let Some(ed) = self.editor.as_mut()
-            {
-                let sheet_len = ed.active_sheet().rows.len().max(1);
-                let extend = dr.abs() <= 1
-                    && dc.abs() <= 1
-                    && (dr != 0 || dc != 0)
-                    && ed.range_end.is_some()
-                    || ui.input(|i| i.modifiers.shift);
-                let (nr, nc) = match (dr, dc) {
-                    (-2, _) => (0, 0),
-                    (-3, _) => {
-                        let used = ed.active_sheet().used_range();
-                        used.map_or((0, 0), |(_, _, ur, uc)| (ur, uc))
-                    }
-                    (-4, _) => (r, 0),
-                    (-5, _) => (r, 63),
-                    (-6, _) => (r + 20, c),
-                    (-7, _) => (r.saturating_sub(20), c),
-                    (10, _) | (-10, _) | (_, 10) | (_, -10) => {
-                        let filled = |rr: usize, cc: usize| {
-                            ed.active_sheet().cell(rr, cc) != &gridloom_core::edit::GridValue::Empty
-                        };
-                        let (mut cr, mut cc) = (r as i32, c as i32);
-                        let (sr, sc) = (dr.signum(), dc.signum());
-                        loop {
-                            let (tr, tc) = (cr + sr, cc + sc);
-                            if tr < 0
-                                || tc < 0
-                                || tr as usize >= gridloom_core::edit::MAX_GRID_ROWS
-                                || tc as usize >= gridloom_core::edit::MAX_GRID_COLS
+            if let Some(ed) = self.editor.as_mut() {
+                let typed: String = ui.input(|i| {
+                    i.events
+                        .iter()
+                        .filter_map(|event| match event {
+                            egui::Event::Text(text)
+                                if !i.modifiers.command && !text.contains(['\n', '\r', '\t']) =>
                             {
-                                break;
+                                Some(text.as_str())
                             }
-                            if filled(tr as usize, tc as usize) {
-                                cr = tr;
-                                cc = tc;
-                            } else {
-                                if cr == r as i32 && cc == c as i32 {
-                                    cr = tr;
-                                    cc = tc;
-                                }
-                                break;
-                            }
-                        }
-                        (cr.max(0) as usize, cc.max(0) as usize)
-                    }
-                    _ => (
-                        (r as i32 + dr).clamp(0, (sheet_len.saturating_sub(1)) as i32) as usize,
-                        (c as i32 + dc).clamp(0, 63) as usize,
-                    ),
-                };
-                let nr = nr
-                    .min(sheet_len.saturating_sub(1))
-                    .min(gridloom_core::edit::MAX_GRID_ROWS - 1);
-                let nc = nc.min(63);
-                if extend && (dr.abs() <= 1 && dc.abs() <= 1) {
-                    ed.range_end = Some((nr, nc));
-                    if ed.selected.is_none() {
-                        ed.selected = Some((nr, nc));
-                    }
+                            _ => None,
+                        })
+                        .collect()
+                });
+                if let Some((r, c)) = state.selected
+                    && (f2_key || !typed.is_empty())
+                {
+                    ed.select_cell(r, c);
+                    ed.cell_edit = ed.selected;
+                    ed.cell_edit_buffer = if f2_key {
+                        ed.formula_buffer.clone()
+                    } else {
+                        typed
+                    };
+                    ed.cell_edit_focus_pending = true;
+                    ed.find_scroll_pending = true;
                 } else {
-                    ed.selected = Some((nr, nc));
-                    ed.range_end = None;
+                    ui.input(|i| ed.navigate(i));
                 }
-                ed.formula_buffer = ed.active_sheet().cell(nr, nc).edit_text();
-                ed.name_box_buffer = a1_of(nr, nc);
             }
-        }
-        if !text_focus
-            && ui.input(|i| i.key_pressed(egui::Key::Enter))
-            && let Some((r, c)) = state.selected
-            && let Some(editor) = self.editor.as_mut()
-        {
-            editor.begin_mutation();
-            let value = gridloom_core::edit::GridValue::parse_edit_text(&editor.formula_buffer);
-            let sheet = &mut editor.grid.sheets[editor.sheet];
-            sheet.ensure(r, c);
-            sheet.rows[r][c] = value;
-            editor.dirty = true;
-            let next_row = (r + 1).min(sheet.rows.len().saturating_sub(1));
-            editor.selected = Some((next_row, c));
-            editor.formula_buffer = sheet.cell(next_row, c).edit_text();
         }
         if !text_focus
             && ui.input(|i| i.key_pressed(egui::Key::Escape))
@@ -6023,7 +6330,14 @@ impl GridLoomApp {
         const MIN_ROWS: usize = 40;
         const MIN_COLS: usize = 16;
         let sheet = &state.grid.sheets[state.sheet.min(state.grid.sheets.len().saturating_sub(1))];
-        let rows = sheet.rows.len().max(MIN_ROWS);
+        let extent = state.range_end.into_iter().chain(state.selected);
+        let rows = sheet
+            .rows
+            .len()
+            .max(MIN_ROWS)
+            .max(sheet.row_heights.keys().map(|r| r + 1).max().unwrap_or(0))
+            .max(extent.clone().map(|(r, _)| r + 1).max().unwrap_or(0))
+            .max(sheet.merges.iter().map(|m| m.2 + 1).max().unwrap_or(0));
         let cols = sheet
             .rows
             .iter()
@@ -6032,44 +6346,77 @@ impl GridLoomApp {
             .unwrap_or(0)
             .max(1)
             .max(MIN_COLS)
+            .max(extent.map(|(_, c)| c + 1).max().unwrap_or(0))
+            .max(sheet.merges.iter().map(|m| m.3 + 1).max().unwrap_or(0))
             .max(sheet.col_widths.keys().map(|c| c + 1).max().unwrap_or(0));
         let compact_w = ui.ctx().input(|i| i.content_rect().width()) < 760.0;
         let zoom = state.zoom.clamp(0.5, 2.0);
-        let cell_h = (if compact_w { 30.0 } else { 22.0 }) * zoom;
+        let scale = ui.ctx().pixels_per_point();
+        let default_height = if compact_w { 30.0 } else { 22.0 };
         // Column widths: content-sized by default, explicit overrides
         // from drags/auto-fit when present, zero when hidden.
-        let widths: Vec<f32> = (0..cols)
-            .map(|c| {
-                if sheet.hidden_cols.contains(&c) {
-                    return 0.0;
-                }
-                if let Some(w) = sheet.col_widths.get(&c) {
-                    return (w * 7.0 + 10.0).clamp(28.0, 600.0) * zoom;
-                }
-                let longest = (0..sheet.rows.len())
-                    .filter_map(|r| sheet.rows.get(r).and_then(|row| row.get(c)))
-                    .map(|v| {
-                        if matches!(v, gridloom_core::edit::GridValue::Empty) {
-                            0
-                        } else {
-                            v.value_text().len()
-                        }
-                    })
-                    .max()
-                    .unwrap_or(0);
-                (longest as f32 * 6.2 + 22.0).clamp(64.0, 220.0) * zoom
+        let snapshot = Arc::downgrade(&state.grid);
+        if !self
+            .column_cache
+            .as_ref()
+            .is_some_and(|(grid, sheet_id, widths)| {
+                grid.ptr_eq(&snapshot) && *sheet_id == state.sheet && widths.len() == cols
             })
+        {
+            let widths: Vec<f32> = (0..cols)
+                .map(|c| {
+                    if sheet.hidden_cols.contains(&c) {
+                        return 0.0;
+                    }
+                    if let Some(w) = sheet.col_widths.get(&c) {
+                        return (w * 7.0 + 10.0).clamp(28.0, 600.0);
+                    }
+                    let longest = (0..sheet.rows.len())
+                        .filter_map(|r| sheet.rows.get(r).and_then(|row| row.get(c)))
+                        .map(|v| {
+                            if matches!(v, gridloom_core::edit::GridValue::Empty) {
+                                0
+                            } else {
+                                v.value_text().len()
+                            }
+                        })
+                        .max()
+                        .unwrap_or(0);
+                    (longest as f32 * 6.2 + 22.0).clamp(64.0, 220.0)
+                })
+                .collect();
+            self.column_cache = Some((snapshot, state.sheet, widths));
+        }
+        let widths: Vec<_> = self
+            .column_cache
+            .as_ref()
+            .unwrap()
+            .2
+            .iter()
+            .map(|width| (width * zoom * scale).round() / scale)
             .collect();
         let freeze_rows = sheet.freeze_rows.min(rows);
-        let scroll_rows: Vec<usize> = (freeze_rows..rows)
-            .filter(|r| !sheet.hidden_rows.contains(r))
-            .collect();
+        let mut offsets = vec![0.0; rows + 1];
+        for r in 0..rows {
+            let height = sheet
+                .row_heights
+                .get(&r)
+                .map_or(default_height, |pt| pt * 4.0 / 3.0);
+            offsets[r + 1] = offsets[r]
+                + if sheet.hidden_rows.contains(&r) {
+                    0.0
+                } else {
+                    (height * zoom * scale).round().max(1.0) / scale
+                };
+        }
+        let calc = self.calc_preview(&state.grid, state.sheet);
         let row_params = EditorRowPaint {
+            offsets: &offsets,
             sheet,
             widths: &widths,
             cols,
-            cell_h,
             row_w: 40.0,
+            calc: &calc,
             selected: state.selected,
             range_end: state.range_end,
             freeze_rows: sheet.freeze_rows.min(rows),
@@ -6091,15 +6438,16 @@ impl GridLoomApp {
                 // cell rects, so merged regions sliced per row showed gaps
                 // and misaligned widths. A sheet is a flush lattice.
                 ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
+                ui.spacing_mut().interact_size.y = 20.0;
                 let header_h = 20.0;
                 let row_w = 40.0;
-                // Column headers: click selects the column, drag on the
-                // header resizes it, double-click auto-fits it. The
-                // selected cell's column lights up.
+                // Column headers: click selects the column, the right
+                // edge resizes it (grip + resize cursor + readout),
+                // double-click auto-fits it. The selected cell's column
+                // lights up.
                 let sel_col = selected.map(|(_, c)| c);
-                let range_cols = range_rect(state.selected, state.range_end).map(|b| {
-                    b.start().1..=b.end().1
-                });
+                let range_cols =
+                    range_rect(state.selected, state.range_end).map(|b| b.start().1..=b.end().1);
                 ui.horizontal(|ui| {
                     ui.allocate_exact_size(egui::vec2(row_w, header_h), egui::Sense::hover());
                     for (c, width) in widths.iter().enumerate() {
@@ -6122,22 +6470,87 @@ impl GridLoomApp {
                                 if active { ACCENT_INK } else { TEXT_SOFT },
                             );
                         }
-                        if resp.drag_started()
+                        // Resize affordance: the right edge of the header.
+                        // The rest selects the column; the edge resizes
+                        // it, with a resize cursor, a lit grip and a
+                        // live readout.
+                        let pointer = ui.input(|i| i.pointer.interact_pos());
+                        let on_resize_edge = *width > HEADER_RESIZE_ZONE + 2.0
+                            && pointer.is_some_and(|pos| {
+                                pos.y >= rect.top()
+                                    && pos.y <= rect.bottom()
+                                    && pos.x > rect.right() - HEADER_RESIZE_ZONE
+                                    && pos.x <= rect.right()
+                            });
+                        // Classify by the press origin (see the row header):
+                        // the pointer leaves the edge zone before egui
+                        // decides the drag has started.
+                        let pressed_on_edge =
+                            ui.input(|i| i.pointer.press_origin()).is_some_and(|pos| {
+                                pos.y >= rect.top()
+                                    && pos.y <= rect.bottom()
+                                    && pos.x > rect.right() - HEADER_RESIZE_ZONE
+                                    && pos.x <= rect.right()
+                            });
+                        if resp.drag_started() && pressed_on_edge {
+                            self.col_resize_drag = Some(c);
+                            if let Some(ed) = self.editor.as_mut() {
+                                ed.begin_mutation();
+                            }
+                        } else if resp.drag_started()
                             && let Some(ed) = self.editor.as_mut()
                         {
-                            ed.begin_mutation();
+                            ed.selected = Some((0, c));
+                            ed.range_end = Some((rows.saturating_sub(1), c));
+                            ed.cell_edit = None;
+                            ed.formula_buffer = ed.active_sheet().cell(0, c).edit_text();
                         }
-                        if resp.dragged() {
+                        if resp.drag_stopped() && self.col_resize_drag == Some(c) {
+                            self.col_resize_drag = None;
+                        }
+                        let resizing_this = self.col_resize_drag == Some(c);
+                        if on_resize_edge || resizing_this {
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeColumn);
+                        }
+                        {
+                            let painter = ui.painter();
+                            painter.line_segment(
+                                [rect.right_top(), rect.right_bottom()],
+                                stroke(1.0, STROKE_STRONG),
+                            );
+                            if on_resize_edge || resizing_this {
+                                let x = rect.right() - 1.0;
+                                painter.line_segment(
+                                    [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
+                                    stroke(2.0, ACCENT_INK),
+                                );
+                                let grip_x = rect.right() - 4.0;
+                                painter.line_segment(
+                                    [
+                                        egui::pos2(grip_x, rect.center().y - 5.0),
+                                        egui::pos2(grip_x, rect.center().y + 5.0),
+                                    ],
+                                    stroke(2.0, ACCENT_INK),
+                                );
+                            }
+                        }
+                        if resizing_this && resp.dragged() {
                             let delta = resp.drag_delta().x;
                             if delta != 0.0
                                 && let Some(ed) = self.editor.as_mut()
                             {
                                 let cur = widths[c];
                                 let units = (((cur + delta) / zoom) - 10.0) / 7.0;
-                                ed.active_sheet_mut()
-                                    .col_widths
-                                    .insert(c, units.clamp(2.0, 80.0));
+                                let units = units.clamp(2.0, 80.0);
+                                ed.active_sheet_mut().col_widths.insert(c, units);
                                 ed.dirty = true;
+                                if let Some(pos) = pointer {
+                                    draw_size_readout(
+                                        ui.ctx(),
+                                        pos,
+                                        &format!("{units:.2}"),
+                                    );
+                                }
                             }
                         } else if resp.double_clicked() {
                             if let Some(ed) = self.editor.as_mut() {
@@ -6160,28 +6573,61 @@ impl GridLoomApp {
                             ed.cell_edit = None;
                             ed.formula_buffer = ed.active_sheet().cell(0, c).edit_text();
                         }
-                        resp.on_hover_text(format!(
-                            "Column {}. Click to select; drag to resize; double-click to auto-fit.",
-                            column_letter(c)
-                        ));
+                        resp.on_hover_text(if on_resize_edge || resizing_this {
+                            format!(
+                                "Column {}. Drag the right edge to resize; double-click to auto-fit.",
+                                column_letter(c)
+                            )
+                        } else {
+                            format!(
+                                "Column {}. Click to select; double-click to auto-fit.",
+                                column_letter(c)
+                            )
+                        });
                     }
                 });
-                // Frozen rows stay pinned above the scrolling body.
+                let mut overlay = None;
                 for r in 0..freeze_rows {
-                    if !sheet.hidden_rows.contains(&r) && self.paint_editor_row(ui, &row_params, r)
-                    {
-                        find_scroll_done = true;
+                    if offsets[r+1] > offsets[r] {
+                        find_scroll_done |= self.paint_editor_row(ui, &row_params, r, &mut overlay);
                     }
+                }
+                if let (Some(edit), Some(ed)) = (overlay.take(), self.editor.as_mut()) {
+                    edit.show(ui, ed);
                 }
                 egui::ScrollArea::vertical()
                     .auto_shrink(false)
                     .id_salt("editor-grid-rows")
-                    .show_rows(ui, cell_h, scroll_rows.len(), |ui, range| {
-                        for vi in range {
-                            let r = scroll_rows[vi];
-                            if self.paint_editor_row(ui, &row_params, r) {
-                                find_scroll_done = true;
+                    .show_viewport(ui, |ui, viewport| {
+                        let base = offsets[freeze_rows];
+                        let origin = ui.max_rect().min;
+                        ui.set_height(offsets[rows] - base);
+                        let first = offsets.partition_point(|y| *y <= viewport.top() + base)
+                            .saturating_sub(1).max(freeze_rows);
+                        let end = offsets.partition_point(|y| *y < viewport.bottom() + base).min(rows);
+                        if state.find_scroll_pending
+                            && let Some((row, col)) = state.selected
+                            && row >= freeze_rows && row < rows && col < cols
+                            && !(first..end).contains(&row)
+                        {
+                            let x = row_w + widths[..col].iter().sum::<f32>();
+                            let target = egui::Rect::from_min_size(
+                                origin + egui::vec2(x, offsets[row] - base),
+                                egui::vec2(widths[col], offsets[row+1] - offsets[row]),
+                            );
+                            ui.scroll_to_rect(target, None);
+                            find_scroll_done = true;
+                        }
+                        ui.add_space(offsets[first] - base);
+                        for r in first..end {
+                            if offsets[r+1] > offsets[r] {
+                                ui.push_id(r, |ui| {
+                                    find_scroll_done |= self.paint_editor_row(ui, &row_params, r, &mut overlay);
+                                });
                             }
+                        }
+                        if let (Some(edit), Some(ed)) = (overlay.take(), self.editor.as_mut()) {
+                            edit.show(ui, ed);
                         }
                     });
             });
@@ -6204,15 +6650,13 @@ impl GridLoomApp {
         if let Some(bounds) = &stats_range {
             let (r0, c0) = bounds.start();
             let (r1, c1) = bounds.end();
-            line.push_str(&format!(
-                "{}{}:{}{}",
-                column_letter(c0),
-                r0 + 1,
-                column_letter(c1),
-                r1 + 1
-            ));
+            line.push_str(&a1_of(r0, c0));
+            if (r0, c0) != (r1, c1) {
+                line.push_str(&format!(":{}", a1_of(r1, c1)));
+            }
             let sheet_stats =
                 &state.grid.sheets[state.sheet.min(state.grid.sheets.len().saturating_sub(1))];
+            let calc = self.calc_preview(&state.grid, state.sheet);
             let mut sum = 0.0f64;
             let mut numeric = 0usize;
             let mut count_all = 0usize;
@@ -6229,13 +6673,17 @@ impl GridLoomApp {
                     if *value != gridloom_core::edit::GridValue::Empty {
                         count_all += 1;
                     }
-                    let number = match value {
-                        gridloom_core::edit::GridValue::Number(n) => Some(*n),
-                        gridloom_core::edit::GridValue::Formula {
-                            cached: Some(gridloom_core::edit::CachedValue::Number(n)),
-                            ..
-                        } => Some(*n),
-                        _ => None,
+                    let number = match calc.get(&(r, c)) {
+                        Some(gridloom_core::edit::CachedValue::Number(n)) => Some(*n),
+                        Some(_) => None,
+                        None => match value {
+                            gridloom_core::edit::GridValue::Number(n) => Some(*n),
+                            gridloom_core::edit::GridValue::Formula {
+                                cached: Some(gridloom_core::edit::CachedValue::Number(n)),
+                                ..
+                            } => Some(*n),
+                            _ => None,
+                        },
                     };
                     if let Some(n) = number {
                         sum += n;
@@ -6245,7 +6693,7 @@ impl GridLoomApp {
                     }
                 }
             }
-            if numeric > 0 {
+            if numeric > 0 && bounds.start() != bounds.end() {
                 line.push_str(&format!(
                     "  \u{00b7}  Sum {}  \u{00b7}  Average {}  \u{00b7}  Min {}  \u{00b7}  Max {}  \u{00b7}  Numeric count {}",
                     format_number(sum),
@@ -6254,7 +6702,7 @@ impl GridLoomApp {
                     format_number(max_v.unwrap_or(0.0)),
                     format_count_usize(numeric)
                 ));
-            } else if count_all > 0 {
+            } else if count_all > 0 && bounds.start() != bounds.end() {
                 line.push_str(&format!(
                     "  \u{00b7}  {} cell{}",
                     format_count_usize(count_all),
@@ -6262,14 +6710,18 @@ impl GridLoomApp {
                 ));
             }
         } else {
-            line.push_str("Select a cell - drag or Shift-click for a range");
+            line.push_str("Ready");
         }
-        ui.add_space(6.0);
         ui.horizontal(|ui| {
-            ui.label(
-                egui::RichText::new(line)
-                    .font(font_mono(10.0))
-                    .color(TEXT_DIM),
+            ui.add_space(8.0);
+            let room = ui.available_width();
+            let reserve = if room >= 640.0 { 300.0 } else { 140.0 };
+            elided_label(
+                ui,
+                &line,
+                font_mono(11.0),
+                TEXT_SOFT,
+                (room - reserve).max(32.0),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ribbon_button(ui, "+", false).clicked()
@@ -6292,22 +6744,15 @@ impl GridLoomApp {
                 {
                     ed.zoom = (ed.zoom - 0.1).clamp(0.5, 2.0);
                 }
-                ui.label(
-                    egui::RichText::new(format!(
-                        "{} \u{00b7} {} sheet{}",
-                        state.grid.sheets
-                            [state.sheet.min(state.grid.sheets.len().saturating_sub(1))]
-                        .name,
-                        format_count_usize(state.grid.sheets.len()),
-                        if state.grid.sheets.len() == 1 {
-                            ""
-                        } else {
-                            "s"
-                        }
-                    ))
-                    .size(10.0)
-                    .color(TEXT_SOFT),
-                );
+                if room >= 640.0 {
+                    let sheet = state.active_sheet();
+                    let label = if sheet.auto_filter.is_some() {
+                        format!("Filtered   {}", sheet.name)
+                    } else {
+                        format!("Sheet {} of {}", state.sheet + 1, state.grid.sheets.len())
+                    };
+                    elided_label(ui, &label, font_strong(11.0), TEXT_SOFT, 154.0);
+                }
             });
         });
     }
@@ -6441,10 +6886,6 @@ impl GridLoomApp {
                     grid,
                 } => {
                     self.perform_save_copy(*project_id, relative_path, grid, dest.clone(), true);
-                    if let Some(editor) = self.editor.as_mut() {
-                        editor.dirty = false;
-                        editor.saved_copy_name = Some(copy_file_name(relative_path, "- copy"));
-                    }
                 }
                 OverwriteConfirm::RepairCopy {
                     dest,
@@ -6506,6 +6947,7 @@ impl GridLoomApp {
             });
         if action == Action::Discard {
             self.editor = None;
+            self.library_open = true;
             self.discard_editor_confirm = false;
             self.screen = Screen::Workspace;
         }
@@ -7853,9 +8295,9 @@ impl GridLoomApp {
                     relative_path: relative_path.to_string(),
                     file_name,
                     is_xlsm: relative_path.to_lowercase().ends_with(".xlsm"),
-                    grid,
+                    grid: Arc::new(grid),
                     sheet: first_sheet,
-                    selected: None,
+                    selected: Some((0, 0)),
                     formula_buffer: String::new(),
                     formula_focus: false,
                     show_formulas: false,
@@ -7887,6 +8329,10 @@ impl GridLoomApp {
                     recent_fills: Vec::new(),
                     recent_inks: Vec::new(),
                 });
+                if let Some(ed) = self.editor.as_mut() {
+                    ed.select_cell(0, 0);
+                }
+                self.library_open = false;
                 self.screen = Screen::Editor;
             }
             Err(error) => self.push_toast(error.message, Tone::Error),
@@ -8007,7 +8453,18 @@ impl GridLoomApp {
             .state
             .save_workbook_copy(project_id, relative_path, grid, &dest, overwrite)
         {
-            Ok(saved) => self.push_toast(format!("Copy saved to {}", saved.display()), Tone::Ok),
+            Ok(saved) => {
+                if let Some(editor) = self.editor.as_mut()
+                    && editor.project_id == project_id
+                    && editor.relative_path == relative_path
+                    && editor.grid.as_ref() == grid
+                {
+                    editor.dirty = false;
+                    editor.saved_copy_name =
+                        saved.file_name().map(|n| n.to_string_lossy().into_owned());
+                }
+                self.push_toast(format!("Copy saved to {}", saved.display()), Tone::Ok);
+            }
             Err(error) => self.push_toast(error.message, Tone::Error),
         }
     }
@@ -9238,10 +9695,10 @@ mod editor_undo_tests {
             relative_path: "t.xlsx".into(),
             file_name: "t.xlsx".into(),
             is_xlsm: false,
-            grid: WorkbookGrid {
+            grid: Arc::new(WorkbookGrid {
                 sheets: vec![egui_grid_sheet("Sheet1")],
                 truncated: false,
-            },
+            }),
             sheet: 0,
             selected: None,
             formula_buffer: String::new(),
@@ -9276,8 +9733,12 @@ mod editor_undo_tests {
             recent_inks: Vec::new(),
         };
         state.begin_mutation();
-        state.grid.sheets[0].ensure(0, 0);
-        state.grid.sheets[0].rows[0][0] = gridloom_core::edit::GridValue::parse_edit_text("999");
+        let snapshot = state.clone();
+        assert!(Arc::ptr_eq(&snapshot.grid, &state.grid));
+        state.active_sheet_mut().ensure(0, 0);
+        assert!(!Arc::ptr_eq(&snapshot.grid, &state.grid));
+        state.active_sheet_mut().rows[0][0] =
+            gridloom_core::edit::GridValue::parse_edit_text("999");
         state.undo();
         assert!(matches!(
             state.grid.sheets[0].cell(0, 0),
@@ -9298,10 +9759,10 @@ mod editor_undo_tests {
             relative_path: "t.xlsx".into(),
             file_name: "t.xlsx".into(),
             is_xlsm: false,
-            grid: WorkbookGrid {
+            grid: Arc::new(WorkbookGrid {
                 sheets: vec![egui_grid_sheet("Sheet1")],
                 truncated: false,
-            },
+            }),
             sheet: 0,
             selected: None,
             formula_buffer: String::new(),
@@ -9361,7 +9822,7 @@ mod editor_grid_render_tests {
             relative_path: "simple.xlsx".into(),
             file_name: "simple.xlsx".into(),
             is_xlsm: false,
-            grid,
+            grid: Arc::new(grid),
             sheet: 0,
             selected: Some((0, 0)),
             formula_buffer: String::new(),
@@ -9397,8 +9858,651 @@ mod editor_grid_render_tests {
         }
     }
 
-    /// Regression: the editor grid must paint cell text shapes in a real
-    /// headless frame (the blank-grid bug shipped with the ribbon).
+    #[test]
+    fn merged_editor_uses_the_displayed_text_position() {
+        let dir = std::env::temp_dir().join(format!("gl-align-{}", std::process::id()));
+        let mut app = GridLoomApp::new(
+            gridloom_app::initialize_state(&dir),
+            Arc::new(EventQueue::default()),
+        );
+        let mut ed = editor_with(fixture_grid());
+        ed.active_sheet_mut().merge_range(0, 0, 4, 1).unwrap();
+        ed.select_cell(3, 1);
+        let text = ed.formula_buffer.clone();
+        app.editor = Some(ed);
+        app.screen = Screen::Editor;
+        let ctx = egui::Context::default();
+        apply_fonts(&ctx);
+        apply_theme(&ctx);
+        let frame = |app: &mut GridLoomApp| {
+            let out = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1080.0, 720.0),
+                    )),
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| app.draw_editor(ui));
+                },
+            );
+            out.shapes
+                .iter()
+                .rev()
+                .find_map(|s| {
+                    if let egui::Shape::Text(t) = &s.shape
+                        && t.galley.job.text == text
+                        && s.clip_rect
+                            .intersects(t.galley.rect.translate(t.pos.to_vec2()))
+                    {
+                        return Some(t.pos);
+                    }
+                    None
+                })
+                .expect("visible text")
+        };
+        frame(&mut app);
+        let display = frame(&mut app);
+        let ed = app.editor.as_mut().unwrap();
+        ed.cell_edit = ed.selected;
+        ed.cell_edit_buffer = text.clone();
+        ed.cell_edit_focus_pending = true;
+        let edit = frame(&mut app);
+        assert!(
+            display.distance(edit) <= 1.0,
+            "display {display:?}, edit {edit:?}"
+        );
+    }
+
+    #[test]
+    fn merged_editor_position_matches_for_wrap_align_and_row_heights() {
+        use gridloom_core::edit::{AlignH, CellFormat, GridValue, SheetGrid};
+        type Case = (&'static str, CellFormat, &'static str, Vec<(usize, f32)>);
+        let cases: Vec<Case> = vec![
+            (
+                "wrap",
+                CellFormat {
+                    wrap: true,
+                    ..CellFormat::default()
+                },
+                "Alpha beta gamma delta epsilon zeta eta theta iota kappa lambda",
+                Vec::new(),
+            ),
+            (
+                "center",
+                CellFormat {
+                    align: AlignH::Center,
+                    ..CellFormat::default()
+                },
+                "Merged words stay put",
+                Vec::new(),
+            ),
+            (
+                "right",
+                CellFormat {
+                    align: AlignH::Right,
+                    ..CellFormat::default()
+                },
+                "Merged words stay put",
+                Vec::new(),
+            ),
+            (
+                "custom heights",
+                CellFormat::default(),
+                "Merged words stay put",
+                vec![(0, 30.0), (1, 10.0), (2, 40.0), (3, 15.0), (4, 25.0)],
+            ),
+            (
+                "large bold",
+                CellFormat {
+                    size: 16.0,
+                    bold: true,
+                    ..CellFormat::default()
+                },
+                "Merged words stay put",
+                Vec::new(),
+            ),
+        ];
+        for (label, fmt, text, heights) in cases {
+            let dir = std::env::temp_dir().join(format!("gl-align-{label}-{}", std::process::id()));
+            let mut app = GridLoomApp::new(
+                gridloom_app::initialize_state(&dir),
+                Arc::new(EventQueue::default()),
+            );
+            let mut sheet = SheetGrid::new("Data".into());
+            sheet.rows = vec![
+                vec![GridValue::Text(text.into()), GridValue::Empty],
+                vec![GridValue::Empty; 2],
+                vec![GridValue::Empty; 2],
+                vec![GridValue::Empty; 2],
+                vec![GridValue::Empty; 2],
+            ];
+            sheet.formats.insert((0, 0), fmt);
+            sheet.row_heights = heights.into_iter().collect();
+            sheet.merge_range(0, 0, 4, 1).unwrap();
+            let mut ed = editor_with(WorkbookGrid {
+                sheets: vec![sheet],
+                truncated: false,
+            });
+            ed.select_cell(2, 1);
+            app.editor = Some(ed);
+            app.screen = Screen::Editor;
+            let ctx = egui::Context::default();
+            apply_fonts(&ctx);
+            apply_theme(&ctx);
+            let find = |app: &mut GridLoomApp| {
+                let out = ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(1080.0, 720.0),
+                        )),
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        egui::CentralPanel::default().show(ctx, |ui| app.draw_editor(ui));
+                    },
+                );
+                out.shapes
+                    .iter()
+                    .rev()
+                    .find_map(|s| {
+                        if let egui::Shape::Text(t) = &s.shape
+                            && t.galley.job.text == text
+                            && s.clip_rect
+                                .intersects(t.galley.rect.translate(t.pos.to_vec2()))
+                        {
+                            return Some(t.pos);
+                        }
+                        None
+                    })
+                    .expect("visible text")
+            };
+            find(&mut app);
+            let display = find(&mut app);
+            let ed = app.editor.as_mut().unwrap();
+            ed.cell_edit = ed.selected;
+            ed.cell_edit_buffer = text.into();
+            ed.cell_edit_focus_pending = true;
+            let edit = find(&mut app);
+            assert!(
+                display.distance(edit) <= 1.0,
+                "{label}: display {display:?}, edit {edit:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn frozen_merge_editor_is_built_once_and_stays_put() {
+        use gridloom_core::edit::{GridValue, SheetGrid};
+        let dir = std::env::temp_dir().join(format!("gl-frozen-merge-{}", std::process::id()));
+        let mut app = GridLoomApp::new(
+            gridloom_app::initialize_state(&dir),
+            Arc::new(EventQueue::default()),
+        );
+        let mut sheet = SheetGrid::new("Data".into());
+        sheet.rows = vec![
+            vec![
+                GridValue::Text("Frozen merge words".into()),
+                GridValue::Empty,
+            ],
+            vec![GridValue::Empty; 2],
+            vec![GridValue::Empty; 2],
+            vec![GridValue::Empty; 2],
+            vec![GridValue::Empty; 2],
+        ];
+        sheet.freeze_rows = 2;
+        sheet.merge_range(0, 0, 4, 1).unwrap();
+        let mut ed = editor_with(WorkbookGrid {
+            sheets: vec![sheet],
+            truncated: false,
+        });
+        ed.select_cell(0, 0);
+        app.editor = Some(ed);
+        app.screen = Screen::Editor;
+        let ctx = egui::Context::default();
+        apply_fonts(&ctx);
+        apply_theme(&ctx);
+        let frame = |app: &mut GridLoomApp| {
+            ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1080.0, 720.0),
+                    )),
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| app.draw_editor(ui));
+                },
+            )
+        };
+        let positions = |out: &egui::FullOutput| -> Vec<egui::Pos2> {
+            out.shapes
+                .iter()
+                .filter_map(|s| {
+                    if let egui::Shape::Text(t) = &s.shape
+                        && t.galley.job.text == "Frozen merge words"
+                        && s.clip_rect
+                            .intersects(t.galley.rect.translate(t.pos.to_vec2()))
+                    {
+                        Some(t.pos)
+                    } else {
+                        None
+                    }
+                })
+                .collect()
+        };
+        frame(&mut app);
+        let display_out = frame(&mut app);
+        let display = *positions(&display_out).last().expect("displayed text");
+        let ed = app.editor.as_mut().unwrap();
+        ed.cell_edit = Some((0, 0));
+        ed.cell_edit_buffer = "Frozen merge words".into();
+        ed.cell_edit_focus_pending = true;
+        let edit_out = frame(&mut app);
+        let edit_positions = positions(&edit_out);
+        // Formula bar plus exactly one in-cell editor, never one per pane.
+        assert_eq!(
+            edit_positions.len(),
+            2,
+            "formula bar + one editor: {edit_positions:?}"
+        );
+        let edit = *edit_positions.last().unwrap();
+        assert!(
+            display.distance(edit) <= 1.0,
+            "display {display:?}, edit {edit:?}"
+        );
+    }
+
+    #[test]
+    fn header_edge_drag_resizes_and_center_drag_selects() {
+        let dir = std::env::temp_dir().join(format!("gl-resize-{}", std::process::id()));
+        let mut app = GridLoomApp::new(
+            gridloom_app::initialize_state(&dir),
+            Arc::new(EventQueue::default()),
+        );
+        app.editor = Some(editor_with(fixture_grid()));
+        app.screen = Screen::Editor;
+        let ctx = egui::Context::default();
+        apply_fonts(&ctx);
+        apply_theme(&ctx);
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1195.0, 720.0));
+        let run = |app: &mut GridLoomApp, events: Vec<egui::Event>| {
+            ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| app.draw_editor(ui));
+                },
+            )
+        };
+        let texts = |out: &egui::FullOutput| -> Vec<(String, egui::Rect)> {
+            out.shapes
+                .iter()
+                .filter_map(|c| match &c.shape {
+                    egui::Shape::Text(t) => Some((
+                        t.galley.job.text.clone(),
+                        t.galley.rect.translate(t.pos.to_vec2()),
+                    )),
+                    _ => None,
+                })
+                .collect()
+        };
+        let press = |pos: egui::Pos2| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: Default::default(),
+        };
+        let release = |pos: egui::Pos2| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: Default::default(),
+        };
+        let drag = |app: &mut GridLoomApp, from: egui::Pos2, to: egui::Pos2| {
+            let _ = run(app, vec![egui::Event::PointerMoved(from)]);
+            let _ = run(app, vec![press(from)]);
+            let steps = 16;
+            for i in 1..=steps {
+                let pos = from.lerp(to, i as f32 / steps as f32);
+                let _ = run(app, vec![egui::Event::PointerMoved(pos)]);
+            }
+            let _ = run(app, vec![release(to)]);
+            let _ = run(app, vec![]);
+        };
+
+        let _ = run(&mut app, vec![]);
+        let all = texts(&run(&mut app, vec![]));
+        // Column letters form the one row of many single-letter labels
+        // sharing a top (ribbon glyphs like the "A"/"B" buttons are alone).
+        let header_row: Vec<(String, egui::Rect)> = {
+            let mut groups: std::collections::HashMap<i64, Vec<(String, egui::Rect)>> =
+                Default::default();
+            for (t, r) in &all {
+                if t.len() == 1 && t.chars().next().is_some_and(|c| c.is_ascii_alphabetic()) {
+                    groups
+                        .entry((r.top() / 4.0).round() as i64)
+                        .or_default()
+                        .push((t.clone(), *r));
+                }
+            }
+            groups
+                .into_values()
+                .max_by_key(|g| g.len())
+                .expect("column header row")
+        };
+        let header_center = |label: &str| {
+            header_row
+                .iter()
+                .find(|(t, _)| t == label)
+                .map(|(_, r)| r.center())
+                .unwrap_or_else(|| panic!("header {label} not painted"))
+        };
+        let col_a = header_center("A");
+        let _col_b = header_center("B");
+        // Center drag on a column header selects; it must not resize.
+        drag(&mut app, col_a, col_a + egui::vec2(40.0, 0.0));
+        assert!(
+            !app.editor
+                .as_ref()
+                .unwrap()
+                .active_sheet()
+                .col_widths
+                .contains_key(&0),
+            "center drag must select, not resize"
+        );
+        // Edge drag (right boundary of A) resizes exactly that column.
+        // A's header width follows the same content sizing the grid
+        // paints with, so the boundary is half that width right of
+        // A's letter center (the A/B midpoint only works for equal widths).
+        let width_a = {
+            let sheet = &app.editor.as_ref().unwrap().active_sheet().clone();
+            if let Some(w) = sheet.col_widths.get(&0) {
+                (*w * 7.0 + 10.0).clamp(28.0, 600.0)
+            } else {
+                let longest = (0..sheet.rows.len())
+                    .filter_map(|r| sheet.rows.get(r).and_then(|row| row.first()))
+                    .map(|v| {
+                        if matches!(v, gridloom_core::edit::GridValue::Empty) {
+                            0
+                        } else {
+                            v.value_text().len()
+                        }
+                    })
+                    .max()
+                    .unwrap_or(0);
+                (longest as f32 * 6.2 + 22.0).clamp(64.0, 220.0)
+            }
+        };
+        let edge = egui::pos2(col_a.x + width_a / 2.0 - 2.0, col_a.y);
+        drag(&mut app, edge, edge + egui::vec2(40.0, 0.0));
+        let ed = app.editor.as_ref().unwrap();
+        let units = ed.active_sheet().col_widths[&0];
+        assert!(units > 10.0, "edge drag widens column A, got {units}");
+        assert_eq!(ed.undo_stack.len(), 1, "one drag is one undo step");
+        app.editor.as_mut().unwrap().undo();
+        assert!(
+            !app.editor
+                .as_ref()
+                .unwrap()
+                .active_sheet()
+                .col_widths
+                .contains_key(&0)
+        );
+
+        // Rows: same split at the header's bottom edge.
+        let all = texts(&run(&mut app, vec![]));
+        // Row numbers share one left edge down the header column.
+        let row_headers: Vec<(String, egui::Rect)> = {
+            let mut groups: std::collections::HashMap<i64, Vec<(String, egui::Rect)>> =
+                Default::default();
+            for (t, r) in &all {
+                if !t.is_empty() && t.chars().all(|c| c.is_ascii_digit()) && r.left() < 90.0 {
+                    groups
+                        .entry((r.left() / 4.0).round() as i64)
+                        .or_default()
+                        .push((t.clone(), *r));
+                }
+            }
+            groups
+                .into_values()
+                .max_by_key(|g| g.len())
+                .expect("row header column")
+        };
+        let row_center = |label: &str| {
+            row_headers
+                .iter()
+                .find(|(t, _)| t == label)
+                .map(|(_, r)| r.center())
+                .unwrap_or_else(|| panic!("row header {label} not painted"))
+        };
+        let row1 = row_center("1");
+        let row2 = row_center("2");
+        drag(&mut app, row1, row1 + egui::vec2(0.0, 24.0));
+        assert!(
+            !app.editor
+                .as_ref()
+                .unwrap()
+                .active_sheet()
+                .row_heights
+                .contains_key(&0),
+            "center drag must select the row, not resize it"
+        );
+        let undo_before = app.editor.as_ref().unwrap().undo_stack.len();
+        let redge = egui::pos2(row1.x, (row1.y + row2.y) / 2.0 - 2.0);
+        drag(&mut app, redge, redge + egui::vec2(0.0, 24.0));
+        let ed = app.editor.as_ref().unwrap();
+        let pt = ed.active_sheet().row_heights[&0];
+        assert!(pt > 24.0, "edge drag grows row 1, got {pt}pt");
+        assert_eq!(
+            ed.undo_stack.len(),
+            undo_before + 1,
+            "one drag is one undo step"
+        );
+    }
+
+    #[test]
+    fn formula_preview_updates_when_a_precedent_changes() {
+        use gridloom_core::edit::{GridValue, SheetGrid};
+        let dir = std::env::temp_dir().join(format!("gl-calc-{}", std::process::id()));
+        let mut app = GridLoomApp::new(
+            gridloom_app::initialize_state(&dir),
+            Arc::new(EventQueue::default()),
+        );
+        let mut sheet = SheetGrid::new("Data".into());
+        sheet.rows = vec![vec![
+            GridValue::Number(3.0),
+            GridValue::parse_edit_text("=A1*2+1"),
+        ]];
+        let mut ed = editor_with(WorkbookGrid {
+            sheets: vec![sheet],
+            truncated: false,
+        });
+        ed.select_cell(0, 1);
+        app.editor = Some(ed);
+        app.screen = Screen::Editor;
+        let ctx = egui::Context::default();
+        apply_fonts(&ctx);
+        apply_theme(&ctx);
+        let frame = |app: &mut GridLoomApp| {
+            ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1080.0, 720.0),
+                    )),
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| app.draw_editor(ui));
+                },
+            )
+        };
+        let texts = |out: &egui::FullOutput| -> Vec<String> {
+            out.shapes
+                .iter()
+                .filter_map(|c| match &c.shape {
+                    egui::Shape::Text(t) => Some(t.galley.job.text.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
+        frame(&mut app);
+        let shown = texts(&frame(&mut app));
+        assert!(
+            shown.iter().any(|t| t == "7"),
+            "preview shows 3*2+1, saw {shown:?}"
+        );
+        let ed = app.editor.as_mut().unwrap();
+        ed.active_sheet_mut().rows[0][0] = GridValue::Number(10.0);
+        ed.dirty = true;
+        let shown = texts(&frame(&mut app));
+        assert!(
+            shown.iter().any(|t| t == "21"),
+            "preview follows the precedent, saw {shown:?}"
+        );
+        assert!(
+            shown.iter().any(|t| t == "=A1*2+1"),
+            "formula bar keeps the source"
+        );
+        // The stored formula and its (absent) cache are untouched.
+        assert_eq!(
+            app.editor.as_ref().unwrap().active_sheet().cell(0, 1),
+            &GridValue::Formula {
+                src: "A1*2+1".into(),
+                cached: None
+            }
+        );
+    }
+
+    #[test]
+    fn merged_editor_clamps_to_the_visible_slice() {
+        // The merge box extends well above the on-screen slice (anchor
+        // scrolled off). The editor must place its text inside the
+        // visible slice, where the user clicked, not above the viewport.
+        let mut ed = editor_with(fixture_grid());
+        ed.cell_edit_buffer = "Clamped words".into();
+        let ctx = egui::Context::default();
+        apply_fonts(&ctx);
+        apply_theme(&ctx);
+        let out = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(600.0, 400.0),
+                )),
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let visible = egui::Rect::from_min_max(
+                        egui::pos2(100.0, 120.0),
+                        egui::pos2(300.0, 170.0),
+                    );
+                    ui.set_clip_rect(visible);
+                    CellEditor {
+                        rect: egui::Rect::from_min_max(
+                            egui::pos2(100.0, 40.0),
+                            egui::pos2(300.0, 290.0),
+                        ),
+                        anchor: (0, 0),
+                        last_r: 4,
+                        font: egui::FontId::proportional(11.0),
+                        text_color: TEXT,
+                        align: egui::Align::Min,
+                        wrap: false,
+                    }
+                    .show(ui, &mut ed);
+                });
+            },
+        );
+        let pos = out
+            .shapes
+            .iter()
+            .rev()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.job.text == "Clamped words" => Some(t.pos),
+                _ => None,
+            })
+            .expect("editor text painted");
+        assert!(
+            pos.y >= 120.0 && pos.y < 170.0,
+            "editor text must stay in the visible slice, got {pos:?}"
+        );
+    }
+
+    #[test]
+    fn type_into_merged_cell_cancel_commit_and_undo() {
+        let dir = std::env::temp_dir().join(format!("gl-typing-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut app = GridLoomApp::new(
+            gridloom_app::initialize_state(&dir),
+            Arc::new(EventQueue::default()),
+        );
+        let mut ed = editor_with(fixture_grid());
+        ed.active_sheet_mut().merge_range(0, 0, 1, 1).unwrap();
+        ed.select_cell(1, 1);
+        let original = ed.grid.clone();
+        app.editor = Some(ed);
+        app.screen = Screen::Editor;
+        let ctx = egui::Context::default();
+        apply_fonts(&ctx);
+        apply_theme(&ctx);
+        let frame = |app: &mut GridLoomApp, events| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1000.0, 700.0),
+                )),
+                events,
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.draw_editor(ui));
+            });
+        };
+        let key = |key| egui::Event::Key {
+            key,
+            pressed: true,
+            physical_key: None,
+            repeat: false,
+            modifiers: Default::default(),
+        };
+        frame(&mut app, vec![]);
+        app.discard_editor_confirm = true;
+        frame(&mut app, vec![egui::Event::Text("blocked".into())]);
+        assert!(app.editor.as_ref().unwrap().cell_edit.is_none());
+        app.discard_editor_confirm = false;
+        frame(&mut app, vec![egui::Event::Text("draft".into())]);
+        assert_eq!(app.editor.as_ref().unwrap().cell_edit, Some((0, 0)));
+        frame(&mut app, vec![key(egui::Key::Escape)]);
+        let ed = app.editor.as_ref().unwrap();
+        assert!(ed.cell_edit.is_none() && !ed.dirty && ed.undo_stack.is_empty());
+        assert_eq!(ed.grid, original);
+        frame(&mut app, vec![egui::Event::Text("4".into())]);
+        frame(&mut app, vec![egui::Event::Text("2".into())]);
+        frame(&mut app, vec![key(egui::Key::Enter)]);
+        let ed = app.editor.as_mut().unwrap();
+        assert_eq!(ed.active_sheet().cell(0, 0).value_text(), "42");
+        assert_eq!(ed.selected, Some((2, 0)));
+        ed.undo();
+        assert_eq!(ed.grid, original);
+    }
+
+    #[test]
+    fn name_box_stays_inside_editor_limits() {
+        assert_eq!(parse_a1_range("$BL$500"), Some((499, 63, 499, 63)));
+        assert_eq!(parse_a1_range("BM1"), None);
+        assert_eq!(parse_a1_range("B501"), None);
+        assert_eq!(parse_a1_range(&format!("{}1", "Z".repeat(100))), None);
+    }
+
     #[test]
     fn editor_grid_paints_cell_text() {
         let data_dir = std::env::temp_dir().join(format!(
@@ -9836,7 +10940,10 @@ mod editor_grid_render_tests {
             .iter()
             .find(|(t, _)| *t == new_name)
             .expect("selected tab text painted");
-        let x_center = egui::pos2(sel_tab.right() + 18.0, (sel_tab.top() + sel_tab.bottom()) * 0.5);
+        let x_center = egui::pos2(
+            sel_tab.right() + 18.0,
+            (sel_tab.top() + sel_tab.bottom()) * 0.5,
+        );
         click(&mut app, x_center);
         {
             let ed = app.editor.as_ref().unwrap();
@@ -10002,7 +11109,14 @@ mod editor_grid_render_tests {
         let all = texts(&out);
 
         // 1. Home-tab group captions exist and sit on ONE baseline.
-        let captions = ["Clipboard", "Font", "Color", "Alignment", "Number", "Editing"];
+        let captions = [
+            "Clipboard",
+            "Font",
+            "Color",
+            "Alignment",
+            "Number",
+            "Editing",
+        ];
         let baseline: Vec<f32> = captions
             .iter()
             .filter_map(|c| {
@@ -10315,9 +11429,7 @@ mod editor_grid_render_tests {
             .shapes
             .iter()
             .find_map(|c| match &c.shape {
-                egui::Shape::Rect(r)
-                    if r.fill == ACCENT_SOFT && r.rect.width() > 90.0 =>
-                {
+                egui::Shape::Rect(r) if r.fill == ACCENT_SOFT && r.rect.width() > 90.0 => {
                     Some(r.rect)
                 }
                 _ => None,
@@ -10335,6 +11447,78 @@ mod editor_grid_render_tests {
             covered_strip,
             "the covered row of a merge must paint its own slice directly below the anchor"
         );
+        for zoom in [0.5, 0.7, 1.0, 1.3, 2.0] {
+            app.editor.as_mut().unwrap().zoom = zoom;
+            let out = run(&mut app, vec![]);
+            let strips: Vec<_> = out
+                .shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::Shape::Rect(rect)
+                        if rect.fill == ACCENT_SOFT
+                            && rect.rect.left() == anchor_strip.left()
+                            && rect.rect.top() >= anchor_strip.top() - 0.5
+                            && rect.rect.width() > 90.0 * zoom =>
+                    {
+                        Some(rect.rect)
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(strips.len(), 2, "A1:B2 at {zoom}");
+            assert!(
+                (strips[1].top() - strips[0].bottom()).abs() < 0.1,
+                "gap at {zoom}"
+            );
+            let area = strips[0].union(strips[1]);
+            let right_edge = out
+                .shapes
+                .iter()
+                .filter(|s| {
+                    matches!(&s.shape,
+                        egui::Shape::LineSegment { points, stroke } if stroke.color == ACCENT_INK
+                            && points[0].x == area.right() && points[1].x == area.right()
+                            && area.contains(points[0]) && area.contains(points[1])
+                    )
+                })
+                .count();
+            assert_eq!(right_edge, 2, "right outline at {zoom}");
+            assert!(
+                !out.shapes.iter().any(|s| matches!(&s.shape,
+                    egui::Shape::LineSegment { points, .. }
+                        if area.shrink(1.0).contains(points[0].lerp(points[1], 0.5))
+                )),
+                "internal edge at {zoom}"
+            );
+        }
+        let ed = app.editor.as_mut().unwrap();
+        ed.undo();
+        ed.select_cell(1, 0);
+        ed.active_sheet_mut().ensure(2, 0);
+        ed.active_sheet_mut().rows[2][0] = gridloom_core::edit::GridValue::Number(90.0);
+        ed.ribbon_tab = RibbonTab::Data;
+        let click_action = |app: &mut GridLoomApp, label: &str| {
+            let _ = run(app, vec![]);
+            let menu = texts(&run(app, vec![]));
+            let pos = menu
+                .iter()
+                .find(|(text, _)| text == label)
+                .unwrap()
+                .1
+                .center();
+            let _ = run(app, vec![egui::Event::PointerMoved(pos)]);
+            let _ = run(app, vec![press(pos)]);
+            let _ = run(app, vec![release(pos)]);
+        };
+        click_action(&mut app, "By cell value");
+        let filtered = app.editor.as_ref().unwrap().active_sheet();
+        assert!(filtered.hidden_rows.contains(&2));
+        assert!(!filtered.hidden_rows.contains(&1));
+        click_action(&mut app, "Clear filter");
+        let ed = app.editor.as_mut().unwrap();
+        assert!(ed.active_sheet().hidden_rows.is_empty());
+        ed.undo();
+        assert!(ed.active_sheet().hidden_rows.contains(&2));
         let _ = std::fs::remove_dir_all(&data_dir);
     }
 
@@ -10399,8 +11583,16 @@ mod editor_grid_render_tests {
                 .unwrap_or_else(|| panic!("cell {label} not painted"))
         };
         // Column A: the fixture paints 10 (A1), 30 (A2); rows continue below.
+        // B1 also displays 30 now (the formula preview recomputes it), so
+        // A2 is the "30" in A's column below A1, not the first "30" painted.
         let a1 = center("10");
-        let row_step = center("30").y - a1.y;
+        let a2 = all
+            .iter()
+            .filter(|(t, r)| t == "30" && r.center().y > a1.y)
+            .min_by_key(|(_, r)| ((r.center().x - a1.x).abs() * 1000.0) as i64)
+            .map(|(_, r)| r.center())
+            .expect("A2 painted");
+        let row_step = a2.y - a1.y;
         let a5 = egui::pos2(a1.x, a1.y + row_step * 4.0);
         // Press A1, sweep straight down one cell per frame, release on A5.
         let _ = run(&mut app, vec![egui::Event::PointerMoved(a1)]);
@@ -10408,7 +11600,10 @@ mod editor_grid_render_tests {
         for i in 1..=4 {
             let _ = run(
                 &mut app,
-                vec![egui::Event::PointerMoved(egui::pos2(a1.x, a1.y + row_step * i as f32))],
+                vec![egui::Event::PointerMoved(egui::pos2(
+                    a1.x,
+                    a1.y + row_step * i as f32,
+                ))],
             );
         }
         {
@@ -10419,12 +11614,28 @@ mod editor_grid_render_tests {
                 Some((4, 0)),
                 "a straight vertical drag ends exactly at A5"
             );
-            let b1_in = range_rect(ed.selected, ed.range_end)
-                .is_some_and(|b| b.contains(&(0, 1)));
+            let b1_in = range_rect(ed.selected, ed.range_end).is_some_and(|b| b.contains(&(0, 1)));
             assert!(!b1_in, "B1 must not be part of a vertical A1:A5 drag");
         }
         let _ = run(&mut app, vec![release(a5)]);
-        app.ribbon_merge(false);
+        let secondary = |pressed| egui::Event::PointerButton {
+            pos: a5,
+            button: egui::PointerButton::Secondary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        let _ = run(&mut app, vec![secondary(true)]);
+        let _ = run(&mut app, vec![secondary(false)]);
+        let menu = texts(&run(&mut app, vec![]));
+        let merge = menu
+            .iter()
+            .find(|(t, _)| t == "Merge cells")
+            .expect("merge action")
+            .1
+            .center();
+        let _ = run(&mut app, vec![egui::Event::PointerMoved(merge)]);
+        let _ = run(&mut app, vec![press(merge)]);
+        let _ = run(&mut app, vec![release(merge)]);
         {
             let ed = app.editor.as_ref().unwrap();
             assert_eq!(
@@ -10432,7 +11643,30 @@ mod editor_grid_render_tests {
                 vec![(0, 0, 4, 0)],
                 "merging A1:A5 creates exactly one region covering all five rows"
             );
+            assert_eq!(ed.formula_buffer, "10 30");
         }
+        let painted = run(&mut app, vec![]);
+        let (i, center) = painted
+            .shapes
+            .iter()
+            .enumerate()
+            .rev()
+            .find_map(|(i, s)| {
+                if let egui::Shape::Text(t) = &s.shape
+                    && t.galley.job.text == "10 30"
+                    && t.pos.y > a1.y - row_step / 2.0
+                {
+                    let center = t.galley.rect.translate(t.pos.to_vec2()).center();
+                    if s.clip_rect.contains(center) {
+                        return Some((i, center));
+                    }
+                }
+                None
+            })
+            .expect("visible merged text");
+        assert!(!painted.shapes[i+1..].iter().any(|s| matches!(&s.shape,
+            egui::Shape::Rect(rect) if rect.fill.a() == 255 && rect.rect.contains(center) && s.clip_rect.contains(center)
+        )), "later row fills obscure the merged text");
         // While the in-cell editor is open on the merged anchor, the rest
         // of row 1 must still paint (the old early-return blanked them).
         let _ = run(&mut app, vec![egui::Event::PointerMoved(a1)]);
@@ -10440,15 +11674,16 @@ mod editor_grid_render_tests {
         let _ = run(&mut app, vec![release(a1)]);
         let _ = run(&mut app, vec![press(a1)]);
         let _ = run(&mut app, vec![release(a1)]);
-        let editing = app
-            .editor
-            .as_ref()
-            .unwrap()
-            .cell_edit
-            .is_some();
+        let editing = app.editor.as_ref().unwrap().cell_edit.is_some();
         let out = run(&mut app, vec![]);
         let during = texts(&out);
-        let b1_painted = during.iter().any(|(t, r)| t == "20" && r.top() < 300.0);
+        // B1 displays its previewed result (30), in row 1 right of A1.
+        let b1_painted = during.iter().any(|(t, r)| {
+            t == "30"
+                && r.top() < 300.0
+                && (r.center().y - a1.y).abs() < row_step / 2.0
+                && r.center().x > a1.x + 30.0
+        });
         assert!(
             !editing || b1_painted,
             "editing a cell must not blank its horizontal neighbours"
@@ -10498,38 +11733,68 @@ mod editor_grid_render_tests {
             .collect();
         tops.sort_by(|a, b| a.total_cmp(b));
         tops.dedup_by(|a, b| (*a - *b).abs() < 2.0);
-        let mut chain = 1;
-        let mut cur = anchor_strip.top();
-        for &t in &tops {
-            if t > cur + 10.0 && t < cur + 140.0 {
-                chain += 1;
-                cur = t;
-            }
+        for row in 0..5 {
+            let top = anchor_strip.top() + row as f32 * anchor_strip.height();
+            assert!(
+                tops.iter().any(|y| (y - top).abs() < 0.5),
+                "gap at {top}, rows {tops:?}"
+            );
         }
-        assert!(
-            chain >= 5,
-            "every row of the merged A1:A5 must paint its slice across the freeze boundary, chain={chain} tops={tops:?}"
-        );
-        // No horizontal gridline may cross the merge's interior.
-        let interior_top = anchor_strip.bottom() + 2.0;
-        let interior_bottom = cur - 2.0;
+        let interior_top = anchor_strip.top() + 1.0;
+        let interior_bottom = anchor_strip.top() + 5.0 * anchor_strip.height() - 1.0;
         let crossing = out.shapes.iter().any(|c| match &c.shape {
-            egui::Shape::LineSegment { points: line, stroke } => {
+            egui::Shape::LineSegment {
+                points: line,
+                stroke,
+            } => {
                 let (a, b) = (line[0], line[1]);
-                let _ = stroke;
                 let horizontal = (a.y - b.y).abs() < 0.5;
-                let inside_x = a.x > col_left - 20.0 && a.x < col_left + 80.0;
+                let inside_x = a.x.min(b.x) < anchor_strip.right() && a.x.max(b.x) > col_left;
                 horizontal
                     && inside_x
                     && a.y > interior_top
                     && a.y < interior_bottom
-                    && stroke.width <= 1.5 && stroke.color == STROKE
+                    && stroke.width > 0.0
             }
             _ => false,
         });
         assert!(
             !crossing,
             "a merged region must have no internal gridlines (strip model)"
+        );
+        let _ = run(&mut app, vec![egui::Event::PointerMoved(a5)]);
+        let _ = run(&mut app, vec![press(a5)]);
+        let _ = run(&mut app, vec![release(a5)]);
+        let ed = app.editor.as_mut().unwrap();
+        assert_eq!(ed.selection_bounds(), Some((0, 0, 4, 0)));
+        let arrow = |key, shift| egui::Event::Key {
+            key,
+            pressed: true,
+            repeat: false,
+            physical_key: None,
+            modifiers: egui::Modifiers {
+                shift,
+                ..Default::default()
+            },
+        };
+        let _ = run(&mut app, vec![arrow(egui::Key::ArrowDown, false)]);
+        assert_eq!(
+            app.editor.as_ref().unwrap().selection_bounds(),
+            Some((5, 0, 5, 0))
+        );
+        let _ = run(&mut app, vec![arrow(egui::Key::ArrowUp, false)]);
+        let ed = app.editor.as_mut().unwrap();
+        assert_eq!(ed.selection_bounds(), Some((0, 0, 4, 0)));
+        ed.selected = Some((0, 1));
+        ed.range_end = Some((4, 0));
+        app.ribbon_merge(true);
+        assert!(
+            app.editor
+                .as_ref()
+                .unwrap()
+                .active_sheet()
+                .merges
+                .is_empty()
         );
         let _ = std::fs::remove_dir_all(&data_dir);
     }
