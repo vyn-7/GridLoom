@@ -128,7 +128,7 @@ The scanner core and desktop shell make no network requests. They contain no HTT
 
 If a future feature proposes network access, it requires:
 
-1. A written product decision and threat model update in `SECURITY.md` and `DESIGN.md`.
+1. A written product decision and threat model update in `SECURITY.md`.
 2. Explicit user consent for the specific action.
 3. Proof that core scanning, persistence, and review still work fully offline.
 4. Security review of the new endpoint, data sent, and failure handling.
