@@ -30,6 +30,10 @@ The editor currently covers **A1:BL500** on each sheet. A saved copy of a
 larger workbook can omit cells outside that range. Keep the original for
 macros, drawings and other features that the copy writer does not preserve.
 
+## Video demo
+
+[Watch the CS50x final project demonstration](https://youtu.be/XIeJnkIwPDE)
+
 ## Install
 
 ### GridLoom 0.1.0 Preview 1
